@@ -47,14 +47,14 @@ pub struct Step {
     pub for_each: Option<Value>,
 }
 
-/// Whether a string is a batch-local handle (`$` and at least one of
-/// `[A-Za-z0-9_-]`).
+/// Whether a string is a batch-local handle: `$`, an ASCII letter, then
+/// ASCII letters, digits or `_`.
 #[must_use]
 pub fn is_handle(s: &str) -> bool {
     let mut chars = s.chars();
     chars.next() == Some(HANDLE_PREFIX)
-        && !s[1..].is_empty()
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]
@@ -82,5 +82,7 @@ mod tests {
         assert!(!is_handle("$"));
         assert!(!is_handle("e1"));
         assert!(!is_handle("$e 1"));
+        assert!(!is_handle("$1"));
+        assert!(!is_handle("$a-b"));
     }
 }

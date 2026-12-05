@@ -42,8 +42,10 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # reads the draft's run for the same commit (#565)
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      reuse: ${{ steps.reuse.outputs.reuse }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,11 +75,37 @@ jobs:
           case "$code" in true|false) ;; *) code=true ;; esac
           echo "event=$EVENT range=${range:-none} code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Reuse the draft's results when a draft is marked ready (#565)
+        # Marking a draft ready used to cancel the draft's run and rerun every
+        # job. Now, if an earlier run of this workflow on the SAME head commit
+        # finished with conclusion `success` (every job passed or was skipped),
+        # reuse it: only `arm64` and `install-to-working` run, and `ci-ok`
+        # accepts the rest as skipped. Any doubt (no such run, API error, the
+        # draft run still going or cancelled) means reuse=false: run everything.
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          reuse=false
+          if [ "$EVENT" = pull_request ] && [ "$ACTION" = ready_for_review ] && [ -n "$HEAD_SHA" ]; then
+            if n="$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
+                -f head_sha="$HEAD_SHA" -f event=pull_request -f status=completed -F per_page=100 \
+                --jq '[.workflow_runs[] | select(.conclusion == "success" and .head_sha == env.HEAD_SHA and (.id | tostring) != env.RUN_ID and .path == ".github/workflows/ci.yml")] | length' 2>/dev/null)"; then
+              [ "${n:-0}" -ge 1 ] 2>/dev/null && reuse=true
+            fi
+          fi
+          echo "event=$EVENT action=$ACTION reuse=$reuse"
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
 
   quick:
     name: "quick (fmt, scripts, unit, no compile)"
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     # Pinned to ubuntu-24.04, not ubuntu-latest: the access kit's sudoers file needs classic (C) sudo 1.9.10 or
     # newer, and ubuntu-latest now carries sudo-rs (visudo-rs 0.2.13 refuses "regular expressions are
     # not supported"). ubuntu-24.04 has classic sudo, like the brain's Raspberry Pi OS (sudo 1.9.16).
@@ -172,7 +200,7 @@ jobs:
   sudo-rs-refusal:
     name: installer refuses sudo-rs (capability check only)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     # On purpose ubuntu-latest, whose sudo is sudo-rs: the installer's capability check (sudo -V and
     # visudo -V must both report classic sudo 1.9.10 or newer) must refuse here, with its message.
     # Only that check runs: a dry run as an ordinary user, stopping at the first refusal. If the image
@@ -205,7 +233,7 @@ jobs:
   build:
     name: "build (x86: clippy, rustdoc, doc tests, test archive)"
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -263,7 +291,7 @@ jobs:
 
   test:
     name: "test (x86, shard ${{ matrix.part }}/2)"
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -492,7 +520,7 @@ jobs:
 
   embedded:
     name: "embedded (no_std firmware, trust root, test keys, wasm plugin)"
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -570,7 +598,7 @@ jobs:
 
   bench-sim:
     name: "sim (sawd --sim smoke, MCP conformance, mcp-check)"
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -848,7 +876,7 @@ jobs:
 
   triage-harness:
     name: "triage harness (benchmark fixtures, proxy and scorer, scripted driver, no model)"
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -890,51 +918,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-  coverage:
-    name: coverage (informational)
-    needs: changes
-    # Slow: skipped on draft pull requests; runs when the PR is ready and on main.
-    if: ${{ needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      # Cache family: coverage (llvm-cov builds do not mix with plain ones); saver (#455).
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: coverage
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-llvm-cov
-      - name: Build the plugin runner without coverage instrumentation (#173)
-        # The runner is the plugin host's sandboxed child. An instrumented
-        # build tries to write its .profraw at exit, which its seccomp filter
-        # forbids, so it dies with SIGSYS. The host side is still measured.
-        run: cargo build --locked -p sawbones-plugin-host --bin sawbones-plugin-runner
-      - name: Measure coverage
-        env:
-          SAWBONES_PLUGIN_RUNNER: ${{ github.workspace }}/target/debug/sawbones-plugin-runner
-        run: cargo llvm-cov --workspace --locked --json --summary-only --output-path coverage.json
-      - name: Name the corrupt profiles (#383)
-        if: failure()
-        run: |
-          llvm_profdata=$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-profdata | head -n 1)
-          for f in target/llvm-cov-target/*.profraw; do
-            size=$(stat -c %s "$f")
-            if "$llvm_profdata" show "$f" > /dev/null 2>&1; then echo "ok      $size $f"; else echo "INVALID $size $f"; fi
-          done
-      - name: Per-crate line coverage table
-        run: python3 ci/coverage_summary.py coverage.json >> "$GITHUB_STEP_SUMMARY"
-
   deny:
     name: cargo-deny (advisories, licences, bans, sources)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -951,7 +938,7 @@ jobs:
     # The shared MCP write-safety crates must build outside this workspace,
     # with no sawbones-* crate in their graph, so FlynnOS can pin them (#538).
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -967,18 +954,20 @@ jobs:
     name: ci-ok
     # The one gate. Runs even when a needed job failed or was skipped, and
     # passes only if every needed job succeeded. A skipped job counts only for
-    # the two that draft pull requests skip on purpose, or for every code job
-    # when `changes` found a docs-only diff (#484).
+    # `install-to-working` on a draft, for every job but `arm64` and
+    # `install-to-working` when a ready PR reuses its draft's passing run
+    # (#565), or for every code job on a docs-only diff (#484).
     if: always()
-    needs: [changes, quick, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, coverage, deny]
+    needs: [changes, quick, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, deny]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every needed job succeeded (or is a draft-skipped one)
+      - name: Every needed job succeeded (or is a skipped one the gate allows)
         env:
           NEEDS: ${{ toJSON(needs) }}
           IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           CODE: ${{ needs.changes.outputs.code }}
+          REUSE: ${{ needs.changes.outputs.reuse }}
         run: |
           status=0
           for job in $(echo "$NEEDS" | jq -r 'keys[]'); do
@@ -996,18 +985,17 @@ jobs:
                   echo "$job: skipped (docs-only change)"
                   continue
                 fi
-                if [ "$IS_DRAFT" = true ] && { [ "$job" = coverage ] || [ "$job" = install-to-working ]; }; then
+                if [ "$IS_DRAFT" = true ] && [ "$job" = install-to-working ]; then
                   echo "$job: skipped (draft pull request)"
+                  continue
+                fi
+                if [ "$REUSE" = true ] && [ "$job" != install-to-working ] && [ "$job" != arm64 ]; then
+                  echo "$job: skipped (passed on this commit while the PR was a draft)"
                   continue
                 fi
                 echo "::error::$job was skipped"
                 status=1 ;;
               *)
-                if [ "$job" = coverage ]; then
-                  # Informational: a coverage failure is shown, never gates.
-                  echo "::warning::coverage: $result (informational, does not gate)"
-                  continue
-                fi
                 echo "::error::$job: $result"
                 status=1 ;;
             esac
