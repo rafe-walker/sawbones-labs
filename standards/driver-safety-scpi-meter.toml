@@ -19,7 +19,7 @@
 #
 # How a frame is read. The frame is turned into upper case, the line ending
 # is removed, and it is split into words at every character that is not a
-# letter, a digit or '*'. So `conf:res`, `CONFigure:RESistance`,
+# letter, a digit or '*'. So `conf:res`, `CONFigure:RES...` (long form),
 # `:CONF:RES`, `CONF RES` and `FUNC "RES"` all give the words CONF RES (or
 # FUNC RES). A word matches a name if it STARTS WITH it, which covers the
 # short form (RES), the long form (RESISTANCE) and anything in between. That
