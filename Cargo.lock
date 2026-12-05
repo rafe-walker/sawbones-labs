@@ -1106,19 +1106,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sawbones-bench-fakes"
-version = "0.0.0"
-dependencies = [
- "rustix",
- "sawbones-instrument",
- "sawbones-mvp-host",
- "sawbones-reading",
- "sawbones-serial",
- "sawbones-xdm1241",
- "serde_json",
-]
-
-[[package]]
 name = "sawbones-brain"
 version = "0.0.0"
 dependencies = [
@@ -1148,6 +1135,19 @@ dependencies = [
  "sawbones-reading",
  "sha2 0.11.3",
  "thiserror",
+]
+
+[[package]]
+name = "sawbones-fakes"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+ "sawbones-instrument",
+ "sawbones-mvp-host",
+ "sawbones-reading",
+ "sawbones-serial",
+ "sawbones-xdm1241",
+ "serde_json",
 ]
 
 [[package]]

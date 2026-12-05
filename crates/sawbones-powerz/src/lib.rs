@@ -2,7 +2,7 @@
 //!
 //! A **read-only** reader for the ChargerLAB POWER-Z KM003C USB-C power meter
 //! as the Linux `powerz` hwmon driver exposes it, plus a pure charge and
-//! energy integrator. Part of the bench MVP (`docs/bench-mvp-parts.md`):
+//! energy integrator. Part of the bench MVP (`docs/saw-mvp-parts.md`):
 //! low voltage, read-only, ahead of P1, not following the module standard.
 //!
 //! **Status.** Written from the upstream kernel source and documentation

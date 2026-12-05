@@ -12,7 +12,7 @@ pub enum Kind {
     SerialSend,
     /// Promotion of a port, or one named command, to `free`.
     PromoteFree,
-    /// A signature on the bench configuration.
+    /// A signature on the S.A.W. configuration.
     ConfigSign,
     /// A timed root window on the brain.
     RootWindow,
@@ -82,7 +82,7 @@ impl Kind {
         match self {
             Kind::SerialSend => "SEND OR SETTLE ON A SERIAL PORT",
             Kind::PromoteFree => "PROMOTE A PORT OR COMMAND TO FREE",
-            Kind::ConfigSign => "SIGN THE BENCH CONFIGURATION",
+            Kind::ConfigSign => "SIGN THE SAW CONFIGURATION",
             Kind::RootWindow => "OPEN A ROOT WINDOW ON THE BRAIN",
             Kind::BuildInstall => "INSTALL A BUILD",
         }

@@ -66,7 +66,7 @@ The two low-coverage lanes (old vehicles, module standard), an inventory of acti
 
 ## Round 5: parts cross-check
 
-Each part on the Bench Core list checked against datasheets, maker pages and the parts it connects to. Summarised in [docs/bench-core-cross-reference.md](../docs/bench-core-cross-reference.md).
+Each part on the Bench Core list checked against datasheets, maker pages and the parts it connects to. Summarised in [docs/bench-core-cross-reference.md](../docs/saw-core-cross-reference.md).
 
 | Note | File | What it found |
 | --- | --- | --- |

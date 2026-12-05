@@ -1325,7 +1325,7 @@ fn a_refusal_for_the_captures_directory_says_so() {
     // The loose-permission and wrong-owner texts map to the same reason.
     for text in [
         "the capture directory is writable by group or others",
-        "the capture directory is not owned by the user saw-bench runs as",
+        "the capture directory is not owned by the user sawd runs as",
     ] {
         assert_eq!(
             taps::RefusalReason::of(&InstrumentError::Unsupported(text)),

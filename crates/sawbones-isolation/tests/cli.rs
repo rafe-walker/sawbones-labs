@@ -14,7 +14,7 @@ fn run(map: &Path) -> Output {
 
 #[test]
 fn exit_code_follows_the_violations() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/bench-core.json");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/saw-core.json");
     let clean = run(&fixture);
     assert_eq!(clean.status.code(), Some(0));
     let out = String::from_utf8(clean.stdout).unwrap();
@@ -28,7 +28,7 @@ fn exit_code_follows_the_violations() {
     let plan = IsolationMap::from_json(&text)
         .and_then(|m| m.with_edge(Edge::bonded("clip", "logic-analyzer", "module-1")))
         .unwrap();
-    let bad = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bench-core-with-clip.json");
+    let bad = Path::new(env!("CARGO_TARGET_TMPDIR")).join("saw-core-with-clip.json");
     std::fs::write(&bad, serde_json::to_string(&plan).unwrap()).unwrap();
     let refused = run(&bad);
     assert_eq!(refused.status.code(), Some(1));

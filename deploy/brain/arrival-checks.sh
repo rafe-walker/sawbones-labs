@@ -11,7 +11,7 @@
 # It does NOT run `ethtool --cable-test`, because that drops the Ethernet link
 # (and with it the SSH session); it prints the command for a person instead.
 #
-# Every row starts with a stable KEY. The tick-list in docs/bench-mvp-bringup.md
+# Every row starts with a stable KEY. The tick-list in docs/saw-mvp-bringup.md
 # uses the same keys, so a result is matched by key, never by row number.
 # Keep the keys in step with that table when you add or rename a row.
 #
