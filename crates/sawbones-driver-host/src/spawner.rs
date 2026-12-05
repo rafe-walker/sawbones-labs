@@ -30,12 +30,13 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use rustix::fs::{fcntl_get_seals, fstat, FileType, SealFlags};
 
 use crate::admit::MAX_EXECUTABLE_BYTES;
+use crate::sandbox;
 use crate::spawn_wire::{
     borrow_all, recv_msg, send_msg, valid_arg, ClientMsg, ProcLimits, ServerMsg,
 };
@@ -202,8 +203,8 @@ pub fn check_sealed(fd: &OwnedFd) -> Result<(), &'static str> {
     if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
         return Err("the descriptor is not a regular file");
     }
-    if st.st_size < 0 || st.st_size as u64 > MAX_EXECUTABLE_BYTES {
-        return Err("the executable is empty-sized or over the limit");
+    if st.st_size <= 0 || st.st_size as u64 > MAX_EXECUTABLE_BYTES {
+        return Err("the executable is empty or over the limit");
     }
     let want = SealFlags::SEAL | SealFlags::SHRINK | SealFlags::GROW | SealFlags::WRITE;
     match fcntl_get_seals(fd) {
@@ -212,12 +213,13 @@ pub fn check_sealed(fd: &OwnedFd) -> Result<(), &'static str> {
     }
 }
 
-/// Counts the processes running, so the cap holds.
+/// Counts the processes running, so the cap holds. A slot is held until the
+/// process's cgroup is actually gone, not just until the process is.
 #[derive(Debug, Default)]
-pub struct Live(AtomicUsize);
+pub struct Live(Arc<AtomicUsize>);
 
 impl Live {
-    fn try_take(&self, max: usize) -> Option<LiveGuard<'_>> {
+    fn try_take(&self, max: usize) -> Option<LiveGuard> {
         let mut cur = self.0.load(Ordering::SeqCst);
         loop {
             if cur >= max {
@@ -227,7 +229,7 @@ impl Live {
                 .0
                 .compare_exchange(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst)
             {
-                Ok(_) => return Some(LiveGuard(&self.0)),
+                Ok(_) => return Some(LiveGuard(Arc::clone(&self.0))),
                 Err(now) => cur = now,
             }
         }
@@ -239,18 +241,63 @@ impl Live {
     }
 }
 
-struct LiveGuard<'a>(&'a AtomicUsize);
+/// One slot of [`Live`], given back when dropped.
+#[derive(Debug)]
+struct LiveGuard(Arc<AtomicUsize>);
 
-impl Drop for LiveGuard<'_> {
+impl Drop for LiveGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-/// A cgroup for one process, removed when dropped.
+/// How long a cgroup's removal is retried in line, and how often.
+const REMOVE_TRIES: u32 = 20;
+const REMOVE_DELAY: Duration = Duration::from_millis(50);
+/// How often the background reaper retries a cgroup that would not go.
+const REAP_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Kills every process in the cgroup at `dir`, descendants included:
+/// `cgroup.kill` (Linux 5.14 and later), or `SIGKILL` to each listed process
+/// where that file is not there. Killing only the driver would leave what it
+/// forked running.
+fn kill_group(dir: &Path) {
+    if std::fs::write(dir.join("cgroup.kill"), "1").is_ok() {
+        return;
+    }
+    if let Ok(list) = std::fs::read_to_string(dir.join("cgroup.procs")) {
+        for pid in list.lines().filter_map(|l| l.trim().parse::<i32>().ok()) {
+            if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+        }
+    }
+}
+
+/// Removes the (empty) directory, retrying while processes are still dying
+/// (`EBUSY`). True once it is gone.
+fn remove_dir_retry(dir: &Path, tries: u32, delay: Duration) -> bool {
+    for i in 0..tries.max(1) {
+        match std::fs::remove_dir(dir) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+        if i + 1 < tries {
+            std::thread::sleep(delay);
+        }
+    }
+    false
+}
+
+/// A cgroup for one process. Dropping it kills everything in it and removes
+/// it; if the removal does not succeed in a second, a background thread keeps
+/// trying and takes the cgroup's [`Live`] slot with it, so the cap on
+/// children counts a cgroup that is still there.
 struct Cgroup {
     dir: PathBuf,
     leaf: String,
+    slot: Option<LiveGuard>,
 }
 
 static NEXT_GROUP: AtomicU64 = AtomicU64::new(0);
@@ -264,7 +311,11 @@ impl Cgroup {
         );
         let dir = root.join(&leaf);
         std::fs::create_dir(&dir)?;
-        let made = Cgroup { dir, leaf };
+        let made = Cgroup {
+            dir,
+            leaf,
+            slot: None,
+        };
         let put = |file: &str, text: String| std::fs::write(made.dir.join(file), text);
         put("memory.max", limits.memory_max_bytes.to_string())?;
         // No swap: a driver over its memory is killed, not slowed.
@@ -282,13 +333,53 @@ impl Cgroup {
     fn add(&self, pid: u32) -> std::io::Result<()> {
         std::fs::write(self.dir.join("cgroup.procs"), pid.to_string())
     }
+
+    /// Kills the driver and everything it started.
+    fn kill_all(&self) {
+        kill_group(&self.dir);
+    }
+
+    /// Takes the slot that counts this cgroup against the cap.
+    fn hold(&mut self, slot: LiveGuard) {
+        self.slot = Some(slot);
+    }
 }
 
 impl Drop for Cgroup {
     fn drop(&mut self) {
-        // Empty by now: the process was killed and reaped.
-        let _ = std::fs::remove_dir(&self.dir);
+        // Descendants of a reaped driver may still run: kill them all first.
+        kill_group(&self.dir);
+        if remove_dir_retry(&self.dir, REMOVE_TRIES, REMOVE_DELAY) {
+            return;
+        }
+        let dir = std::mem::take(&mut self.dir);
+        let slot = self.slot.take();
+        reap_in_background(dir, slot);
     }
+}
+
+/// Keeps trying to remove `dir`, holding `slot` until it is gone.
+fn reap_in_background(dir: PathBuf, slot: Option<LiveGuard>) {
+    let reaper = std::thread::Builder::new()
+        .name("saw-spawn-reap".into())
+        .spawn(move || {
+            while !remove_dir_retry(&dir, 1, REAP_INTERVAL) {
+                std::thread::sleep(REAP_INTERVAL);
+            }
+            drop(slot);
+        });
+    // If no thread can be made, the closure (and the slot) is dropped: the
+    // cap loses one count, but the cgroup is already killed and empty.
+    drop(reaper);
+}
+
+/// Kills the child, and its cgroup's other processes first, and reaps it.
+fn kill_and_reap(child: &mut std::process::Child, cgroup: Option<&Cgroup>) {
+    if let Some(c) = cgroup {
+        c.kill_all();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn refuse(stream: &UnixStream, reason: &str) {
@@ -309,16 +400,53 @@ fn exit_info(status: std::process::ExitStatus) -> ServerMsg {
     }
 }
 
+/// How long a peer has to send its first message, in all. A per-read timeout
+/// alone would let a peer drip one byte at a time.
+const FIRST_MESSAGE_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Most status questions answered for one process.
+const MAX_STATUS_QUESTIONS: u32 = 8;
+
+/// How long the spawner waits for the driver's second filter to show.
+const STAGE2_WAIT: Duration = Duration::from_secs(1);
+
 /// Serves one connection: checks the peer, takes one spawn request, starts
 /// the process, hands back the pipes and watches until the process ends or
 /// the daemon goes. Returns when the connection is done.
 pub fn serve_connection(stream: UnixStream, config: &SpawnerConfig, live: &Live) {
+    serve_connection_within(stream, config, live, FIRST_MESSAGE_DEADLINE);
+}
+
+/// [`serve_connection`] with the first-message deadline given, for tests.
+pub fn serve_connection_within(
+    stream: UnixStream,
+    config: &SpawnerConfig,
+    live: &Live,
+    first_message: Duration,
+) {
     if check_peer(&stream, config.allowed_uid).is_err() {
         // Nothing is said to another user.
         return;
     }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let (msg, mut fds) = match recv_msg::<ClientMsg>(&stream, 1) {
+    // A watchdog ends the connection if the first message is not whole by
+    // the deadline; dropping `got_first` tells it to stand down.
+    let (got_first, waiting) = mpsc::channel::<()>();
+    if let Ok(cut) = stream.try_clone() {
+        let _ = std::thread::Builder::new()
+            .name("saw-spawn-first".into())
+            .spawn(move || {
+                if matches!(
+                    waiting.recv_timeout(first_message),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    let _ = cut.shutdown(std::net::Shutdown::Both);
+                }
+            });
+    }
+    let first = recv_msg::<ClientMsg>(&stream, 1);
+    drop(got_first);
+    let (msg, mut fds) = match first {
         Ok(Some(x)) => x,
         Ok(None) => return,
         Err(_) => return refuse(&stream, "the request is not valid"),
@@ -335,16 +463,26 @@ pub fn serve_connection(stream: UnixStream, config: &SpawnerConfig, live: &Live)
     if let Err(why) = check_sealed(&sealed) {
         return refuse(&stream, why);
     }
-    let Some(_slot) = live.try_take(config.max_children) else {
+    let Some(slot) = live.try_take(config.max_children) else {
         return refuse(&stream, "too many drivers are running");
     };
-    let cgroup = match &config.cgroup_root {
+    // The slot stays counted until the cgroup is gone (it moves into the
+    // cgroup), or, with no cgroup, until this function returns.
+    let mut bare_slot = None;
+    let mut cgroup = match &config.cgroup_root {
         Some(root) => match Cgroup::create(root, &limits) {
-            Ok(c) => Some(c),
+            Ok(mut c) => {
+                c.hold(slot);
+                Some(c)
+            }
             Err(_) => return refuse(&stream, "the cgroup could not be made"),
         },
-        None => None,
+        None => {
+            bare_slot = Some(slot);
+            None
+        }
     };
+    let _bare_slot = bare_slot;
     let Ok((child_in, daemon_in)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
     else {
         return refuse(&stream, "pipes could not be made");
@@ -382,6 +520,8 @@ pub fn serve_connection(stream: UnixStream, config: &SpawnerConfig, live: &Live)
         .stdin(Stdio::from(child_in))
         .stdout(Stdio::from(child_out))
         .stderr(Stdio::from(child_err));
+    // The filters this thread has, and so the child inherits before stage 1.
+    let baseline = sandbox::own_filter_count();
     // Spawned from this thread, which lives as long as the process: the
     // launcher's parent-death signal follows it.
     let mut child = match cmd.spawn() {
@@ -393,8 +533,7 @@ pub fn serve_connection(stream: UnixStream, config: &SpawnerConfig, live: &Live)
     drop(cmd);
     if let Some(c) = &cgroup {
         if c.add(child.id()).is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_and_reap(&mut child, cgroup.as_ref());
             return refuse(&stream, "the process could not be put in its cgroup");
         }
     }
@@ -406,68 +545,91 @@ pub fn serve_connection(stream: UnixStream, config: &SpawnerConfig, live: &Live)
     )
     .is_err()
     {
-        let _ = child.kill();
-        let _ = child.wait();
+        kill_and_reap(&mut child, cgroup.as_ref());
         return;
     }
     drop(handed);
     // `sealed` stays open until the child is gone: the launcher opens it
     // through /proc/<spawner>/fd/<n> after it starts, and a close before
     // that would leave it with nothing to run.
-    watch(stream, child);
+    watch(stream, child, cgroup.as_ref(), baseline);
     drop(sealed);
-    drop(cgroup);
+    // Kills what is left in the cgroup, removes it, and gives the slot back
+    // only once it is gone.
+    drop(cgroup.take());
 }
 
 enum FromDaemon {
     Kill,
+    Status,
     Gone,
 }
 
-/// Waits for the process to end or the daemon to say kill or go.
-fn watch(stream: UnixStream, mut child: std::process::Child) {
+/// Waits for the process to end or the daemon to say kill or go, and answers
+/// status questions.
+fn watch(
+    stream: UnixStream,
+    mut child: std::process::Child,
+    cgroup: Option<&Cgroup>,
+    baseline: Option<u32>,
+) {
     let _ = stream.set_read_timeout(None);
     let (tx, rx) = mpsc::channel();
     if let Ok(reader) = stream.try_clone() {
         let spawned = std::thread::Builder::new()
             .name("saw-spawn-conn".into())
             .spawn(move || {
-                // One message at most matters after the start: Kill. Anything
+                // Kill and status questions matter after the start. Anything
                 // else, a closed connection or a fault, is "gone".
-                let msg = match recv_msg::<ClientMsg>(&reader, 0) {
-                    Ok(Some((ClientMsg::Kill {}, _))) => FromDaemon::Kill,
-                    Ok(Some(_)) | Ok(None) | Err(_) => FromDaemon::Gone,
-                };
-                let _ = tx.send(msg);
+                let mut questions = 0;
+                loop {
+                    let msg = match recv_msg::<ClientMsg>(&reader, 0) {
+                        Ok(Some((ClientMsg::Kill {}, _))) => FromDaemon::Kill,
+                        Ok(Some((ClientMsg::Status {}, _))) if questions < MAX_STATUS_QUESTIONS => {
+                            questions += 1;
+                            FromDaemon::Status
+                        }
+                        Ok(Some(_)) | Ok(None) | Err(_) => FromDaemon::Gone,
+                    };
+                    let more = matches!(msg, FromDaemon::Status);
+                    let _ = tx.send(msg);
+                    if !more {
+                        return;
+                    }
+                }
             });
         if spawned.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_and_reap(&mut child, cgroup);
             return;
         }
     } else {
-        let _ = child.kill();
-        let _ = child.wait();
+        kill_and_reap(&mut child, cgroup);
         return;
     }
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                // The driver is gone; what it started must go too.
+                if let Some(c) = cgroup {
+                    c.kill_all();
+                }
                 let _ = send_msg(&stream, &exit_info(status), &[]);
                 return;
             }
             Ok(None) => {}
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_and_reap(&mut child, cgroup);
                 return;
             }
         }
         match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(FromDaemon::Status) => {
+                let stage2 = sandbox::wait_stage2(child.id(), baseline, STAGE2_WAIT);
+                let _ = send_msg(&stream, &ServerMsg::Sandbox { stage2 }, &[]);
+            }
             Ok(FromDaemon::Kill | FromDaemon::Gone) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let _ = child.kill();
-                let status = child.wait();
-                if let Ok(status) = status {
+                kill_and_reap(&mut child, cgroup);
+                if let Ok(status) = child.wait() {
                     let _ = send_msg(&stream, &exit_info(status), &[]);
                 }
                 return;
@@ -627,6 +789,112 @@ mod tests {
         drop(a);
         assert_eq!(live.count(), 1);
         assert!(live.try_take(2).is_some());
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "saw-spawner-unit-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_empty_executable_is_refused() {
+        use rustix::fs::{fcntl_add_seals, memfd_create, MemfdFlags};
+        let fd = memfd_create("t", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).unwrap();
+        fcntl_add_seals(
+            &fd,
+            SealFlags::SEAL | SealFlags::SHRINK | SealFlags::GROW | SealFlags::WRITE,
+        )
+        .unwrap();
+        assert!(check_sealed(&fd).is_err(), "sealed but zero bytes");
+    }
+
+    #[test]
+    fn killing_a_group_writes_one_to_cgroup_kill() {
+        // A plain directory stands in for the cgroup: the file is just a file.
+        let dir = scratch("kill");
+        kill_group(&dir);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("cgroup.kill")).unwrap(),
+            "1"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removal_is_retried_while_the_group_is_busy() {
+        // A directory that is not empty fails like a cgroup with processes.
+        let dir = scratch("retry");
+        std::fs::write(dir.join("busy"), b"x").unwrap();
+        assert!(!remove_dir_retry(&dir, 2, Duration::from_millis(1)));
+        let busy = dir.join("busy");
+        let helper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            std::fs::remove_file(busy).unwrap();
+        });
+        assert!(remove_dir_retry(&dir, 40, Duration::from_millis(20)));
+        helper.join().unwrap();
+        // Already gone counts as gone.
+        assert!(remove_dir_retry(&dir, 1, Duration::ZERO));
+    }
+
+    #[test]
+    fn the_slot_is_held_until_the_cgroup_is_gone() {
+        let live = Live::default();
+        let dir = scratch("slot");
+        let busy = dir.join("busy");
+        std::fs::write(&busy, b"x").unwrap();
+        let mut group = Cgroup {
+            dir: dir.clone(),
+            leaf: "x".into(),
+            slot: None,
+        };
+        group.hold(live.try_take(1).unwrap());
+        assert!(live.try_take(1).is_none(), "the cap is full");
+        // The "processes" leave only after the in-line retries are over.
+        let helper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1_800));
+            let _ = std::fs::remove_file(busy);
+            let _ = std::fs::remove_file(dir_of_kill(&dir));
+        });
+        drop(group);
+        assert_eq!(live.count(), 1, "still counted: the group would not go");
+        assert!(live.try_take(1).is_none());
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while live.count() > 0 && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        helper.join().unwrap();
+        assert_eq!(live.count(), 0, "given back once the group is gone");
+        assert!(live.try_take(1).is_some());
+    }
+
+    fn dir_of_kill(dir: &Path) -> PathBuf {
+        dir.join("cgroup.kill")
+    }
+
+    #[test]
+    fn a_peer_that_drips_its_first_message_is_cut_off() {
+        use std::io::Write as _;
+        let me = rustix::process::getuid().as_raw();
+        let mut c = config();
+        c.allowed_uid = me;
+        let live = Live::default();
+        let (mut a, b) = UnixStream::pair().unwrap();
+        // Two bytes of a header, then silence.
+        a.write_all(&[0, 0]).unwrap();
+        let start = std::time::Instant::now();
+        serve_connection_within(b, &c, &live, Duration::from_millis(200));
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "the overall deadline, not the per-read timeout, ended it"
+        );
+        assert_eq!(live.count(), 0);
     }
 
     #[test]

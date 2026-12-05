@@ -13,8 +13,13 @@ workspace = true
 [features]
 # The sim driver binary used by the tests. The daemon builds this crate with
 # default-features = false.
-default = ["sim-driver"]
+default = ["sim-driver", "direct-spawn"]
 sim-driver = ["dep:sawbones-driver-sdk"]
+# Starting a driver as a plain child of the daemon's own user (no root
+# spawner, no separate user, no cgroup). For CI, tests and the sim only: the
+# daemon must not enable it, so in production the only way to start a driver
+# is through the spawner.
+direct-spawn = []
 
 [[bin]]
 name = "saw-driver-launch"
@@ -32,7 +37,7 @@ required-features = ["sim-driver"]
 [[test]]
 name = "driver_host"
 path = "tests/driver_host.rs"
-required-features = ["sim-driver"]
+required-features = ["sim-driver", "direct-spawn"]
 
 [dependencies]
 sawbones-driver-protocol = { path = "../sawbones-driver-protocol" }

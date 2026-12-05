@@ -10,7 +10,10 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
+#[cfg(feature = "direct-spawn")]
+use std::os::fd::AsRawFd;
+use std::os::fd::OwnedFd;
+#[cfg(feature = "direct-spawn")]
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
@@ -352,6 +355,7 @@ fn stderr_thread<E: Read>(mut err: E, log: Arc<LogRing>, stats: Arc<Stats>, limi
 /// The process itself: a child of the daemon (same user: CI and tests), or
 /// one the root spawner started as the driver user.
 enum Handle {
+    #[cfg(feature = "direct-spawn")]
     Direct(Child),
     #[cfg(target_os = "linux")]
     Spawned(crate::spawn_client::SpawnedChild),
@@ -368,6 +372,7 @@ type Started = (
 impl Handle {
     fn pid(&self) -> u32 {
         match self {
+            #[cfg(feature = "direct-spawn")]
             Handle::Direct(c) => c.id(),
             #[cfg(target_os = "linux")]
             Handle::Spawned(c) => c.pid,
@@ -376,6 +381,7 @@ impl Handle {
 
     fn exited(&mut self) -> bool {
         match self {
+            #[cfg(feature = "direct-spawn")]
             Handle::Direct(c) => !matches!(c.try_wait(), Ok(None)),
             #[cfg(target_os = "linux")]
             Handle::Spawned(c) => c.exited(),
@@ -384,12 +390,26 @@ impl Handle {
 
     fn kill(&mut self) {
         match self {
+            #[cfg(feature = "direct-spawn")]
             Handle::Direct(c) => {
                 let _ = c.kill();
                 let _ = c.wait();
             }
             #[cfg(target_os = "linux")]
             Handle::Spawned(c) => c.kill(),
+        }
+    }
+
+    /// Whether the process shows both sandbox stages. Through the spawner
+    /// the spawner answers (the daemon cannot read another user's
+    /// `/proc/<pid>/status`); a direct child is read here, relative to the
+    /// daemon's own filters.
+    fn stage2_active(&mut self) -> bool {
+        match self {
+            #[cfg(feature = "direct-spawn")]
+            Handle::Direct(c) => crate::sandbox::stage2_active(c.id()),
+            #[cfg(target_os = "linux")]
+            Handle::Spawned(c) => c.stage2_active(),
         }
     }
 }
@@ -444,31 +464,40 @@ impl DriverProcess {
                 return Err(io::Error::other("the spawner needs Linux"));
             }
         } else {
-            let mut cmd = Command::new(&spec.launcher);
-            cmd.arg("--exec")
-                .arg(format!(
-                    "/proc/{}/fd/{}",
-                    std::process::id(),
-                    sealed.as_raw_fd()
-                ))
-                .arg("--name")
-                .arg(name)
-                .arg("--")
-                .args(&spec.args)
-                .env_clear()
-                .current_dir(&spec.work_dir)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            let mut child = cmd.spawn()?;
-            match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
-                (Some(i), Some(o), Some(e)) => {
-                    (Handle::Direct(child), Box::new(i), Box::new(o), Box::new(e))
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(io::Error::other("driver pipes are missing"));
+            #[cfg(not(feature = "direct-spawn"))]
+            {
+                return Err(io::Error::other(
+                    "no spawner socket, and direct spawning is not built in",
+                ));
+            }
+            #[cfg(feature = "direct-spawn")]
+            {
+                let mut cmd = Command::new(&spec.launcher);
+                cmd.arg("--exec")
+                    .arg(format!(
+                        "/proc/{}/fd/{}",
+                        std::process::id(),
+                        sealed.as_raw_fd()
+                    ))
+                    .arg("--name")
+                    .arg(name)
+                    .arg("--")
+                    .args(&spec.args)
+                    .env_clear()
+                    .current_dir(&spec.work_dir)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                let mut child = cmd.spawn()?;
+                match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
+                    (Some(i), Some(o), Some(e)) => {
+                        (Handle::Direct(child), Box::new(i), Box::new(o), Box::new(e))
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(io::Error::other("driver pipes are missing"));
+                    }
                 }
             }
         };
@@ -560,6 +589,12 @@ impl DriverProcess {
 
     pub(crate) fn recv(&self, wait: Duration) -> Option<Inbound> {
         self.inbox.pop(wait)
+    }
+
+    /// Whether the process shows both sandbox stages (see the contract,
+    /// section 7, item 7).
+    pub fn stage2_active(&mut self) -> bool {
+        self.child.stage2_active()
     }
 
     /// Whether the process has exited (and reaps it if so).

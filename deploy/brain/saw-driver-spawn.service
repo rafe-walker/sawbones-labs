@@ -27,9 +27,22 @@
 #     /etc/passwd once at start to find the two users.
 #
 # Capabilities: CAP_SETUID and CAP_SETGID (the drop, done by the launcher it
-# starts), CAP_CHOWN (hands the socket to the daemon's user), CAP_KILL (kills
-# a process of another user) and CAP_DAC_OVERRIDE (writes the cgroup files if
-# the delegated directory is not root's). Everything else is dropped.
+# starts), CAP_CHOWN (hands the socket to the daemon's user) and CAP_KILL
+# (kills a process of another user). Everything else is dropped. There is no
+# CAP_DAC_OVERRIDE: the delegated cgroup directory is root's and root owns its
+# files, so root writes them (limits, cgroup.procs, cgroup.kill) as owner.
+#
+# Killing a driver kills its whole cgroup (cgroup.kill, Linux 5.14 and later),
+# so nothing it forked outlives it, and a driver's slot counts against
+# --max-children until its cgroup is actually gone.
+#
+# ProtectProc= is deliberately NOT set here (the daemon's unit has
+# ProtectProc=invisible). This service reads /proc/<driver>/status to answer
+# the daemon's "is the second seccomp filter on" question, because the daemon
+# cannot read another user's process under invisible. hidepid would hide the
+# driver from this service too (it has no CAP_SYS_PTRACE, and a driver is not
+# dumpable). The daemon's and the driver's own files are hidden with
+# InaccessiblePaths= below instead.
 #
 # NOT YET PROVEN (needs the real Pi): that systemd 257 delegates the cgroup
 # controllers as written (Delegate= and DelegateSubgroup=), that the driver
@@ -71,7 +84,7 @@ RuntimeDirectoryMode=0711
 
 # Privileges
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL CAP_DAC_OVERRIDE
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL
 AmbientCapabilities=
 RestrictSUIDSGID=yes
 LockPersonality=yes
@@ -92,6 +105,10 @@ ProtectKernelLogs=yes
 ProtectClock=yes
 ProtectHostname=yes
 ReadWritePaths=/sys/fs/cgroup
+# The daemon's state, store, journal and configuration are not this service's,
+# nor the drivers' (they run in this service's mount namespace). Names are the
+# ones in saw-bench.service (StateDirectory=sawbones, /etc/sawbones).
+InaccessiblePaths=/var/lib/sawbones /etc/sawbones
 
 # Devices: none. The spawner and its drivers never open one.
 PrivateDevices=yes
