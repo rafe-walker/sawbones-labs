@@ -85,7 +85,9 @@ pub struct FenceExpect {
 /// someone else took the target since).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expect {
-    /// Who is committing.
+    /// Who is committing. Must equal the intent's principal; a journal
+    /// refuses a batch where they differ with [`JournalError::Invalid`], so
+    /// fences cannot be checked for one principal and written for another.
     pub principal: Principal,
     /// The host clock the hold expiries are compared with.
     pub now_ms: u64,
