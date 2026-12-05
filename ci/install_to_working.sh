@@ -274,6 +274,7 @@ self_test() {
     expect_refusal "refuses on a self-hosted runner" "github-hosted" CI=true GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted
     expect_refusal "--kit-only keeps the guard (no CI variable)" "CI=true" HOME=/tmp
     t "the --kit-only flag is documented in the header and handled" grep -q -- '--kit-only' "$0"
+    # shellcheck disable=SC2016 # the body expands in the child
     t "the --no-doors and --doors flags are documented and handled (#565)" bash -c 'grep -q -- "--no-doors)" "$1" && grep -q -- "--doors=?\*)" "$1"' _ "$0"
     kout=$(env -i PATH="$PATH" HOME=/tmp "$ROOT/ci/install_to_working.sh" --kit-only /bin/true 2>&1) && kst=0 || kst=$?
     # shellcheck disable=SC2016 # the body expands in the child
