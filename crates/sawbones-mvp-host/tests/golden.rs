@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use sawbones_mcp::{initialize_result_for, Server, PROTOCOL_VERSIONS};
+use sawbones_mcp::{initialize_result_for, Backend, Server, PROTOCOL_VERSIONS};
 use sawbones_mvp_host::sim::SimWorld;
 use sawbones_mvp_host::tools::list;
 use sawbones_mvp_host::{Bench, INSTRUCTIONS, SERVER_NAME};
