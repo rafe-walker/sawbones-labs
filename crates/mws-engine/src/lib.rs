@@ -21,7 +21,7 @@
 //!   plugs in there).
 //!
 //! The traits and types come first ([`domain`], [`journal`], [`hold`],
-//! [`principal`], [`step`], [`version`], [`config`]) so that other hosts can
+//! [`principal`], [`receipt`], [`step`], [`version`], [`config`]) so that other hosts can
 //! build against them; the plan, commit and journal code moves here from
 //! `sawbones-mvp-host` in later pull requests.
 //!
@@ -36,6 +36,7 @@ pub mod domain;
 pub mod hold;
 pub mod journal;
 pub mod principal;
+pub mod receipt;
 pub mod step;
 pub mod version;
 
