@@ -62,8 +62,10 @@ use serde_json::{Map, Value};
 
 use sawbones_mcp::sterile::is_design_decimal;
 
+use crate::config::Kind;
+use crate::host::Host;
 use crate::store::decimal::{cmp_dec, parse as parse_dec};
-use crate::wait::Cmp;
+use crate::wait::{self, Cmp, Freshness};
 
 /// Most conditions in one capture, `stop_when` and `mark_when` together.
 pub const MAX_CONDITIONS: usize = 4;
@@ -183,6 +185,10 @@ pub struct Spec {
 /// instrument inventory (a driver's manifest and the configuration), so this
 /// module names no reader and no driver.
 pub trait Catalog {
+    /// Whether `target` can capture in `mode` on this build. The meter's
+    /// on-board log is a later step (it needs the instrument's own log
+    /// commands), so a catalog may say no.
+    fn mode_available(&self, target: &str, mode: Mode) -> bool;
     /// Whether `source` is a bench-owned, numeric source of instrument
     /// `target`. A source on a listen-only port, or a text channel, is not.
     fn owns_numeric(&self, target: &str, source: &str) -> bool;
@@ -369,6 +375,12 @@ pub fn parse(arguments: &Value, cat: &dyn Catalog) -> Result<Spec, Refusal> {
                 "a captured source must be a bench-owned numeric source of the target instrument",
             ));
         }
+    }
+    if !cat.mode_available(&target, mode) {
+        return Err(refuse(
+            "not_in_this_phase",
+            "this mode is not built for this instrument yet; use host_poll",
+        ));
     }
     let rate = match m.get("rate").and_then(Value::as_u64) {
         Some(r) => u32::try_from(r).map_err(|_| {
@@ -979,6 +991,21 @@ impl JobStore {
             .collect()
     }
 
+    /// Pushes a sample to one running job.
+    pub fn observe_job(&mut self, id: u64, sample: &Sample) -> Vec<(u64, Vec<Event>)> {
+        match self.jobs.get_mut(&id).filter(|j| j.running()) {
+            Some(j) => {
+                let ev = j.observe(sample);
+                if ev.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![(id, ev)]
+                }
+            }
+            None => Vec::new(),
+        }
+    }
+
     /// Ends every running job on `instrument` (`changed_at_panel` or
     /// `instrument_lost`).
     pub fn end_on(&mut self, instrument: &str, how: Ended, at_ns: i64) {
@@ -998,6 +1025,140 @@ impl JobStore {
     }
 }
 
+// ---- the host as the catalog and the sample source ---------------------------
+
+/// The latency allowed between an instrument's reading and the daemon acting
+/// on it, added to a source's period for the least `within_ms`.
+pub const LATENCY_MS: u64 = 250;
+
+/// The bench's slots as a [`Catalog`]. It reads what the host observes, the
+/// same view `read` and `wait_for` use, so a driver-backed instrument (which
+/// reaches the host through the `Instrument` trait) needs nothing here.
+#[derive(Debug, Clone, Copy)]
+pub struct HostCatalog<'a>(pub &'a Host);
+
+impl HostCatalog<'_> {
+    fn poll_ms(&self, source: &str) -> Option<u64> {
+        let (instrument, _) = source.split_once('/')?;
+        let slot = self.0.slot(instrument)?;
+        (slot.config().kind != Kind::SerialTap).then(|| slot.config().poll_ms.max(1))
+    }
+}
+
+impl Catalog for HostCatalog<'_> {
+    fn mode_available(&self, _target: &str, mode: Mode) -> bool {
+        mode == Mode::HostPoll
+    }
+
+    fn owns_numeric(&self, target: &str, source: &str) -> bool {
+        let Some((instrument, _)) = source.split_once('/') else {
+            return false;
+        };
+        if instrument != target {
+            return false;
+        }
+        let Some(slot) = self.0.slot(instrument) else {
+            return false;
+        };
+        // A tap serves counters, not measurements of the bench.
+        if slot.config().kind == Kind::SerialTap {
+            return false;
+        }
+        match slot.channels().get(source) {
+            Some(ch) => ch
+                .latest()
+                .is_none_or(|r| is_design_decimal(r.value().text())),
+            // No reading yet: no channels to judge from, so a source cannot
+            // be told from a typo. Refuse until the instrument has reported.
+            None => false,
+        }
+    }
+
+    fn period_ms(&self, source: &str) -> Option<u64> {
+        self.poll_ms(source)
+    }
+
+    fn min_within_ms(&self, source: &str) -> Option<u64> {
+        self.poll_ms(source).map(|p| p + LATENCY_MS)
+    }
+
+    fn max_rate(&self, target: &str, mode: Mode) -> Option<u32> {
+        let slot = self.0.slot(target)?;
+        match mode {
+            Mode::HostPoll => {
+                let per_s = 1000 / slot.config().poll_ms.max(1);
+                Some(u32::try_from(per_s.max(1)).unwrap_or(u32::MAX))
+            }
+            Mode::OnboardLog => None,
+        }
+    }
+}
+
+/// Where each running job has read up to: the receive time of the last
+/// reading it was given, per job and source.
+#[derive(Debug, Default)]
+pub struct Cursors(BTreeMap<(u64, String), i64>);
+
+/// One look at the host for every running job: each fresh reading received
+/// since the job's cursor is pushed in order, and a source that is stale or
+/// absent pushes one missed sample. Ends jobs that ran their duration.
+/// Nothing here waits, ticks the host or opens anything. Returns each job's
+/// events.
+pub fn pump(host: &Host, jobs: &mut JobStore, cursors: &mut Cursors) -> Vec<(u64, Vec<Event>)> {
+    let now = host.now().as_unix_nanos();
+    let mut out: Vec<(u64, Vec<Event>)> = Vec::new();
+    let work: Vec<(u64, Vec<String>)> = jobs
+        .all()
+        .filter(|j| j.running())
+        .map(|j| (j.id, j.spec.sources.clone()))
+        .collect();
+    for (id, sources) in work {
+        for source in sources {
+            let key = (id, source.clone());
+            let since = cursors.0.get(&key).copied();
+            let Ok(mut seen) = wait::check(host, std::slice::from_ref(&source), &[since]) else {
+                continue;
+            };
+            let Some(sample) = seen.pop() else { continue };
+            let samples: Vec<Sample> = match sample.state {
+                Freshness::Fresh => sample
+                    .new
+                    .iter()
+                    .map(|(at, v)| Sample {
+                        source: source.clone(),
+                        at_ns: *at,
+                        value: Some(v.clone()),
+                    })
+                    .collect(),
+                Freshness::Stale | Freshness::Absent => vec![Sample {
+                    source: source.clone(),
+                    at_ns: now,
+                    value: None,
+                }],
+            };
+            for s in samples {
+                if s.value.is_some() {
+                    let c = cursors.0.entry(key.clone()).or_insert(s.at_ns);
+                    *c = (*c).max(s.at_ns);
+                }
+                for (jid, ev) in jobs.observe_job(id, &s) {
+                    match out.iter_mut().find(|(i, _)| *i == jid) {
+                        Some((_, v)) => v.extend(ev),
+                        None => out.push((jid, ev)),
+                    }
+                }
+            }
+        }
+    }
+    for id in jobs.tick(now) {
+        cursors.0.retain(|(j, _), _| *j != id);
+    }
+    cursors
+        .0
+        .retain(|(j, _), _| jobs.all().any(|x| x.id == *j && x.running()));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1005,6 +1166,9 @@ mod tests {
 
     struct Cat;
     impl Catalog for Cat {
+        fn mode_available(&self, _: &str, _: Mode) -> bool {
+            true
+        }
         fn owns_numeric(&self, target: &str, source: &str) -> bool {
             source.starts_with(&format!("{target}/")) && !source.ends_with("/text")
         }
