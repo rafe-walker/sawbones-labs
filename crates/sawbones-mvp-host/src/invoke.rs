@@ -70,10 +70,12 @@ use sha2::{Digest, Sha256};
 use sawbones_policy::ops::{Lane, OpKind};
 use sawbones_reading::UtcNanos;
 
+use crate::jobs::JobIds;
 use crate::journal::{
     self, Body, Digest32, Effect, IdemKey, Intent, IntentToken, Journal, JournalError, KeyStatus,
     LatchState as JLatch, Outcome as JOutcome, Principal, Step, Target, Verdict,
 };
+use crate::operator::{self, OperatorJobs};
 use crate::plan::{
     BenchView, HoldInfo, LatchStamp, OpRequest, PlanRecord, PlanRefusal, PlannedStep, Planner,
     StepVerdict, TakeError,
@@ -217,6 +219,15 @@ pub trait BenchFacts {
     fn instrument_enrolled(&self, id: &str) -> bool;
     /// The content version of a stored set of readings the caller may see.
     fn handle_version(&self, handle: &str) -> Option<String>;
+    /// The node `name`, for `operator.request`: the owner's signed statement
+    /// and the meter's state now. `None`: there is no such node.
+    fn node(&self, _name: &str) -> Option<crate::operator::NodeInfo> {
+        None
+    }
+    /// One look at `source` now, the baseline a request is judged from.
+    fn seen(&self, _source: &str) -> Option<crate::operator::Seen> {
+        None
+    }
 }
 
 /// The planner's view of the bench: the bench's facts, the lane's holds and
@@ -259,6 +270,10 @@ impl BenchView for View<'_> {
 
     fn handle_version(&self, _: &Principal, handle: &str) -> Option<String> {
         self.facts.handle_version(handle)
+    }
+
+    fn node(&self, name: &str) -> Option<crate::operator::NodeInfo> {
+        self.facts.node(name)
     }
 
     fn hold_on(&self, instrument: &str) -> Option<HoldInfo> {
@@ -490,6 +505,7 @@ fn object_word(k: OpKind) -> &'static str {
         OpKind::NoteAdd => "note",
         OpKind::TimemarkAdd => "timemark",
         OpKind::HoldAcquire | OpKind::HoldRelease => "hold",
+        OpKind::OperatorRequest => "job",
     }
 }
 
@@ -587,6 +603,8 @@ pub struct Call<'a> {
 pub struct SafeLane {
     holds: HoldStore,
     notes: NoteLog,
+    /// The requests made to the person at the bench (`operator.request`).
+    jobs: OperatorJobs,
     /// The first receipt of each settled intent, by the intent's sequence,
     /// for a replay in the same run. After a restart a replay is rebuilt from
     /// the journal.
@@ -616,6 +634,8 @@ struct Executed {
     proof: Vec<Proof>,
     /// Whether the outcome reached the journal.
     sealed: bool,
+    /// Text of the landed steps that the reply carries.
+    notices: Vec<String>,
 }
 
 /// What a landed step left, to undo it.
@@ -624,12 +644,25 @@ enum Undo {
     ReleaseHold(String),
     RestoreHold(HoldInfo),
     RemoveNote(String),
+    CancelJob(String),
 }
 
 struct Landed {
     id: Option<String>,
     pointer: Option<String>,
     undo: Undo,
+    /// Host-written text the reply carries (the instruction for the person).
+    notice: Option<String>,
+}
+
+/// What an operation that starts a job needs besides the lane's stores: the
+/// job store and its handle allocator, the bench's facts, and the host's
+/// time. The lane's hooks into `operator` are one call per step.
+struct Ops<'a> {
+    jobs: &'a mut OperatorJobs,
+    ids: &'a mut JobIds,
+    facts: &'a dyn BenchFacts,
+    at: UtcNanos,
 }
 
 /// Whether a step can run now, looked at before its started marker is
@@ -640,6 +673,7 @@ struct Landed {
 fn precheck(
     holds: &HoldStore,
     notes: &NoteLog,
+    ops: &Ops<'_>,
     step: &PlannedStep,
     who: &Principal,
 ) -> Result<(), &'static str> {
@@ -658,6 +692,8 @@ fn precheck(
         },
         Some(OpKind::NoteAdd) if notes.notes().len() >= MAX_NOTES => Err("store_full"),
         Some(OpKind::NoteAdd) => Ok(()),
+        Some(OpKind::OperatorRequest) if ops.jobs.has_room() => Ok(()),
+        Some(OpKind::OperatorRequest) => Err("store_full"),
         Some(OpKind::TimemarkAdd) | None => Err("not_in_this_phase"),
     }
 }
@@ -680,6 +716,7 @@ fn bench_proof() -> Effect {
 fn run_step(
     holds: &mut HoldStore,
     notes: &mut NoteLog,
+    ops: &mut Ops<'_>,
     step: &PlannedStep,
     who: &Principal,
     tripped: bool,
@@ -691,6 +728,7 @@ fn run_step(
                 id: Some(h.id.clone()),
                 pointer: None,
                 undo: Undo::None,
+                notice: None,
             }),
             Some(_) => Err("held"),
             None => {
@@ -698,6 +736,7 @@ fn run_step(
                 Ok(Landed {
                     pointer: Some(format!("/holds/{}", h.id)),
                     undo: Undo::ReleaseHold(h.id.clone()),
+                    notice: None,
                     id: Some(h.id),
                 })
             }
@@ -711,6 +750,7 @@ fn run_step(
                     id: Some(h.id.clone()),
                     pointer: Some(format!("/holds/{}", h.id)),
                     undo: Undo::RestoreHold(h),
+                    notice: None,
                 })
             }
         },
@@ -720,6 +760,32 @@ fn run_step(
             Ok(Landed {
                 pointer: Some(format!("/notes/{id}")),
                 undo: Undo::RemoveNote(id.clone()),
+                notice: None,
+                id: Some(id),
+            })
+        }
+        Some(OpKind::OperatorRequest) => {
+            let req = operator::parse_args(&step.args).map_err(|_| "invalid_arguments")?;
+            let node = ops.facts.node(target).ok_or("no_such_node")?;
+            let seen = ops.facts.seen(&req.source);
+            let job = ops
+                .jobs
+                .start(
+                    ops.ids,
+                    who,
+                    tripped,
+                    target,
+                    &req,
+                    &node,
+                    seen.as_ref(),
+                    ops.at,
+                )
+                .ok_or("store_full")?;
+            let (id, text) = (job.id.clone(), job.text());
+            Ok(Landed {
+                pointer: Some(format!("/jobs/{id}")),
+                undo: Undo::CancelJob(id.clone()),
+                notice: Some(text),
                 id: Some(id),
             })
         }
@@ -727,7 +793,7 @@ fn run_step(
     }
 }
 
-fn apply_undo(holds: &mut HoldStore, notes: &mut NoteLog, undo: Undo) {
+fn apply_undo(holds: &mut HoldStore, notes: &mut NoteLog, jobs: &mut OperatorJobs, undo: Undo) {
     match undo {
         Undo::None => {}
         Undo::ReleaseHold(id) => {
@@ -735,6 +801,7 @@ fn apply_undo(holds: &mut HoldStore, notes: &mut NoteLog, undo: Undo) {
         }
         Undo::RestoreHold(h) => holds.restore(h),
         Undo::RemoveNote(id) => notes.remove(&id),
+        Undo::CancelJob(id) => jobs.cancel(&id),
     }
 }
 
@@ -745,6 +812,7 @@ fn execute(
     journal: &mut Journal,
     holds: &mut HoldStore,
     notes: &mut NoteLog,
+    ops: &mut Ops<'_>,
     record: &PlanRecord,
     who: &Principal,
     tripped: bool,
@@ -762,7 +830,7 @@ fn execute(
         // Each step is journaled the real way (#499): the started marker
         // before the effect, then the effect, then its proof. A step that
         // cannot run is refused first, with nothing journaled for it.
-        if let Err(c) = precheck(holds, notes, step, who) {
+        if let Err(c) = precheck(holds, notes, ops, step, who) {
             code = c;
             failing = Some(i);
             first_unrun = i + 1;
@@ -778,7 +846,7 @@ fn execute(
             first_unrun = i + 1;
             break;
         }
-        match run_step(holds, notes, step, who, tripped) {
+        match run_step(holds, notes, ops, step, who, tripped) {
             Ok(l) => {
                 let wrote = journal.record_effect(&token, i as u32, bench_proof(), at);
                 landed.push((i, l));
@@ -819,12 +887,13 @@ fn execute(
         .collect();
     let mut changed = Vec::new();
     let mut proof = Vec::new();
+    let mut notices = Vec::new();
     let mut undone = false;
     if failed && undoes {
         for (i, l) in landed.drain(..).rev() {
             items[i].id = l.id.clone();
             items[i].outcome = ItemOutcome::RolledBack;
-            apply_undo(holds, notes, l.undo);
+            apply_undo(holds, notes, ops.jobs, l.undo);
             // A put-back that cannot be journaled is still done in memory.
             let _ = journal.record_effect(&token, i as u32, Effect::Undone, at);
             undone = true;
@@ -835,6 +904,9 @@ fn execute(
             items[*i].outcome = ItemOutcome::Applied;
             if let Some(p) = &l.pointer {
                 changed.push(p.clone());
+            }
+            if let Some(t) = &l.notice {
+                notices.push(t.clone());
             }
             proof.push(Proof {
                 step: *i,
@@ -892,6 +964,7 @@ fn execute(
         changed,
         proof,
         sealed,
+        notices,
     };
     // Applied or partial, but the journal does not say so: it is not a clean
     // outcome the journal can back, so it is reported as unknown.
@@ -913,6 +986,7 @@ impl SafeLane {
         SafeLane {
             holds: HoldStore::default(),
             notes: NoteLog::default(),
+            jobs: OperatorJobs::default(),
             first: HashMap::new(),
         }
     }
@@ -929,12 +1003,30 @@ impl SafeLane {
         &self.notes
     }
 
+    /// The requests made to the person at the bench.
+    #[must_use]
+    pub fn jobs(&self) -> &OperatorJobs {
+        &self.jobs
+    }
+
+    /// Looks at every waiting request's source and judges the readings that
+    /// arrived; each request that ends is written to the bench log as a
+    /// host-written note. Called after each host tick.
+    pub fn observe_jobs(&mut self, host: &crate::host::Host) {
+        for done in self.jobs.observe(host) {
+            // A full log drops the note; the job's own state still says how
+            // it ended.
+            let _ = self.notes.add(&done.principal, &done.note, done.tripped);
+        }
+    }
+
     /// Runs one `invoke_safe` call against the bench's planner and journal
     /// (`None`: the daemon has none open, so nothing is changed).
     pub fn invoke(
         &mut self,
         planner: &mut Planner,
         journal: Option<&mut Journal>,
+        ids: &mut JobIds,
         call: &Call<'_>,
         arguments: Value,
     ) -> Reply {
@@ -1186,8 +1278,15 @@ impl SafeLane {
         let SafeLane {
             holds,
             notes,
+            jobs,
             first,
         } = self;
+        let mut ops = Ops {
+            jobs,
+            ids,
+            facts: call.facts,
+            at: call.at,
+        };
         let token = match journal.record_intent(
             Intent {
                 key,
@@ -1228,8 +1327,9 @@ impl SafeLane {
         };
 
         let (ex, seq) = execute(
-            journal, holds, notes, &record, &who, tripped, token, call.at,
+            journal, holds, notes, &mut ops, &record, &who, tripped, token, call.at,
         );
+        let notices = ex.notices.clone();
 
         let object = if direct {
             let id = ex
@@ -1305,7 +1405,16 @@ impl SafeLane {
                 );
                 r
             }
-            _ => build(input),
+            _ => {
+                let mut r = build(input);
+                // What the person is to be asked, written by the host. The
+                // agent carries it to the bench in chat.
+                for t in &notices {
+                    r.line.push_str(" Ask the person at the bench: ");
+                    r.line.push_str(t);
+                }
+                r
+            }
         }
     }
 

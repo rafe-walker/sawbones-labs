@@ -884,12 +884,17 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 [[package]]
 name = "mws-engine"
 version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "mws-mcp"
 version = "0.0.0"
 dependencies = [
  "mws-engine",
+ "serde_json",
 ]
 
 [[package]]
@@ -1082,6 +1087,13 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "sawbones-approval-helper"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "sawbones-approvals"
