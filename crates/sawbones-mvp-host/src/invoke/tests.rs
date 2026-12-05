@@ -1433,32 +1433,3 @@ fn regression_519_a_version_conflict_at_commit_says_the_plan_is_used_up() {
     );
     assert_eq!(code(&r), "no_such_plan");
 }
-
-/// #519: the first receipts kept for replays are bounded, oldest first, and a
-/// replay of one that was dropped is rebuilt from the journal.
-#[test]
-fn regression_519_the_first_receipts_are_capped_and_an_evicted_replay_is_rebuilt() {
-    let (mut l, _d) = lane("first-cap");
-    let f = facts();
-    let r = run(&mut l, "agent-1", &f, note_args("key-00000001", "one"));
-    assert_eq!(mws(&r)["outcome"], "applied");
-    assert_eq!(l.lane.first.len(), 1);
-    // The cap drops the oldest sequence first.
-    let any = l.lane.first.values().next().unwrap().clone();
-    let mut m: HashMap<u64, ReceiptInput> = HashMap::new();
-    for seq in 1..=5 {
-        remember_first(&mut m, seq, any.clone(), 3);
-    }
-    let mut kept: Vec<u64> = m.keys().copied().collect();
-    kept.sort_unstable();
-    assert_eq!(kept, vec![3, 4, 5]);
-    assert_eq!(MAX_FIRST_RECEIPTS, 4096);
-    // Evict the first receipt of the call above: its replay still works.
-    l.lane.first.clear();
-    let before = entries(&l);
-    let again = run(&mut l, "agent-1", &f, note_args("key-00000001", "one"));
-    assert_eq!(mws(&again)["replayed"], true, "{again:?}");
-    assert_eq!(mws(&again)["outcome"], "applied");
-    assert_eq!(entries(&l), before, "no new effect");
-    assert_eq!(l.notes().notes().len(), 1);
-}

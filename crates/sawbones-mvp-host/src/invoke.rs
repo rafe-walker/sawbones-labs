@@ -665,27 +665,6 @@ pub struct SafeLane {
     first: HashMap<u64, ReceiptInput>,
 }
 
-/// Keeps `input` as intent `seq`'s first receipt, dropping the oldest
-/// intents' receipts past `cap`.
-fn remember_first(
-    first: &mut HashMap<u64, ReceiptInput>,
-    seq: u64,
-    input: ReceiptInput,
-    cap: usize,
-) {
-    first.insert(seq, input);
-    while first.len() > cap {
-        let Some(oldest) = first.keys().min().copied() else {
-            break;
-        };
-        first.remove(&oldest);
-    }
-}
-
-/// The most first receipts the lane keeps for replays (#519). Past it the
-/// oldest intent's receipt is dropped; its replay is rebuilt from the journal.
-pub const MAX_FIRST_RECEIPTS: usize = 4096;
-
 impl Default for SafeLane {
     fn default() -> Self {
         Self::new()
@@ -1462,7 +1441,7 @@ impl SafeLane {
                 Situation::Applied | Situation::Partial | Situation::RolledBack
             )
         {
-            remember_first(first, seq, input.clone(), MAX_FIRST_RECEIPTS);
+            first.insert(seq, input.clone());
         }
         match input.situation {
             Situation::Refused { code, .. } => settled_refusal(
