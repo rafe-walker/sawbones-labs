@@ -36,7 +36,7 @@ Every refusal below uses the one shape the design already sets. It is stated onc
 | Put a probe on a named node | `node`: a node name from the owner-signed configuration | Built by the host from the vocabulary and the node name, never written by the agent. Exact wording: **open: owner question** | none | `node` must be a configured node that has a bench-owned source able to read it | D 9.8 |
 | Take a probe off | `node`: as above | As above | none | As above | D 9.8 |
 
-- The machine spellings of the two kinds (for example `probe_on`, `probe_off`) are **open: owner question**; the design names the two acts and no identifiers.
+- The machine spellings of the two kinds are `probe_on` and `probe_off` (built in #450 as the lead's reading of question 1; open to the owner's veto). The design names the two acts and no identifiers. For `probe_off` the band says where the hand-held source should read once the probe is off the node; it follows the same rules as `probe_on`, so it cannot be an open-circuit band.
 - Nothing else is on the list. Turning a supply to a value, raising a load, wiring a meter in series and changing a meter's function are not in the vocabulary (D 9.8, red-team card 21 in D 20).
 - Each control's allowed values would come from the owner-signed configuration (D 9.8). There are no controls on the MVP vocabulary.
 - The host adds one fixed line after the meter has been on a current function: check which jack the lead is in (D 9.8, D 9.1).
@@ -48,7 +48,7 @@ Every refusal below uses the one shape the design already sets. It is stated onc
 |---|---|---|---|---|---|
 | `instruction` | one kind from 1a | none | exactly the two kinds above | The one thing the person is asked to do | D 9.8 |
 | `expect` | one comparison from 1c | per source | see 1c | When the request counts as done | D 9.8, D 7.3 |
-| `timeout_s` | integer | s | **open: owner question** | How long the job waits for the reading to move into the band | D 9.8 |
+| `timeout_s` | integer | s | 1 to 600 (built in #450; lead's reading of question 8) | How long the job waits for the reading to move into the band | D 9.8 |
 
 ### 1c. `expect` forms
 
@@ -70,16 +70,18 @@ Rules that come with the form, all from D 9.8:
 
 The full list of `cmp` words for `read` and `checks` is not closed in the design. The design shows `between` (D 7.3) and `lt` (D 11) in examples, and says only "a closed comparison". The full set is **open: owner question** (question 2). It does not change this list, which allows `between` alone.
 
-Outcomes of the job, as the design names them: completed (reading moved into the band), `already_plausible`, and a timeout. A timeout is a normal result with the current state (D 11, for waits). The exact outcome word for a timeout is **open: owner question** (part of question 1).
+Outcomes of the job, as the design names them: completed (reading moved into the band), `already_plausible`, and a timeout. A timeout is a normal result with the current state (D 11, for waits). Built in #450 as the words `completed`, `already_plausible`, `timed_out` and `cancelled` (a later step of its plan failed); the timeout word is the lead's reading, open to the owner's veto.
+
+**Codes added by `operator.request` (#450):** `not_in_vocabulary` (an instruction or `cmp` not on the list), `bad_decimal`, `invalid_band` (`low` not below `high`), `timeout_out_of_range`, `no_such_node`, `source_not_on_node` (the node's source in the signed configuration is another), `band_reaches_noise` and `not_permitted` (the meter is on, or may be on, a stimulus function). The node, its one source, its noise floor and its placement come from the signed configuration's `[[node]]` sections; the agent writes none of them.
 
 ### 1d. Hand-held sources
 
 | Item | Value | Source |
 |---|---|---|
-| How a source becomes hand-held | The owner-signed configuration marks it `placement: by hand` | D 9.8 |
+| How a source becomes hand-held | The owner-signed configuration marks its `[[node]]` `placement = "by_hand"` (built in #450) | D 9.8 |
 | What it belongs to | No node. A `read` by node never returns it | D 9.8 |
 | Label on every reading from it, in both halves of the result | `asked: <node> \| plausible at <time, RFC 3339 UTC> \| not verified` | D 9.8 |
-| The label lapses when | the reading leaves the band; another request is made; a stated time passes. The stated time is **open: owner question** | D 9.8 |
+| The label lapses when | the reading leaves the band; another request is made; a stated time passes. The stated time is 300 s in #450 (lead's reading, open to the owner's veto) | D 9.8 |
 | Label for a stimulus measurement the person set up | `set up by the person \| wiring not verified` | D 9.8 |
 
 ### Anything else
@@ -326,11 +328,24 @@ There is no agent argument, field or tool path that moves a mark up (red-team ca
 | `bad_handle`, `no_such_handle` | A time mark names something that is not an `rd-N`, or one the principal cannot see. | code (`tools.rs`) |
 | `no_such_instrument`, `no_such_hold` | The target is not an enrolled instrument, or not a live hold of the caller's (another principal's hold reads as none, so ids cannot be probed). | added |
 | `conflicting_steps` | Two hold steps in one plan act on the same instrument; each step is judged against the bench as it is now. | added |
-| `too_many_plans` | The principal already has 32 live plans. | added |
+| `too_many_plans` | The principal already has 32 live plans, or the daemon already holds 256 (`MAX_PLANS_PER_PRINCIPAL`, `MAX_LIVE_PLANS`), or this run has made a million. | added |
 | `journal_unavailable` | `session_query {idempotency_key}` on a bench with no intent journal (stdio and simulated modes) or whose daemon could not open it at start; `plan` on a daemon that could not open it (it cannot see unsettled intents). | added (D 9.5, 9.6) |
 | `no_such_plan`, `plan_expired` | At commit: the plan id is unknown, used, void after a restart or another principal's; or its 600 s passed. | added (D 9.2) |
 
 Words of `plan`'s structured half (#501): a step's `verdict` is `would_apply`, `no_op` or `refused`, and its `code` is one of the codes above or null. A refusal carries `steps` with only `index`, `verdict` and `code` per step. A plan's `after` is a list of `records_added`, `holds_changed`, `settings_changed` and `settings_unchanged`.
+
+## 8. Codes of `invoke_safe` (phase B, #449)
+
+`invoke_safe` (D 9.4) answers a refusal before any effect with a receipt (`outcome: not_applied`, the code in `mws.code`) and leaves the key free. It reuses the codes of section 7 for what the planner finds (`version_required`, `version_conflict`, `held`, `no_such_hold`, `no_such_plan`, `plan_expired` and the rest), and adds these.
+
+| Code | When | Source |
+|---|---|---|
+| `wrong_tool` | The plan or operation is above the safe lane (the refusal names the right tool), or `ops` holds two or more operations (it names `plan`). | D 9.4 |
+| `idempotency_key_reused` | The key is bound to a different request (plan digest, or on the direct path the canonical operation and its `if_version`). | D 9.5 |
+| `in_progress` | The key's intent has no outcome yet: `outcome: unknown`, `repeat: same_key`. | D 9.4 |
+| `journal_unavailable` | The intent journal is not open or cannot be written (no intent, or no started marker, so no effect began); nothing was changed. | D 9.6, added |
+| `not_in_this_phase` | The plan library declares the kind, and this build has no effect for it (today `timemark.add`). Reused from `explain`. | code (`tools.rs`), added |
+| `store_full` | A hold or a note could not be kept (256 holds, 1000 notes). Under `all_or_nothing` the landed steps are put back (`rolled_back`). | added |
 
 ## Gaps with the code on main
 

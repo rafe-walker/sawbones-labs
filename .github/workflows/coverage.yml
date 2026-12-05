@@ -1,0 +1,63 @@
+name: Coverage
+
+# Informational, never a merge gate, so it runs on main and nightly, not on
+# every pull request push (#565). Moved out of ci.yml, which now has no
+# coverage job for `ci-ok` to wait on.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+jobs:
+  coverage:
+    name: coverage (informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      # Cache family: coverage (llvm-cov builds do not mix with plain ones); saver (#455).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: coverage
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-llvm-cov
+      - name: Build the plugin runner without coverage instrumentation (#173)
+        # The runner is the plugin host's sandboxed child. An instrumented
+        # build tries to write its .profraw at exit, which its seccomp filter
+        # forbids, so it dies with SIGSYS. The host side is still measured.
+        run: cargo build --locked -p sawbones-plugin-host --bin sawbones-plugin-runner
+      - name: Measure coverage
+        env:
+          SAWBONES_PLUGIN_RUNNER: ${{ github.workspace }}/target/debug/sawbones-plugin-runner
+        run: cargo llvm-cov --workspace --locked --json --summary-only --output-path coverage.json
+      - name: Name the corrupt profiles (#383)
+        if: failure()
+        run: |
+          llvm_profdata=$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-profdata | head -n 1)
+          for f in target/llvm-cov-target/*.profraw; do
+            size=$(stat -c %s "$f")
+            if "$llvm_profdata" show "$f" > /dev/null 2>&1; then echo "ok      $size $f"; else echo "INVALID $size $f"; fi
+          done
+      - name: Per-crate line coverage table
+        run: python3 ci/coverage_summary.py coverage.json >> "$GITHUB_STEP_SUMMARY"

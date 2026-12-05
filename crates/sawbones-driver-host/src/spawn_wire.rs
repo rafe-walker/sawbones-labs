@@ -5,7 +5,9 @@
 //! descriptor (`SCM_RIGHTS`); the spawner answers [`ServerMsg::Started`] with
 //! the three pipe ends attached (the driver's stdin, stdout and stderr), or
 //! [`ServerMsg::Refused`]. Later the daemon may send [`ClientMsg::Kill`], and
-//! the spawner sends [`ServerMsg::Exited`] when the process ends. If the
+//! the spawner sends [`ServerMsg::Exited`] when the process ends. The daemon
+//! may also send [`ClientMsg::Status`] (a few times) to learn whether the
+//! driver's second sandbox is on. If the
 //! connection closes, the spawner kills the process.
 //!
 //! Messages are a 4-byte big-endian length (at most [`MAX_MESSAGE_BYTES`])
@@ -48,6 +50,12 @@ pub enum ClientMsg {
     },
     /// Kill the process now.
     Kill {},
+    /// Ask whether the process shows both sandbox stages. The daemon cannot
+    /// read another user's `/proc/<pid>/status` (`ProtectProc=invisible`), so
+    /// the spawner reads it and compares the child's seccomp filter count
+    /// with its own (inherited) count plus stage 1 and stage 2. Answered
+    /// with [`ServerMsg::Sandbox`].
+    Status {},
 }
 
 /// A message from the spawner.
@@ -64,6 +72,12 @@ pub enum ServerMsg {
     Refused {
         /// Why.
         reason: String,
+    },
+    /// The answer to [`ClientMsg::Status`].
+    Sandbox {
+        /// Whether the process shows the stage-1 and stage-2 filters on top
+        /// of the ones the spawner itself has.
+        stage2: bool,
     },
     /// The process ended.
     Exited {
@@ -234,6 +248,17 @@ mod tests {
         let mut text = String::new();
         File::from(r).read_to_string(&mut text).unwrap();
         assert_eq!(text, "hi");
+    }
+
+    #[test]
+    fn the_status_question_and_its_answer_round_trip() {
+        let (a, b) = pair();
+        send_msg(&a, &ClientMsg::Status {}, &[]).unwrap();
+        let (got, _): (ClientMsg, _) = recv_msg(&b, 0).unwrap().unwrap();
+        assert_eq!(got, ClientMsg::Status {});
+        send_msg(&b, &ServerMsg::Sandbox { stage2: true }, &[]).unwrap();
+        let (got, _): (ServerMsg, _) = recv_msg(&a, 0).unwrap().unwrap();
+        assert_eq!(got, ServerMsg::Sandbox { stage2: true });
     }
 
     #[test]

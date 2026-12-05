@@ -106,6 +106,8 @@ pub struct SpawnSpec {
     /// The root spawner's socket. `Some`: the driver runs as the fixed user
     /// `saw-driver` through the spawner (the launcher and the working
     /// directory above are then the spawner's own). `None`: the direct mode,
-    /// a child of the daemon's own user, for CI and tests.
+    /// a child of the daemon's own user, for CI and tests; it exists only
+    /// when the `direct-spawn` feature is on, which the daemon leaves off,
+    /// and without it `None` is an error.
     pub spawner_socket: Option<PathBuf>,
 }

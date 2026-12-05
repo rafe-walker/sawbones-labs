@@ -18,9 +18,9 @@
 //! named by its position and its typed code. The structured half is built
 //! only from closed words, counts and ids that passed those checks.
 //!
-//! **PROVISIONAL**: no commit tool serves a plan's `next_call` yet
-//! (`invoke_safe`, #449), and the bench has no holds, so `hold.*` steps are
-//! refused with `no_such_hold` or planned against an empty hold table.
+//! A plan's `next_call` is served by `invoke_safe` ([`crate::invoke`], #449),
+//! which uses the bench's own planner and journal. `State` gives the planner
+//! the safe lane's holds, so `hold.*` steps are planned against them.
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -33,8 +33,10 @@ use sawbones_policy::ops::{LatchNeed, OpKind};
 
 use crate::handles::{HandleBackend, Resolved};
 use crate::host::Host;
+use crate::invoke::HoldStore;
 use crate::journal::{
-    Body, Code, Guarantee, IdemKey, Journal, JournalError, Outcome, Principal, Settlement,
+    Body, Code, Guarantee, IdemKey, Journal, JournalError, LatchState as JournalLatch, Outcome,
+    Principal, Settlement,
 };
 use crate::latch::HostLatch;
 use crate::plan::{
@@ -67,21 +69,18 @@ pub(crate) struct State<'a> {
     pub journal: Option<&'a Journal>,
     /// The caller's name in served mode; `None` in stdio and simulated modes.
     pub who: Option<&'a str>,
+    /// The safe lane's holds (`hold.acquire`, `hold.release`), when the call
+    /// should see them. `invoke_safe` reads the bench through this same
+    /// state with the journal and the holds left out, because it holds them
+    /// itself.
+    pub holds: Option<&'a HoldStore>,
+    /// The journal's unsettled targets and last settled sequences, read once
+    /// per call and only if a step needs them (#489).
+    pub journal_index: std::cell::OnceCell<crate::invoke::JournalIndex<'a>>,
 }
 
-impl BenchView for State<'_> {
-    fn latch_clear(&self, _: &Principal) -> bool {
-        // The latch the bench holds for this call is the caller's own: the
-        // daemon swaps in the principal's, stdio has the one. Today's
-        // `HostLatch` starts tripped and nothing clears it, so this is false
-        // until a clear exists; no kind needs a clear latch yet.
-        !self.latch.view().tripped
-    }
-
-    /// The latch state the bench holds for this call: clear or tripped, by
-    /// what, and in which turn. There is no arm-cycle counter yet (design 8's
-    /// latch epoch), so these stand in for it.
-    fn latch_stamp(&self, _: &Principal) -> LatchStamp {
+impl State<'_> {
+    fn stamp(&self) -> LatchStamp {
         let v = self.latch.view();
         LatchStamp {
             clear: !v.tripped,
@@ -90,15 +89,7 @@ impl BenchView for State<'_> {
         }
     }
 
-    fn instrument_enrolled(&self, id: &str) -> bool {
-        self.host.slot(id).is_some()
-    }
-
-    /// The version of a stored set of readings is the token `session_query`
-    /// gives the whole handle (`v:` and 16 hex digits, bound to the content
-    /// hash, subject = the handle), so a caller's `if_version` copied from
-    /// `session_query` matches.
-    fn handle_version(&self, _: &Principal, handle: &str) -> Option<String> {
+    fn version_of(&self, handle: &str) -> Option<String> {
         let h = Handle::parse(handle).filter(|h| h.kind() == HandleKind::Read)?;
         let hash = if let Some((_, s)) = self.store.get(h) {
             s.content_hash
@@ -111,45 +102,93 @@ impl BenchView for State<'_> {
         let digest = crate::tools::window_digest(&hash, None, None);
         Some(token(self.ledger.epoch(), handle, 1, &digest, true))
     }
+}
 
-    // No hold store exists yet: `invoke_safe` (#449) adds it.
-    fn hold_on(&self, _: &str) -> Option<HoldInfo> {
-        None
+/// What `invoke_safe` reads of the bench: the same latch, enrolment and
+/// versions `plan` reads, so a plan's versions are the ones its commit checks.
+impl crate::invoke::BenchFacts for State<'_> {
+    fn latch_state(&self) -> JournalLatch {
+        JournalLatch::from(self.latch.tripped())
     }
 
-    fn hold(&self, _: &str) -> Option<HoldInfo> {
-        None
+    fn latch_stamp(&self) -> LatchStamp {
+        self.stamp()
+    }
+
+    fn instrument_enrolled(&self, id: &str) -> bool {
+        self.host.slot(id).is_some()
+    }
+
+    fn handle_version(&self, handle: &str) -> Option<String> {
+        self.version_of(handle)
+    }
+
+    fn node(&self, name: &str) -> Option<crate::operator::NodeInfo> {
+        crate::operator::node_info(self.host, name)
+    }
+
+    fn seen(&self, source: &str) -> Option<crate::operator::Seen> {
+        crate::operator::seen(self.host, source)
+    }
+}
+
+impl BenchView for State<'_> {
+    fn node(&self, name: &str) -> Option<crate::operator::NodeInfo> {
+        crate::operator::node_info(self.host, name)
+    }
+
+    fn latch_clear(&self, _: &Principal) -> bool {
+        // The latch the bench holds for this call is the caller's own: the
+        // daemon swaps in the principal's, stdio has the one. Today's
+        // `HostLatch` starts tripped and nothing clears it, so this is false
+        // until a clear exists; no kind needs a clear latch yet.
+        !self.latch.view().tripped
+    }
+
+    /// The latch state the bench holds for this call: clear or tripped, by
+    /// what, and in which turn. There is no arm-cycle counter yet (design 8's
+    /// latch epoch), so these stand in for it.
+    fn latch_stamp(&self, _: &Principal) -> LatchStamp {
+        self.stamp()
+    }
+
+    fn instrument_enrolled(&self, id: &str) -> bool {
+        self.host.slot(id).is_some()
+    }
+
+    /// The version of a stored set of readings is the token `session_query`
+    /// gives the whole handle (`v:` and 16 hex digits, bound to the content
+    /// hash, subject = the handle), so a caller's `if_version` copied from
+    /// `session_query` matches.
+    fn handle_version(&self, _: &Principal, handle: &str) -> Option<String> {
+        self.version_of(handle)
+    }
+
+    fn hold_on(&self, instrument: &str) -> Option<HoldInfo> {
+        self.holds?.on(instrument).cloned()
+    }
+
+    fn hold(&self, id: &str) -> Option<HoldInfo> {
+        self.holds?.get(id).cloned()
     }
 
     fn outcome_unknown(&self, target: &str) -> bool {
         self.journal.is_some_and(|j| {
-            j.unsettled()
-                .iter()
-                .any(|u| u.intent.steps.iter().any(|s| s.target.as_str() == target))
+            self.journal_index
+                .get_or_init(|| crate::invoke::JournalIndex::of(j))
+                .outcome_unknown(target)
         })
     }
 
     /// The highest outcome sequence among settled intents with a step on
-    /// `target`. A linear scan of the journal's in-memory entries: a plan
-    /// asks once per distinct target and the journal is small (a bench's own
-    /// changes); an index by target is the answer if that stops being true.
+    /// `target`, from one pass over the journal's in-memory entries per call,
+    /// shared with the commit's re-check ([`crate::invoke`]).
     fn last_settled(&self, target: &str) -> u64 {
-        let Some(j) = self.journal else { return 0 };
-        j.entries()
-            .iter()
-            .filter_map(|e| match &e.body {
-                Body::Outcome { intent, .. } => match j.get(*intent).map(|i| &i.body) {
-                    Some(Body::Intent(i))
-                        if i.steps.iter().any(|s| s.target.as_str() == target) =>
-                    {
-                        Some(e.seq)
-                    }
-                    _ => None,
-                },
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0)
+        self.journal.map_or(0, |j| {
+            self.journal_index
+                .get_or_init(|| crate::invoke::JournalIndex::of(j))
+                .last_settled(target)
+        })
     }
 }
 
@@ -188,9 +227,9 @@ pub(crate) fn input_schema() -> Value {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "op": { "type": "string", "maxLength": 48, "description": "An operation kind: note.add, timemark.add, hold.acquire or hold.release." },
-                        "target": { "type": "string", "maxLength": 64, "description": "What it acts on: bench for note.add, a handle (rd-N) for timemark.add, an instrument id for hold.acquire, a hold id (hd-N) for hold.release." },
-                        "args": { "type": "object", "description": "The kind's arguments: text for note.add, label for timemark.add; none for the holds." },
+                        "op": { "type": "string", "maxLength": 48, "description": "An operation kind: note.add, timemark.add, hold.acquire, hold.release or operator.request." },
+                        "target": { "type": "string", "maxLength": 64, "description": "What it acts on: bench for note.add, a handle (rd-N) for timemark.add, an instrument id for hold.acquire, a hold id (hd-N) for hold.release, a node name for operator.request." },
+                        "args": { "type": "object", "description": "The kind's arguments: text for note.add, label for timemark.add; none for the holds; instruction, expect and timeout_s for operator.request." },
                         "if_version": { "type": "string", "maxLength": 64, "description": "The version of the target you read it at (from session_query), if the kind needs one." },
                     },
                     "required": ["op", "target"],
@@ -209,9 +248,10 @@ pub(crate) fn input_schema() -> Value {
 }
 
 /// What a plan says will be different afterwards, as closed words.
-const AFTER_WORDS: [&str; 4] = [
+const AFTER_WORDS: [&str; 5] = [
     "records_added",
     "holds_changed",
+    "requests_made",
     "settings_changed",
     "settings_unchanged",
 ];
@@ -305,6 +345,18 @@ pub(crate) fn run(
     now_ms: u64,
     arguments: Value,
 ) -> Envelope {
+    // The length of the raw array first, so an oversized list is refused
+    // before any of it is turned into typed steps (#489).
+    if arguments
+        .get("ops")
+        .and_then(Value::as_array)
+        .is_some_and(|ops| ops.len() > MAX_STEPS)
+    {
+        return refused(&PlanRefusal::List {
+            code: "invalid_arguments",
+            fix: "ops: 1 to 64 operations",
+        });
+    }
     let Ok(a) = serde_json::from_value::<PlanArgs>(arguments) else {
         return failure(
             "plan",
@@ -376,12 +428,16 @@ struct After {
 /// does (they add records or change holds); a new kind must say.
 const fn changes_a_setting(kind: OpKind) -> bool {
     match kind {
-        OpKind::NoteAdd | OpKind::TimemarkAdd | OpKind::HoldAcquire | OpKind::HoldRelease => false,
+        OpKind::NoteAdd
+        | OpKind::TimemarkAdd
+        | OpKind::HoldAcquire
+        | OpKind::HoldRelease
+        | OpKind::OperatorRequest => false,
     }
 }
 
 fn after_of(record: &PlanRecord) -> After {
-    let (mut records, mut holds, mut settings) = (0_usize, 0_usize, 0_usize);
+    let (mut records, mut holds, mut settings, mut requests) = (0_usize, 0_usize, 0_usize, 0_usize);
     for s in &record.steps {
         let (Some(kind), StepVerdict::WouldApply) = (s.kind, &s.verdict) else {
             continue;
@@ -389,6 +445,7 @@ fn after_of(record: &PlanRecord) -> After {
         match kind {
             OpKind::NoteAdd | OpKind::TimemarkAdd => records += 1,
             OpKind::HoldAcquire | OpKind::HoldRelease => holds += 1,
+            OpKind::OperatorRequest => requests += 1,
         }
         if changes_a_setting(kind) {
             settings += 1;
@@ -403,6 +460,12 @@ fn after_of(record: &PlanRecord) -> After {
     if holds > 0 {
         words.push("holds_changed");
         parts.push(format!("{holds} hold(s) changed"));
+    }
+    if requests > 0 {
+        words.push("requests_made");
+        parts.push(format!(
+            "{requests} request(s) made to the person at the bench"
+        ));
     }
     if settings > 0 {
         words.push("settings_changed");
@@ -594,17 +657,15 @@ const MAX_REFUSED_LINES: usize = 8;
 /// printed only when they passed the checks, with the code and the fix.
 fn refused_step_line(s: &PlannedStep, code: &str, fix: &str) -> String {
     let at = s.index + 1;
-    // A well-formed id that names nothing the caller can see is the caller's
-    // text, not a validated id: it is not repeated.
-    let unknown = matches!(
-        code,
-        "no_such_instrument" | "no_such_handle" | "no_such_hold"
-    );
+    // A target is printed only once its kind's own check resolved it
+    // (`target_seen`). One that passes the charset but fails that check (a
+    // well-formed id that names nothing the caller can see, `FOO/bar` for
+    // note.add) is the caller's text, not a validated id: it is not repeated
+    // (#489).
     let what = match (s.kind, s.target.as_ref()) {
         (None, _) => return format!("step {at}: refused, {code}"),
-        (Some(k), Some(_)) if unknown => format!("{} (target not accepted)", k.name()),
-        (Some(k), Some(t)) => format!("{} {}", k.name(), t.as_str()),
-        (Some(k), None) => format!("{} (target not accepted)", k.name()),
+        (Some(k), Some(t)) if s.target_seen => format!("{} {}", k.name(), t.as_str()),
+        (Some(k), _) => format!("{} (target not shown)", k.name()),
     };
     format!("step {at}: {what}: refused, {code}: {fix}")
 }
@@ -1320,6 +1381,64 @@ mod tests {
             json!({ "ops": [{ "op": "timemark.add", "target": "rd-9", "args": { "label": "x" } }] }),
         );
         assert_eq!(saw(&gone)["error"]["code"], "no_such_handle");
+    }
+
+    #[test]
+    fn regression_489_a_refusal_never_echoes_a_target_that_failed_its_kinds_check() {
+        let mut b = bench();
+        let r = b.call_tool_result(
+            "plan",
+            json!({ "ops": [
+                { "op": "note.add", "target": "FOO/bar", "args": { "text": "x" } },
+                { "op": "timemark.add", "target": "QQQ-handle", "args": { "label": "x" } },
+                { "op": "hold.release", "target": "ZZZ.release" },
+                { "op": "hold.acquire", "target": "WWW-meter" },
+                { "op": "note.add", "target": "bench", "if_version": "v:abc", "args": { "text": "x" } },
+            ] }),
+        );
+        assert!(r.is_error);
+        for echoed in ["FOO", "QQQ", "ZZZ", "WWW"] {
+            assert!(!r.text.contains(echoed), "{}", r.text);
+        }
+        // The step is named by its position and kind; a resolved target
+        // (`bench`) is still shown.
+        assert!(
+            r.text.contains("step 1: note.add (target not shown)"),
+            "{}",
+            r.text
+        );
+        assert!(r.text.contains("step 5: note.add bench:"), "{}", r.text);
+    }
+
+    #[test]
+    fn regression_489_a_list_past_the_step_limit_is_refused_before_it_is_read() {
+        let mut b = bench();
+        // Not even objects: an oversized array never reaches typed parsing.
+        let ops: Vec<Value> = (0..=MAX_STEPS).map(|_| json!(1)).collect();
+        let r = b.call_tool_result("plan", json!({ "ops": ops }));
+        assert!(r.is_error);
+        assert_eq!(saw(&r)["error"]["code"], "invalid_arguments");
+        assert!(r.text.contains("ops: 1 to 64 operations"), "{}", r.text);
+    }
+
+    #[test]
+    fn regression_489_the_journal_index_reads_unsettled_targets_and_last_settled_once() {
+        let dir = scratch("index489");
+        let mut j = Journal::open(&dir, crate::peer::current_uid()).unwrap();
+        let done = j
+            .record_intent(intent("key-0000-aaaa", "bench"), at(1))
+            .unwrap();
+        applied(&mut j, done, 2);
+        let _open = j
+            .record_intent(intent("key-0000-bbbb", "rd-9"), at(3))
+            .unwrap();
+        let idx = crate::invoke::JournalIndex::of(&j);
+        assert!(!idx.outcome_unknown("bench"));
+        assert!(idx.outcome_unknown("rd-9"));
+        assert_eq!(idx.last_settled("bench"), 4);
+        assert_eq!(idx.last_settled("rd-9"), 0);
+        assert_eq!(idx.last_settled("nothing"), 0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

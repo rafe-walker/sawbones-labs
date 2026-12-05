@@ -551,9 +551,7 @@ pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
     // A mark or power date later than the bench clock's date is refused
     // before any port is opened (#498).
     config
-        .check_dates(crate::config::Date::from_unix_nanos(
-            clock.now().as_unix_nanos(),
-        ))
+        .check_dates_at(clock.now().as_unix_nanos())
         .map_err(|e| e.to_string())?;
     let stated = StatedClock::new(Arc::clone(&clock), config.time_source);
     let heartbeat = Duration::from_secs(config.heartbeat_s);
@@ -900,7 +898,7 @@ fn bench_thread<F>(
     bench.set_plan_start(crate::plan::first_after(
         boot.epoch,
         boot.persisted,
-        crate::epoch::random_u32(),
+        crate::epoch::random_u64(),
     ));
     // The intent journal lives in the state directory, behind the same
     // fence as the reading store. If it cannot be opened the daemon still
@@ -1237,7 +1235,7 @@ impl Backend for ConnBackend<'_> {
     }
 
     fn has_tool(&self, name: &str) -> bool {
-        tools::find(name).is_some()
+        tools::has_tool(name)
     }
 
     fn call_tool(&mut self, name: &str, arguments: Value) -> (String, bool) {

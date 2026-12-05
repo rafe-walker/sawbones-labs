@@ -14,6 +14,10 @@ use crate::spawn_wire::{recv_msg, send_msg, ClientMsg, ProcLimits, ServerMsg};
 /// How long the daemon waits for the spawner to answer a spawn request.
 const SPAWN_WAIT: Duration = Duration::from_secs(5);
 
+/// How long the daemon waits for the spawner's answer to a status question
+/// (the spawner itself waits up to a second for the driver's second filter).
+const STATUS_WAIT: Duration = Duration::from_secs(3);
+
 /// How a spawned process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExitInfo {
@@ -35,7 +39,14 @@ pub struct SpawnedChild {
     /// The driver's stderr (read end).
     pub stderr: Option<File>,
     conn: UnixStream,
-    state: Arc<Mutex<Option<ExitInfo>>>,
+    state: Arc<Mutex<Shared>>,
+}
+
+/// What the watcher thread has heard from the spawner.
+#[derive(Debug, Default)]
+struct Shared {
+    exit: Option<ExitInfo>,
+    stage2: Option<bool>,
 }
 
 impl std::fmt::Debug for SpawnedChild {
@@ -87,21 +98,30 @@ impl SpawnedChild {
             _ => return Err(io::Error::other("the spawner answered wrongly")),
         };
         conn.set_read_timeout(None)?;
-        let state = Arc::new(Mutex::new(None));
+        let state = Arc::new(Mutex::new(Shared::default()));
         let watcher = conn.try_clone()?;
         let shared = Arc::clone(&state);
         std::thread::Builder::new()
             .name("saw-spawn-watch".into())
             .spawn(move || {
-                let info = match recv_msg::<ServerMsg>(&watcher, 0) {
-                    Ok(Some((ServerMsg::Exited { code, signal }, _))) => ExitInfo { code, signal },
-                    // The spawner went away: the process is gone with it.
-                    _ => ExitInfo {
-                        code: None,
-                        signal: None,
-                    },
+                let info = loop {
+                    match recv_msg::<ServerMsg>(&watcher, 0) {
+                        Ok(Some((ServerMsg::Sandbox { stage2 }, _))) => {
+                            shared.lock().unwrap_or_else(|p| p.into_inner()).stage2 = Some(stage2);
+                        }
+                        Ok(Some((ServerMsg::Exited { code, signal }, _))) => {
+                            break ExitInfo { code, signal };
+                        }
+                        // The spawner went away: the process is gone with it.
+                        _ => {
+                            break ExitInfo {
+                                code: None,
+                                signal: None,
+                            };
+                        }
+                    }
                 };
-                *shared.lock().unwrap_or_else(|p| p.into_inner()) = Some(info);
+                shared.lock().unwrap_or_else(|p| p.into_inner()).exit = Some(info);
             })?;
         Ok(Self {
             pid,
@@ -115,15 +135,36 @@ impl SpawnedChild {
 
     /// Whether the process has ended.
     pub fn exited(&self) -> bool {
-        self.state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_some()
+        self.exit_info().is_some()
     }
 
     /// How it ended, once it has.
     pub fn exit_info(&self) -> Option<ExitInfo> {
-        *self.state.lock().unwrap_or_else(|p| p.into_inner())
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).exit
+    }
+
+    /// Asks the spawner whether the process shows both sandbox stages (it
+    /// reads `/proc/<pid>/status`, which the daemon cannot). False if the
+    /// spawner says no, does not answer in time, or the process ended.
+    pub fn stage2_active(&mut self) -> bool {
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).stage2 = None;
+        if send_msg(&self.conn, &ClientMsg::Status {}, &[]).is_err() {
+            return false;
+        }
+        let end = Instant::now() + STATUS_WAIT;
+        while Instant::now() < end {
+            {
+                let st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(answer) = st.stage2 {
+                    return answer;
+                }
+                if st.exit.is_some() {
+                    return false;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
     }
 
     /// Kills the process and waits (briefly) for the spawner to say it is

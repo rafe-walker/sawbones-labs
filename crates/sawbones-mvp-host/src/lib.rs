@@ -99,6 +99,7 @@
 
 pub mod budget;
 pub mod canonical;
+pub mod capture;
 pub mod changes;
 pub mod chart;
 pub mod config;
@@ -111,13 +112,17 @@ pub mod frame;
 pub mod front;
 pub mod handles;
 pub mod host;
+pub mod invoke;
+pub mod jobs;
 pub mod journal;
 pub mod latch;
+pub mod operator;
 pub mod outbox;
 pub mod peer;
 pub mod plan;
 pub mod plan_tool;
 pub mod readers;
+pub mod receipt;
 pub mod render;
 pub mod shape;
 pub mod sim;
