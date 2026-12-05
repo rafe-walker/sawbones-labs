@@ -12,11 +12,11 @@
 //!
 //! - a **current version per target** ([`MemoryJournal::set_version`] seeds
 //!   one; every commit mints a new one for each target it writes), checked
-//!   against [`Expect::versions`];
+//!   against [`Expect::versions`](crate::journal::Expect::versions);
 //! - the **holds** ([`MemoryJournal::holds_mut`], a [`MemoryHolds`]), checked
-//!   against [`Expect::fences`] by the rule documented on [`Expect`].
+//!   against [`Expect::fences`](crate::journal::Expect::fences) by the rule documented on [`Expect`](crate::journal::Expect).
 //!
-//! The targets a batch writes are those named in [`Expect::fences`]; each
+//! The targets a batch writes are those named in [`Expect::fences`](crate::journal::Expect::fences); each
 //! gets a minted version in [`AtomicResult::versions`]. The effect records
 //! themselves are opaque to this journal and kept as given.
 
