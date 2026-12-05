@@ -1,4 +1,4 @@
-//! The simulated bench behind `saw-bench --sim`: the real readers and the
+//! The simulated bench behind `sawd --sim`: the real readers and the
 //! real host, against a simulated meter ([`SimMeter`]), a simulated radar
 //! link, and fake `/sys` and `/proc` trees built in a temporary directory.
 //! Nothing here touches a device. Every value, id and string in the trees
@@ -220,7 +220,7 @@ fn link(root: &Path, link: &str, target: &str) -> io::Result<()> {
 /// Writes the fake `/sys` and `/proc` trees of the simulated bench under
 /// `root` (the power meter, the climate sensors, the brain and the USB
 /// tree). Every value is synthetic. [`SimWorld`] and the OS-level fake
-/// bench in `sawbones-bench-fakes` both build their trees with this one
+/// bench in `sawbones-fakes` both build their trees with this one
 /// function.
 ///
 /// # Errors
@@ -319,7 +319,7 @@ impl SimWorld {
     /// An I/O error writing the tree.
     pub fn new() -> io::Result<Self> {
         let root =
-            std::env::temp_dir().join(format!("saw-bench-sim-{}-{}", std::process::id(), unique()));
+            std::env::temp_dir().join(format!("sawd-sim-{}-{}", std::process::id(), unique()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root)?;
         #[cfg(feature = "in-process-meter")]
@@ -397,12 +397,12 @@ impl SimWorld {
     pub fn config_text(&self) -> String {
         let r = self.root.display();
         format!(
-            r#"# The simulated bench (saw-bench --sim). Every path is in a temporary tree.
+            r#"# The simulated bench (sawd --sim). Every path is in a temporary tree.
 [host]
 poll_ms = 1000
 history = 16
 allow_stimulus = false
-bench_max_volts = "12"
+max_volts = "12"
 usb_sys_root = "{r}/sys"
 heartbeat_s = 60
 

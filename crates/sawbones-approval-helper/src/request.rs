@@ -10,7 +10,7 @@ use crate::kind::Kind;
 /// The longest life of any request: 120 s (HWS-APR-3).
 pub const MAX_LIFE_MS: u64 = 120_000;
 
-/// The longest bench id or request id.
+/// The longest unit id or request id.
 pub const MAX_ID_BYTES: usize = 64;
 
 /// What the owner declared about power behind a port.
@@ -78,8 +78,8 @@ impl MarkLine {
 pub struct RawRequest {
     /// The kind's wire name.
     pub kind: String,
-    /// The bench's id.
-    pub bench_id: String,
+    /// The S.A.W.'s id.
+    pub unit_id: String,
     /// The request's id; must equal the id the helper asked for.
     pub request_id: String,
     /// Hex of the 32-byte digest of the canonical request.
@@ -98,8 +98,8 @@ pub struct RawRequest {
 pub struct Request {
     /// The kind.
     pub kind: Kind,
-    /// The bench's id.
-    pub bench_id: String,
+    /// The S.A.W.'s id.
+    pub unit_id: String,
     /// The request's id.
     pub request_id: String,
     /// The digest of the canonical request.
@@ -179,7 +179,7 @@ impl RawRequest {
     /// A [`BadRequest`] naming the first check that failed.
     pub fn check(&self, asked_for: &str) -> Result<Request, BadRequest> {
         let kind = Kind::from_wire(&self.kind).ok_or(BadRequest::UnknownKind)?;
-        if !valid_id(&self.bench_id) || !valid_id(&self.request_id) {
+        if !valid_id(&self.unit_id) || !valid_id(&self.request_id) {
             return Err(BadRequest::BadId);
         }
         if self.request_id != asked_for {
@@ -207,7 +207,7 @@ impl RawRequest {
         }
         Ok(Request {
             kind,
-            bench_id: self.bench_id.clone(),
+            unit_id: self.unit_id.clone(),
             request_id: self.request_id.clone(),
             digest,
             power,

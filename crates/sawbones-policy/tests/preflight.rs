@@ -794,7 +794,7 @@ fn an_edited_write_map_entry_no_longer_matches_its_fact() {
 }
 
 #[test]
-fn a_port_wired_to_another_bench_port_is_out_of_scope() {
+fn a_port_wired_to_another_unit_port_is_out_of_scope() {
     let mut bench = Bench::new();
     let mut moved = mastership();
     moved.bench_port = moved.bench_port.wrapping_add(1);

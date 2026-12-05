@@ -31,7 +31,7 @@ pub const DEFAULT_RECEIVE_UNCERTAINTY_NS: u64 = 1_000_000_000;
 
 /// The channels a poll produces, in order: channel, quantity, unit (if any).
 /// Quantity is the physical kind and the channel says which point (see
-/// `docs/bench-mvp-conventions.md`, rule 2). The device sends no unit; the
+/// `docs/saw-mvp-conventions.md`, rule 2). The device sends no unit; the
 /// scaling comes from the IronOS firmware source, so the basis is
 /// `InferredFromName` for the channels with a unit.
 pub const CHANNELS: [(&str, &str, Option<&str>); 8] = [

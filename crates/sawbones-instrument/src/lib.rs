@@ -1,7 +1,7 @@
 //! # sawbones-instrument: PROVISIONAL
 //!
 //! The contract every bench MVP instrument reader implements. The bench MVP
-//! (see `docs/bench-mvp-parts.md`) is read-only and low-voltage, sits ahead
+//! (see `docs/saw-mvp-parts.md`) is read-only and low-voltage, sits ahead
 //! of P1 and does **not** follow the module standard. This crate is the small
 //! shared shape that lets its readers (a SCPI meter, a USB power meter, sysfs
 //! sensors, a listen-only serial tap) be driven by one host loop and served

@@ -841,9 +841,9 @@ mb_walk() {
 }
 
 # check_sshd_match_blocks: refuses (naming each block) rather than guessing.
-# check_program_dirs (round 9): every program saw-ctl runs as root (its P_ constants), saw-bench and saw-ctl must be
+# check_program_dirs (round 9): every program saw-ctl runs as root (its P_ constants), sawd and saw-ctl must be
 # reached only through root-owned directories that are not group- or world-writable, and be root-owned and not
-# writable by group or others themselves. If the agent could write the directory holding saw-bench or saw-ctl it
+# writable by group or others themselves. If the agent could write the directory holding sawd or saw-ctl it
 # could replace the program and run its own code through its allowed `saw-ctl restart`. The list is read from the
 # saw-ctl being installed, so the two cannot disagree. The same check runs at every close, sweep and maint-status.
 chain_component_refuse() { # PATH [-L]
@@ -854,7 +854,7 @@ chain_component_refuse() { # PATH [-L]
     st=${st#* }
     mode=${st%% *}
     if { [ "$own" != "$ROOT_UID" ] && [ "$own" != 0 ]; } || [[ ! $mode =~ ^[0-7]{3,4}$ ]] || [ $((8#$mode & 8#022)) -ne 0 ]; then
-        die "refused: $c is owned by ${st#* } with mode $mode. The kit runs programs from there as root (saw-bench, saw-ctl, the tools saw-ctl calls), and the agent may run saw-ctl restart: anyone who can write that directory or file could replace a program and have it run. Make it root-owned and not writable by group or others (for example: chown root:root and chmod go-w), then run this again"
+        die "refused: $c is owned by ${st#* } with mode $mode. The kit runs programs from there as root (sawd, saw-ctl, the tools saw-ctl calls), and the agent may run saw-ctl restart: anyone who can write that directory or file could replace a program and have it run. Make it root-owned and not writable by group or others (for example: chown root:root and chmod go-w), then run this again"
     fi
 }
 chain_refuse() { # PATH [-L]
@@ -878,7 +878,7 @@ check_program_dirs() {
         chain_refuse "$p" -L
         r=$("$P_READLINK" -f -- "$p" 2>/dev/null) || r=""
         if [ -n "$r" ] && [ "$r" != "$p" ]; then chain_refuse "$r"; fi
-    done < <("$P_GREP" -E '^readonly (P_[A-Z0-9_]+|SAW_BENCH_BIN|SAW_CTL_PATH)=/' "$HERE/saw-ctl")
+    done < <("$P_GREP" -E '^readonly (P_[A-Z0-9_]+|SAWD_BIN|SAW_CTL_PATH)=/' "$HERE/saw-ctl")
     # the interpreter of saw-ctl and of the units
     if [ -e /bin/bash ]; then
         chain_refuse /bin/bash -L

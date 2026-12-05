@@ -5,7 +5,7 @@
 //! knowledge store (the chain) is separate work; this is only the session.
 //!
 //! The store is generic over what it keeps ([`Stored`]), so another host
-//! (the bench MVP host, `saw-bench`) keeps its own records behind the same
+//! (the bench MVP host, `sawd`) keeps its own records behind the same
 //! handles, with the same bound and the same never-reused numbering. The
 //! default record is this crate's [`Record`].
 

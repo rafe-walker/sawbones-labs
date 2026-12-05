@@ -954,7 +954,7 @@ impl PersistentHandles {
         match HandleIndex::open(state_dir, me) {
             Ok(index) => Self::with_index(index),
             Err(e) => {
-                eprintln!("saw-bench: {e}; reads return no rd-N handle");
+                eprintln!("sawd: {e}; reads return no rd-N handle");
                 PersistentHandles {
                     index: None,
                     last_prune: None,
@@ -1123,7 +1123,7 @@ impl HandleBackend for PersistentHandles {
             Ok(()) => {}
             Err(HandleError::TooBig(_)) => return Ok(None),
             Err(e) => {
-                eprintln!("saw-bench: {e}; reads return no rd-N handle from now on");
+                eprintln!("sawd: {e}; reads return no rd-N handle from now on");
                 self.index = None;
                 return Ok(None);
             }

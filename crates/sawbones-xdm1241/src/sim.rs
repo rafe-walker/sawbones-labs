@@ -49,7 +49,7 @@
 //! applying, apply without a reply, reply `OK` without applying, reply
 //! `nOK`, or apply, reply and then have a hand turn the dial. The drop
 //! variants only raise a flag ([`SimControl::take_unplug_request`]); the
-//! owner of the link (the pseudo-terminal layer of `sawbones-bench-fakes`)
+//! owner of the link (the pseudo-terminal layer of `sawbones-fakes`)
 //! acts on it.
 //!
 //! ## Driving the simulator mid-session
