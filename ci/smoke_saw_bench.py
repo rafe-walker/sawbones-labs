@@ -92,7 +92,7 @@ LATCH = re.compile(r"latch: tripped (?:by|at) ([^;]*);")
 
 
 def latch_phrase(text):
-    """What the latch line says tripped it (`host start`, `device input in turn 3`, ...)."""
+    """What the latch line says tripped it (`host start`, `device input, most recently in turn 3`, ...)."""
     m = LATCH.search(text)
     if not m:
         raise Broken("no latch line in the reply")

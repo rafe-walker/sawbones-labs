@@ -507,7 +507,7 @@ def two_latches(name_a, name_b, cmd_a, cmd_b):
             raise Broken("describe returned no fenced outside text, so the taint check proves nothing")
         a1 = smoke.latch_phrase(a.status())
         b1 = smoke.latch_phrase(b.status())
-        if not a1.startswith("device input in turn"):
+        if not a1.startswith("device input, most recently in turn"):
             raise Broken(f"{name_a}'s latch did not trip after outside text: '{a1}'")
         if b1 != b0:
             raise Broken(f"{name_b}'s latch changed ('{b0}' -> '{b1}') when {name_a} read outside text")
@@ -527,7 +527,7 @@ def two_latches(name_a, name_b, cmd_a, cmd_b):
         b.call("describe", {"item_id": words.group(1)})
         b2 = smoke.latch_phrase(b.status())
         a2 = smoke.latch_phrase(a.status())
-        if not b2.startswith("device input in turn"):
+        if not b2.startswith("device input, most recently in turn"):
             raise Broken(f"{name_b}'s latch did not trip: '{b2}'")
         if a2 != a1:
             raise Broken(f"{name_a}'s latch changed ('{a1}' -> '{a2}') when {name_b} read outside text")
