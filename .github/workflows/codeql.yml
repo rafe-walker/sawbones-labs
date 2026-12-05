@@ -3,10 +3,12 @@ name: CodeQL
 on:
   push:
     branches: [main]
+  # Pull requests get only the quick `actions` scan; the Rust scan (about 6
+  # minutes, never a merge gate) runs on main and nightly (#565).
   pull_request:
     paths-ignore: ["docs/**", "research/**", "README.md"]
   schedule:
-    - cron: "23 3 * * 3"
+    - cron: "23 3 * * *"
 
 permissions:
   contents: read
@@ -27,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         # Rust is generally available for CodeQL (since 2025-10-14); no build needed.
-        language: [actions, rust]
+        language: ${{ fromJSON(github.event_name == 'pull_request' && '["actions"]' || '["actions","rust"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,7 +46,7 @@ jobs:
               - "**/tests/**"
               # Benchmark harness: fixed inputs so every run measures the same
               # thing; publish = false, never ships (#220).
-              - "crates/sawbones-bench/**"
+              - "crates/sawbones-perf/**"
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
