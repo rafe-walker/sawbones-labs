@@ -106,7 +106,10 @@ impl<C: SignatureCheck, L: Ledger> Verifier<C, L> {
         signature: &[u8],
         now_ms: u64,
     ) -> Result<Verified, VerifyRefusal> {
-        let age = now_ms.saturating_sub(pending.raised_at_ms);
+        // A clock that went backwards is not a longer life.
+        let Some(age) = now_ms.checked_sub(pending.raised_at_ms) else {
+            return Err(VerifyRefusal::Expired);
+        };
         if age >= pending.request.life_ms {
             return Err(VerifyRefusal::Expired);
         }
@@ -298,7 +301,7 @@ impl SignatureCheck for SshKeygenCheck {
             "-Y".into(),
             "verify".into(),
             "-f".into(),
-            self.allowed_signers.clone().into_os_string(),
+            signers_path.into_os_string(),
             "-I".into(),
             "owner".into(),
             "-n".into(),

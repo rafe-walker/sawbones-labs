@@ -88,8 +88,8 @@ impl FileCounters {
     fn update(
         &self,
         kind: Kind,
-        next: impl FnOnce(u64) -> Result<u64, CounterError>,
-    ) -> Result<u64, CounterError> {
+        next: impl FnOnce(u64) -> Result<Option<u64>, CounterError>,
+    ) -> Result<Option<u64>, CounterError> {
         use std::io::Write;
         // One update at a time per kind, across processes: two callers
         // must never read the same last value.
@@ -112,9 +112,17 @@ impl FileCounters {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
             Err(e) => return Err(Self::io(&e)),
         };
-        let value = next(last)?;
+        // `None`: nothing to store, and the file is left alone.
+        let Some(value) = next(last)? else {
+            return Ok(None);
+        };
         let tmp = self.dir.join(format!("{}.counter.tmp", kind.wire_name()));
-        let mut file = std::fs::File::create(&tmp).map_err(|e| Self::io(&e))?;
+        let _ = std::fs::remove_file(&tmp);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| Self::io(&e))?;
         file.write_all(format!("{value}\n").as_bytes())
             .map_err(|e| Self::io(&e))?;
         file.sync_all().map_err(|e| Self::io(&e))?;
@@ -123,25 +131,15 @@ impl FileCounters {
         std::fs::File::open(&self.dir)
             .and_then(|d| d.sync_all())
             .map_err(|e| Self::io(&e))?;
-        Ok(value)
+        Ok(Some(value))
     }
 
     fn set_if_above(&self, kind: Kind, counter: u64) -> Result<(), LedgerError> {
-        let mut refused = false;
-        let result = self.update(kind, |last| {
-            if counter <= last {
-                refused = true;
-                // Stored back unchanged.
-                Ok(last)
-            } else {
-                Ok(counter)
-            }
-        });
-        result?;
-        if refused {
-            Err(LedgerError::NotAbove)
-        } else {
+        let stored = self.update(kind, |last| Ok((counter > last).then_some(counter)))?;
+        if stored.is_some() {
             Ok(())
+        } else {
+            Err(LedgerError::NotAbove)
         }
     }
 }

@@ -272,3 +272,29 @@ fn file_ledger_survives_a_restart_and_refuses_a_replay() {
     // Another kind has its own line.
     b.accept(Kind::BuildInstall, 1).unwrap();
 }
+
+#[test]
+fn regression_452_a_clock_that_went_backwards_does_not_extend_the_life() {
+    let b = bench("clock");
+    let mut v = verifier(&b);
+    let p = pending(Kind::SerialSend);
+    assert!(matches!(
+        v.verify(&p, 1, b"x", 999),
+        Err(VerifyRefusal::Expired)
+    ));
+}
+
+#[test]
+fn a_refused_replay_leaves_the_counter_file_alone() {
+    let d = dir("noop");
+    let mut l = FileCounters::new(&d.0);
+    l.accept(Kind::RootWindow, 4).unwrap();
+    let path = d.0.join("root_window.counter");
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!(l.accept(Kind::RootWindow, 4).is_err());
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        before
+    );
+}
