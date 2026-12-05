@@ -1,4 +1,4 @@
-//! `saw-bench daemon`: the one long-lived process that holds the bench.
+//! `sawd daemon`: the one long-lived process that holds the bench.
 //!
 //! **This is the trust boundary of the bench MCP.** The daemon is the only
 //! process that opens an instrument or the state directory. At start it
@@ -261,10 +261,10 @@ pub struct Settings {
     /// the daemon's `--config-allowed-signers` argument, never a key in the
     /// file it vouches for (#496). `None` leaves the configuration unsigned.
     pub allowed_signers: Option<PathBuf>,
-    /// This bench's id: the daemon's `--bench-id` argument. A signature counts
-    /// only if the signed `bench_id` is this (#497). `None` leaves the
-    /// configuration unsigned (`no_bench_id`).
-    pub bench_id: Option<String>,
+    /// This bench's id: the daemon's `--unit-id` argument. A signature counts
+    /// only if the signed `unit_id` is this (#497). `None` leaves the
+    /// configuration unsigned (`no_unit_id`).
+    pub unit_id: Option<String>,
     /// Development and tests only (`--allow-own-uid`): lets the daemon's own
     /// user id (and uid 0 when it runs as root) be a principal, so a test can
     /// be both the daemon and its client. The unit never sets it; a check in
@@ -413,7 +413,7 @@ impl Daemon {
             state_dir: settings.state_dir.clone(),
             config_path: settings.config_path.clone(),
             allowed_signers: settings.allowed_signers.clone(),
-            bench_id: settings.bench_id.clone(),
+            unit_id: settings.unit_id.clone(),
             principal_entries: settings.config.principal_entries(),
             me,
             sweep: settings.tuning.state_sweep,
@@ -428,7 +428,7 @@ impl Daemon {
                     bench_thread(make_host, &ctx, &rx, &ready_tx);
                 }));
                 if ran.is_err() {
-                    eprintln!("saw-bench: the bench thread panicked; the daemon is stopping");
+                    eprintln!("sawd: the bench thread panicked; the daemon is stopping");
                 }
             })
             .map_err(|e| io_err(&e))?;
@@ -564,7 +564,7 @@ pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
     // orient says the outbox is off.
     match OutboxSink::open(state_dir, stated, heartbeat) {
         Ok(sink) => host.set_sink(Box::new(sink)),
-        Err(e) => eprintln!("saw-bench: {e}; serving without the outbox"),
+        Err(e) => eprintln!("sawd: {e}; serving without the outbox"),
     }
     // The persistent reading store. If it cannot be opened (a state directory
     // that is not private, a full disk), the bench still serves readings.
@@ -573,11 +573,11 @@ pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
             // The bench thread must never wait for the disk: syncs are made
             // by a thread of their own.
             if let Err(e) = store.start_background_sync() {
-                eprintln!("saw-bench: {e}; the reading store syncs on the bench thread");
+                eprintln!("sawd: {e}; the reading store syncs on the bench thread");
             }
             host.set_recorder(Box::new(StoreRecorder::new(store)));
         }
-        Err(e) => eprintln!("saw-bench: {e}; serving without the reading store"),
+        Err(e) => eprintln!("sawd: {e}; serving without the reading store"),
     }
     Ok(host)
 }
@@ -818,7 +818,7 @@ struct BenchCtx {
     state_dir: PathBuf,
     config_path: Option<PathBuf>,
     allowed_signers: Option<PathBuf>,
-    bench_id: Option<String>,
+    unit_id: Option<String>,
     principal_entries: Vec<(String, u32)>,
     me: u32,
     sweep: Duration,
@@ -839,7 +839,7 @@ fn bench_thread<F>(
         state_dir,
         config_path,
         allowed_signers,
-        bench_id,
+        unit_id,
         principal_entries,
         me,
         sweep,
@@ -870,8 +870,8 @@ fn bench_thread<F>(
                 sig_path: &sig_path,
                 allowed_signers: allowed_signers.as_deref(),
                 state_dir,
-                signed_bench_id: config.bench_id.as_ref().map(|b| b.as_str()),
-                daemon_bench_id: bench_id.as_deref(),
+                signed_unit_id: config.unit_id.as_ref().map(|b| b.as_str()),
+                daemon_unit_id: unit_id.as_deref(),
                 serial: config.config_serial,
             })
         }
@@ -888,7 +888,7 @@ fn bench_thread<F>(
     let boot = crate::epoch::boot_epoch(state_dir, me);
     if !boot.persisted {
         eprintln!(
-            "saw-bench: the boot counter in the state directory cannot be read or written; version tokens use a random epoch"
+            "sawd: the boot counter in the state directory cannot be read or written; version tokens use a random epoch"
         );
     }
     bench.set_version_ledger(Box::new(crate::shape::MemoryLedger::with_epoch(boot.epoch)));
@@ -898,7 +898,7 @@ fn bench_thread<F>(
     bench.set_plan_start(crate::plan::first_after(
         boot.epoch,
         boot.persisted,
-        crate::epoch::random_u32(),
+        crate::epoch::random_u64(),
     ));
     // The intent journal lives in the state directory, behind the same
     // fence as the reading store. If it cannot be opened the daemon still
@@ -906,7 +906,7 @@ fn bench_thread<F>(
     // every write (`session_query {idempotency_key}` says it is unavailable).
     let journal = crate::journal::Journal::open(state_dir, me);
     if let Err(e) = &journal {
-        eprintln!("saw-bench: the intent journal could not be opened ({e}); reads continue and the journal refuses writes");
+        eprintln!("sawd: the intent journal could not be opened ({e}); reads continue and the journal refuses writes");
     }
     bench.set_journal(journal);
     bench.observe();
@@ -938,7 +938,7 @@ fn bench_thread<F>(
             })
         {
             eprintln!(
-                "saw-bench: the state directory is reachable by group or others; the daemon is stopping"
+                "sawd: the state directory is reachable by group or others; the daemon is stopping"
             );
             return;
         }

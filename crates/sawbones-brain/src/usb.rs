@@ -727,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn the_other_bench_ids_classify() {
+    fn the_other_unit_ids_classify() {
         let sole = |v, p| classify(v, p).sole_candidate().copied().unwrap();
         assert_eq!(sole(0x5fc9, 0x0063).role, UsbRole::PowerMeterKm003c);
         assert_eq!(sole(0x0403, 0x6001).role, UsbRole::IsolatedSerialAdapter);

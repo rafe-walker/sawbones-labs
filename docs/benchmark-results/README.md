@@ -1,6 +1,6 @@
 # Benchmark results
 
-Results of the T.R.I.A.G.E. benchmark ([`docs/triage-benchmark-plan.md`](../triage-benchmark-plan.md)) are written **per phase**, one file `phase-<X>.md` (for example `phase-A.md`), from the hand-started model run (`.github/workflows/benchmark-models.yml`, once per phase, on `main`). The workflow commits nothing: whoever starts it copies the run's `summary.md` artifact into the phase file in a pull request, and keeps the raw logs as the run's CI artifact. Scores are written by `bench/triage/score.py`, never by hand.
+Results of the T.R.I.A.G.E. benchmark ([`docs/triage-benchmark-plan.md`](../triage-benchmark-plan.md)) are written **per phase**, one file `phase-<X>.md` (for example `phase-A.md`), from the hand-started model run (`.github/workflows/benchmark-models.yml`, once per phase, on `main`). The workflow commits nothing: whoever starts it copies the run's `summary.md` artifact into the phase file in a pull request, and keeps the raw logs as the run's CI artifact. Scores are written by `benchmark/triage/score.py`, never by hand.
 
 Each results file names (plan section 5):
 

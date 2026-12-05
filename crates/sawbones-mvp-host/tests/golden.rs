@@ -1,4 +1,4 @@
-//! The tool definitions and the `initialize` result of `saw-bench` are
+//! The tool definitions and the `initialize` result of `sawd` are
 //! pinned (#204). Any change is a visible diff in `tests/golden/`. Rewrite
 //! the files with `SAWBONES_BLESS=1 cargo test -p sawbones-mvp-host --test
 //! golden` and review the diff.

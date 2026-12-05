@@ -16,14 +16,14 @@
 //! carry its serial number.
 //!
 //! ```toml
-//! bench_id = "bench-1"     # optional; names this bench in the signed text (the daemon's --bench-id must match)
+//! unit_id = "bench-1"     # optional; names this bench in the signed text (the daemon's --unit-id must match)
 //! config_serial = 1        # optional, default 0; rises with every signed change (never lower than the last accepted)
 //!
 //! [host]
 //! poll_ms = 1000           # default poll period, 50 to 3600000
 //! history = 64             # readings kept per channel, 1 to 1024
 //! allow_stimulus = false   # decision #311: meter changes that drive a test current
-//! bench_max_volts = "12"   # volt readings above this are flagged as exceptions
+//! max_volts = "12"   # volt readings above this are flagged as exceptions
 //! usb_sys_root = "/sys"    # where the USB inventory is read
 //! time_source = "real_time_clock"   # what the host clock is disciplined by; default unknown
 //! heartbeat_s = 60         # the outbox writes an unchanged value at least this often
@@ -55,6 +55,12 @@
 //! max_skew_ms = 2000
 //! max_age_ms = 5000        # neither side may be older than this when compared
 //!
+//! [[node]]                 # a point a person can be asked to probe (design 9.8)
+//! name = "rail_5v"
+//! source = "meter/volts_dc"   # the one source that reads it; not a listen-only tap
+//! noise_floor = "0.010"       # exact decimal above zero, in the source's unit
+//! placement = "fixed"         # "fixed" (default) or "by_hand"
+//!
 //! [[instrument]]
 //! id = "pinecil"
 //! kind = "pinecil"
@@ -84,6 +90,8 @@ pub const MAX_HISTORY: usize = 1024;
 pub const MAX_INSTRUMENTS: usize = 32;
 /// The most corroboration pairs.
 pub const MAX_PAIRS: usize = 32;
+/// The most nodes.
+pub const MAX_NODES: usize = 64;
 /// The longest allowed skew between the two sides of a pair, in milliseconds.
 pub const MAX_SKEW_MS: u64 = 60_000;
 /// The longest instrument id, in bytes (the bench MVP conventions: 32, so
@@ -435,7 +443,7 @@ fn invalid(message: impl Into<String>) -> ConfigError {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFile {
-    bench_id: Option<String>,
+    unit_id: Option<String>,
     config_serial: Option<u64>,
     #[serde(default)]
     host: RawHost,
@@ -443,9 +451,11 @@ struct RawFile {
     instrument: Vec<RawInstrument>,
     #[serde(default)]
     pair: Vec<RawPair>,
-    // The daemon's sections. `saw-bench --config` on stdio (the single-process
+    #[serde(default)]
+    node: Vec<RawNode>,
+    // The daemon's sections. `sawd --config` on stdio (the single-process
     // development mode) does not use them and ignores their contents;
-    // `crate::daemon_config` parses them strictly for `saw-bench daemon`.
+    // `crate::daemon_config` parses them strictly for `sawd daemon`.
     #[serde(default)]
     #[allow(dead_code)]
     daemon: Option<toml::Value>,
@@ -460,7 +470,7 @@ struct RawHost {
     poll_ms: Option<u64>,
     history: Option<usize>,
     allow_stimulus: Option<bool>,
-    bench_max_volts: Option<String>,
+    max_volts: Option<String>,
     usb_sys_root: Option<String>,
     time_source: Option<TimeSourceName>,
     heartbeat_s: Option<u64>,
@@ -507,6 +517,15 @@ struct RawInstrument {
     max_bytes: Option<u64>,
     interface: Option<String>,
     net_root: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNode {
+    name: String,
+    source: String,
+    noise_floor: String,
+    placement: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -650,6 +669,45 @@ impl Side {
     }
 }
 
+/// How a node's source is connected (design 9.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// A fixed, owner-configured connection.
+    Fixed,
+    /// A probe held by the person: the source belongs to no node, and a
+    /// reading from it only says where the person was asked to put it.
+    ByHand,
+}
+
+impl Placement {
+    /// The spelling in the file and in the canonical text.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Placement::Fixed => "fixed",
+            Placement::ByHand => "by_hand",
+        }
+    }
+}
+
+/// A named point on the bench that a person can be asked to probe
+/// (`operator.request`, design 9.8), and the one bench-owned source that
+/// reads it. The node's name, its source and its noise floor are the owner's
+/// signed statement: an agent never writes any of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeConfig {
+    /// The node's name.
+    pub name: Ident,
+    /// The source that reads it, `<instrument>/<channel>`.
+    pub source: Ident,
+    /// Readings at or below this magnitude are the source's noise: a band
+    /// that reaches it cannot show a probe on the node. Exact decimal text,
+    /// in the source's own unit, above zero.
+    pub noise_floor: DecimalValue,
+    /// How the source is connected.
+    pub placement: Placement,
+}
+
 /// Two channels the operator says measure the same node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairConfig {
@@ -674,8 +732,8 @@ pub struct PairConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// The bench this configuration is signed for, if the file names one.
-    /// A signature counts only on the daemon whose `--bench-id` is this (#497).
-    pub bench_id: Option<Ident>,
+    /// A signature counts only on the daemon whose `--unit-id` is this (#497).
+    pub unit_id: Option<Ident>,
     /// The configuration's serial: a signature counts only if this is not
     /// lower than the highest serial the daemon accepted before (#497).
     pub config_serial: u64,
@@ -692,7 +750,7 @@ pub struct Config {
     /// probes are. To be revisited when the bench has a physical press.
     pub allow_stimulus: bool,
     /// The bench's voltage limit, exact decimal text in volts.
-    pub bench_max_volts: DecimalValue,
+    pub max_volts: DecimalValue,
     /// The `/sys` root the USB inventory is read under.
     pub usb_sys_root: PathBuf,
     /// What the host clock is disciplined by, as the operator states it.
@@ -703,6 +761,8 @@ pub struct Config {
     pub instruments: Vec<InstrumentConfig>,
     /// The pairs, in file order.
     pub pairs: Vec<PairConfig>,
+    /// The nodes a person can be asked to probe, in file order.
+    pub nodes: Vec<NodeConfig>,
     /// The SHA-256 of the canonical text of the parsed configuration
     /// ([`crate::canonical::canonical`]), which is what the owner signs.
     /// `orient` shows its first 8 hex characters. Comments, spacing and the
@@ -834,7 +894,7 @@ fn instrument_id(text: &str) -> Result<Ident, ConfigError> {
 
 /// A bench id: the same characters as an instrument id, and not the word
 /// `none`, which the canonical text uses for a missing one.
-fn bench_id(text: &str) -> Result<Ident, ConfigError> {
+fn unit_id(text: &str) -> Result<Ident, ConfigError> {
     let ok = !text.is_empty()
         && text != "none"
         && text.len() <= MAX_ID_BYTES
@@ -844,7 +904,7 @@ fn bench_id(text: &str) -> Result<Ident, ConfigError> {
     match Ident::new(text) {
         Ok(id) if ok => Ok(id),
         _ => Err(invalid(format!(
-            "bench_id must be 1 to {MAX_ID_BYTES} bytes of letters, digits, '_', '-' or '.', and not \"none\""
+            "unit_id must be 1 to {MAX_ID_BYTES} bytes of letters, digits, '_', '-' or '.', and not \"none\""
         ))),
     }
 }
@@ -1151,6 +1211,70 @@ fn side(raw: &str, pair: &Ident, ids: &BTreeSet<String>) -> Result<Side, ConfigE
     Ok(side)
 }
 
+/// The `[[node]]` sections: each names a point, the one source that reads
+/// it (a configured instrument that is not a listen-only tap, and a channel
+/// shaped as the design's source ids are), a noise floor above zero and a
+/// placement.
+fn validate_nodes(
+    raw: &[RawNode],
+    instruments: &[InstrumentConfig],
+) -> Result<Vec<NodeConfig>, ConfigError> {
+    if raw.len() > MAX_NODES {
+        return Err(invalid(format!("at most {MAX_NODES} nodes")));
+    }
+    let mut out = Vec::new();
+    let mut names = BTreeSet::new();
+    for r in raw {
+        let name = instrument_id(&r.name).map_err(|_| {
+            invalid("a node name must be a plain id (letters, digits, '_', '-', '.')")
+        })?;
+        if !names.insert(name.as_str().to_owned()) {
+            return Err(invalid(format!("node {name} is configured twice")));
+        }
+        let source = Ident::new(&r.source)
+            .map_err(|_| invalid(format!("node {name}: source is not a valid id")))?;
+        let Some((head, tail)) = source.as_str().split_once('/') else {
+            return Err(invalid(format!(
+                "node {name}: source must be <instrument>/<channel>"
+            )));
+        };
+        let Some(inst) = instruments.iter().find(|i| i.id.as_str() == head) else {
+            return Err(invalid(format!(
+                "node {name}: source must name a configured instrument and a channel"
+            )));
+        };
+        if tail.is_empty() || inst.kind == Kind::SerialTap {
+            return Err(invalid(format!(
+                "node {name}: source must be a channel of an instrument that measures; a listen-only tap measures nothing"
+            )));
+        }
+        let noise_floor = DecimalValue::parse(&r.noise_floor)
+            .ok()
+            .filter(|v| v.as_f64() > 0.0 && !r.noise_floor.starts_with(['-', '+']))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "node {name}: noise_floor must be a decimal number above zero"
+                ))
+            })?;
+        let placement = match r.placement.as_deref() {
+            None | Some("fixed") => Placement::Fixed,
+            Some("by_hand") => Placement::ByHand,
+            Some(_) => {
+                return Err(invalid(format!(
+                    "node {name}: placement must be \"fixed\" or \"by_hand\""
+                )))
+            }
+        };
+        out.push(NodeConfig {
+            name,
+            source,
+            noise_floor,
+            placement,
+        });
+    }
+    Ok(out)
+}
+
 /// The device behind a port path, as far as the file system says: the
 /// resolved path and, for a character device, its device number (the way
 /// `sawbones-serial` tells two names for one device apart).
@@ -1207,15 +1331,15 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
     if !(1..=MAX_HISTORY).contains(&history) {
         return Err(invalid(format!("host: history must be 1 to {MAX_HISTORY}")));
     }
-    let bench_max_volts = DecimalValue::parse(
+    let max_volts = DecimalValue::parse(
         raw.host
-            .bench_max_volts
+            .max_volts
             .as_deref()
             .unwrap_or(DEFAULT_BENCH_MAX_VOLTS),
     )
     .ok()
     .filter(|v| v.as_f64() > 0.0)
-    .ok_or_else(|| invalid("host: bench_max_volts must be a positive decimal number"))?;
+    .ok_or_else(|| invalid("host: max_volts must be a positive decimal number"))?;
     let usb_sys_root = path(
         raw.host.usb_sys_root.as_deref().unwrap_or("/sys"),
         "host: usb_sys_root",
@@ -1340,6 +1464,8 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
         });
     }
 
+    let nodes = validate_nodes(&raw.node, &instruments)?;
+
     let heartbeat_s = raw.host.heartbeat_s.unwrap_or(DEFAULT_HEARTBEAT_S);
     if heartbeat_s > MAX_HEARTBEAT_S {
         return Err(invalid(format!(
@@ -1352,19 +1478,20 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
         TimeSourceName::NetworkTime => sawbones_instrument::TimeSource::NetworkTime,
         TimeSourceName::Gnss => sawbones_instrument::TimeSource::Gnss,
     };
-    let bench_id = raw.bench_id.as_deref().map(bench_id).transpose()?;
+    let unit_id = raw.unit_id.as_deref().map(unit_id).transpose()?;
     Ok(Config {
-        bench_id,
+        unit_id,
         config_serial: raw.config_serial.unwrap_or(0),
         poll_ms,
         time_source,
         heartbeat_s,
         history,
         allow_stimulus: raw.host.allow_stimulus.unwrap_or(false),
-        bench_max_volts,
+        max_volts,
         usb_sys_root,
         instruments,
         pairs,
+        nodes,
         // Set by `parse`, which has the text.
         digest: [0; 32],
     })
@@ -1379,7 +1506,7 @@ mod tests {
 poll_ms = 500
 history = 8
 allow_stimulus = false
-bench_max_volts = "12"
+max_volts = "12"
 usb_sys_root = "/sys"
 
 [[instrument]]
@@ -1431,7 +1558,7 @@ max_skew_ms = 2000
     fn a_good_file_parses_with_defaults_filled_in() {
         let c = parse(GOOD).unwrap();
         assert_eq!((c.poll_ms, c.history, c.allow_stimulus), (500, 8, false));
-        assert_eq!(c.bench_max_volts.text(), "12");
+        assert_eq!(c.max_volts.text(), "12");
         assert_eq!(c.instruments.len(), 5);
         assert_eq!(
             c.instruments[0].endpoint,
@@ -1500,7 +1627,7 @@ max_skew_ms = 2000
         assert_eq!(c.poll_ms, DEFAULT_POLL_MS);
         assert_eq!(c.history, DEFAULT_HISTORY);
         assert!(!c.allow_stimulus);
-        assert_eq!(c.bench_max_volts.text(), DEFAULT_BENCH_MAX_VOLTS);
+        assert_eq!(c.max_volts.text(), DEFAULT_BENCH_MAX_VOLTS);
         assert!(c.instruments.is_empty() && c.pairs.is_empty());
     }
 
@@ -1550,8 +1677,7 @@ max_skew_ms = 2000
         assert!(message("[host]\nhistory = 1025").contains("history"));
         for bad in ["0", "-1", "twelve", "1e400", ""] {
             assert!(
-                message(&format!("[host]\nbench_max_volts = \"{bad}\""))
-                    .contains("bench_max_volts"),
+                message(&format!("[host]\nmax_volts = \"{bad}\"")).contains("max_volts"),
                 "{bad}"
             );
         }
@@ -1772,6 +1898,71 @@ max_skew_ms = 2000
 
     const NUMBERS: &str = "relative_ppm = 5000\nabsolute = \"0.005\"\nmax_skew_ms = 2000\n";
 
+    fn node(extra: &str) -> String {
+        format!(
+            "[[instrument]]\nid = \"m\"\nkind = \"brain\"\n[[instrument]]\nid = \"t\"\nkind = \"serial_tap\"\nport = \"/dev/t\"\nmark = \"never\"\nrole = \"inverter\"\nmark_set = \"2026-12-08\"\n\
+             [[node]]\nname = \"rail_5v\"\n{extra}"
+        )
+    }
+
+    #[test]
+    fn nodes_name_a_source_a_noise_floor_and_a_placement() {
+        let c = parse(&node(
+            "source = \"m/volts_dc\"\nnoise_floor = \"0.010\"\nplacement = \"by_hand\"\n",
+        ))
+        .unwrap();
+        assert_eq!(c.nodes.len(), 1);
+        assert_eq!(c.nodes[0].name.as_str(), "rail_5v");
+        assert_eq!(c.nodes[0].source.as_str(), "m/volts_dc");
+        assert_eq!(c.nodes[0].noise_floor.text(), "0.010");
+        assert_eq!(c.nodes[0].placement, Placement::ByHand);
+        // Placement defaults to a fixed connection.
+        let c = parse(&node("source = \"m/volts_dc\"\nnoise_floor = \"0.01\"\n")).unwrap();
+        assert_eq!(c.nodes[0].placement, Placement::Fixed);
+    }
+
+    #[test]
+    fn a_node_must_have_a_measuring_source_and_a_floor_above_zero() {
+        let good = |extra: &str| format!("source = \"m/volts_dc\"\n{extra}");
+        assert!(message(&node(&good("noise_floor = \"0\"\n"))).contains("above zero"));
+        assert!(message(&node(&good("noise_floor = \"-0.1\"\n"))).contains("above zero"));
+        assert!(message(&node(&good("noise_floor = \"+0.1\"\n"))).contains("above zero"));
+        assert!(message(&node(&good("noise_floor = \"x\"\n"))).contains("above zero"));
+        assert!(message(&node(&good(
+            "noise_floor = \"0.1\"\nplacement = \"floating\"\n"
+        )))
+        .contains("placement"));
+        let floor = "noise_floor = \"0.1\"\n";
+        assert!(message(&node(&format!("source = \"nope/x\"\n{floor}")))
+            .contains("configured instrument"));
+        assert!(
+            message(&node(&format!("source = \"m\"\n{floor}"))).contains("<instrument>/<channel>")
+        );
+        // A listen-only tap measures nothing.
+        assert!(message(&node(&format!("source = \"t/count\"\n{floor}"))).contains("tap"));
+        let twice = format!(
+            "{}[[node]]\nname = \"rail_5v\"\nsource = \"m/b\"\n{floor}",
+            node(&format!("source = \"m/a\"\n{floor}"))
+        );
+        assert!(message(&twice).contains("node rail_5v is configured twice"));
+        // An unknown key is refused like everywhere else.
+        assert!(parse(&node(&format!("source = \"m/a\"\n{floor}unit = \"V\"\n"))).is_err());
+    }
+
+    #[test]
+    fn nodes_are_in_the_signed_text_and_a_file_without_them_signs_as_before() {
+        let with = parse(&node("source = \"m/volts_dc\"\nnoise_floor = \"0.010\"\n")).unwrap();
+        let text = crate::canonical::canonical(&with);
+        assert!(text.contains("node rail_5v source m/volts_dc\n"));
+        assert!(text.contains("node rail_5v noise_floor 0.010\n"));
+        assert!(text.contains("node rail_5v placement fixed\n"));
+        let none = parse(GOOD).unwrap();
+        assert!(!crate::canonical::canonical(&none).contains("node "));
+        // A different noise floor is a different signature.
+        let other = parse(&node("source = \"m/volts_dc\"\nnoise_floor = \"0.020\"\n")).unwrap();
+        assert_ne!(with.digest, other.digest);
+    }
+
     #[test]
     fn pairs_name_two_configured_instruments() {
         assert!(parse(&pair("m/primary", "k/vbus", NUMBERS)).is_ok());
@@ -1822,7 +2013,7 @@ max_skew_ms = 2000
             std::env::temp_dir().join(format!("sawbones-mvp-host-config-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("saw-bench.toml");
+        let file = dir.join("saw.toml");
         std::fs::write(&file, GOOD).unwrap();
         assert_eq!(load(&file).unwrap().instruments.len(), 5);
         assert!(matches!(
@@ -2049,24 +2240,24 @@ max_skew_ms = 2000
     #[test]
     fn regression_497_bench_id_and_serial_are_in_the_canonical_text() {
         let c = parse(CANON_A).unwrap();
-        assert!(c.bench_id.is_none());
+        assert!(c.unit_id.is_none());
         assert_eq!(c.config_serial, 0);
         let t = crate::canonical::canonical(&c);
-        assert!(t.starts_with("sawbones-config canonical v2\nbench_id none\nconfig_serial 0\n"));
-        let set = format!("bench_id = \"bench-1\"\nconfig_serial = 7\n{CANON_A}");
+        assert!(t.starts_with("sawbones-config canonical v3\nunit_id none\nconfig_serial 0\n"));
+        let set = format!("unit_id = \"bench-1\"\nconfig_serial = 7\n{CANON_A}");
         let c = parse(&set).unwrap();
-        assert_eq!(c.bench_id.as_ref().unwrap().as_str(), "bench-1");
+        assert_eq!(c.unit_id.as_ref().unwrap().as_str(), "bench-1");
         assert_eq!(c.config_serial, 7);
         let t = crate::canonical::canonical(&c);
-        assert!(t.starts_with("sawbones-config canonical v2\nbench_id bench-1\nconfig_serial 7\n"));
+        assert!(t.starts_with("sawbones-config canonical v3\nunit_id bench-1\nconfig_serial 7\n"));
         for bad in [
-            "bench_id = \"\"",
-            "bench_id = \"none\"",
-            "bench_id = \"a b\"",
-            "bench_id = \"a/b\"",
+            "unit_id = \"\"",
+            "unit_id = \"none\"",
+            "unit_id = \"a b\"",
+            "unit_id = \"a/b\"",
         ] {
             let m = message(&format!("{bad}\n{CANON_A}"));
-            assert!(m.contains("bench_id must be"), "{bad}: {m}");
+            assert!(m.contains("unit_id must be"), "{bad}: {m}");
         }
         assert_eq!(
             err(&format!("config_serial = -1\n{CANON_A}")),
@@ -2200,7 +2391,7 @@ poll_ms = 500
         );
         assert_eq!(ta, tb);
         assert_eq!(a.digest, b.digest);
-        assert!(ta.starts_with("sawbones-config canonical v2\n"));
+        assert!(ta.starts_with("sawbones-config canonical v3\n"));
         assert!(ta.ends_with('\n'));
     }
 
@@ -2228,7 +2419,7 @@ poll_ms = 500
                 "port = \"/dev/ttyUSB1\"",
                 "port = \"/dev/ttyUSB1\"\npower = \"none\"\npower_declared = \"2026-12-08\"",
             ),
-            ("[host]", "bench_id = \"bench-1\"\n[host]"),
+            ("[host]", "unit_id = \"bench-1\"\n[host]"),
             ("[host]", "config_serial = 1\n[host]"),
             ("[host]", "[host]\nallow_stimulus = true"),
         ];

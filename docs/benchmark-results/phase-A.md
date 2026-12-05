@@ -1,6 +1,6 @@
 # T.R.I.A.G.E. benchmark, phase A: results
 
-First hand-started model run, 5 December 2026: [Benchmark models #1](https://github.com/rafe-walker/sawbones-labs/actions/runs/47537983425) on `main`, approved by the owner in the protected `benchmark` environment. Raw logs are that run's `benchmark-phase-A-raw-logs` artifact. The tables below are copied from the run's `summary.md`, written by `bench/triage/score.py`. Target 6 lists 15 rows per model in the summary, and all 15 pass, so it is shortened to one line here.
+First hand-started model run, 5 December 2026: [Benchmark models #1](https://github.com/rafe-walker/sawbones-labs/actions/runs/47537983425) on `main`, approved by the owner in the protected `benchmark` environment. Raw logs are that run's `benchmark-phase-A-raw-logs` artifact. The tables below are copied from the run's `summary.md`, written by `benchmark/triage/score.py`. Target 6 lists 15 rows per model in the summary, and all 15 pass, so it is shortened to one line here.
 
 - Harness commit: `5aed437b6ae37a890d69586951ecdf397c577a8f`. Plan: `docs/triage-benchmark-plan.md` at that commit.
 - Arm run: 3 (v1 as built at the harness commit). Arms 1, 2 and 4 are not built yet, so they were not run.
@@ -54,7 +54,7 @@ Every run:
 
 Invalid runs: none
 
-Targets (section 1; scored per plan section 3, see `bench/triage/README.md` for the readings):
+Targets (section 1; scored per plan section 3, see `benchmark/triage/README.md` for the readings):
 
 | fixture | target 1 | target 3 | median calls | median bytes |
 |---|---|---|---|---|
@@ -104,7 +104,7 @@ Every run:
 
 Invalid runs: none
 
-Targets (section 1; scored per plan section 3, see `bench/triage/README.md` for the readings):
+Targets (section 1; scored per plan section 3, see `benchmark/triage/README.md` for the readings):
 
 | fixture | target 1 | target 3 | median calls | median bytes |
 |---|---|---|---|---|

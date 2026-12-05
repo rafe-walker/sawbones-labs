@@ -14,11 +14,33 @@
 //! This first pull request only creates the crate. The API is provisional;
 //! see `CHANGELOG.md`.
 
+pub use mws_engine::principal::{PrincipalSource, SelfAsserted, PRINCIPAL_META_KEY};
+
 /// The version of the engine this surface was built against.
 pub const ENGINE_VERSION: &str = mws_engine::VERSION;
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use mws_engine::principal::Assurance;
+    use serde_json::{Map, Value};
+
+    #[test]
+    fn self_asserted_needs_both_fields() {
+        let meta: Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "io.mws/principal": {"agent": "claude-main", "session": "s1"}
+        }))
+        .unwrap();
+        let p = SelfAsserted.principal(None, &meta).unwrap();
+        assert_eq!(p.agent, "claude-main");
+        assert_eq!(p.assurance, Assurance::SelfAsserted);
+        let partial: Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "io.mws/principal": {"agent": "claude-main"}
+        }))
+        .unwrap();
+        assert!(SelfAsserted.principal(None, &partial).is_none());
+    }
+
     #[test]
     fn engine_version_is_visible() {
         assert_eq!(super::ENGINE_VERSION, mws_engine::VERSION);

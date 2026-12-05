@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Helpers for ci/install_to_working.sh (issue #336).
 
-The shell script installs saw-bench the way deploy/brain/README.md says and
+The shell script installs sawd the way deploy/brain/README.md says and
 starts the real systemd unit. This file holds the parts that are easier to get
 right, and to test, in Python:
 
   fake-tree ROOT            write the fake /sys and /proc trees the file readers use
   set-value ROOT NAME VAL   change one fake reading (NAME: vbus, ibus, climate, probe, dht)
   config ROOT [--principal NAME=UID]... [--socket-group GROUP]
-                            print the saw-bench configuration that points at ROOT, with the
+                            print the sawd configuration that points at ROOT, with the
                             daemon's [daemon] and [[principal]] sections
   session [--principal NAME] CMD...
-                            speak MCP to CMD (saw-bench front) over stdio and check every tool's reply
+                            speak MCP to CMD (sawd front) over stdio and check every tool's reply
   two-latches NAME_A NAME_B CMD_A... :: CMD_B...
                             trip one principal's latch: the other's stays as it was; a new
                             connection of the first sees the same latch
@@ -27,7 +27,7 @@ right, and to test, in Python:
                             sealed-segment digests; --expect SRC=VALUE wants a changed reading)
   --self-test               prove the checkers refuse canned bad input (no root needed)
 
-The checkers for the tool replies are the ones in ci/smoke_saw_bench.py,
+The checkers for the tool replies are the ones in ci/smoke_sawd.py,
 imported, not copied. Only the "(simulated)" mark differs: a configured bench
 says "(live)".
 
@@ -48,8 +48,8 @@ from pathlib import Path
 
 
 def _load_smoke():
-    path = Path(__file__).with_name("smoke_saw_bench.py")
-    spec = importlib.util.spec_from_file_location("smoke_saw_bench", path)
+    path = Path(__file__).with_name("smoke_sawd.py")
+    spec = importlib.util.spec_from_file_location("smoke_sawd", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -61,7 +61,7 @@ Broken = smoke.Broken
 # ---- the fake trees ---------------------------------------------------------
 
 # name -> (relative file, text written, what the reader should report).
-# The layout is the one `saw-bench --sim` builds (crates/sawbones-mvp-host/src/sim.rs).
+# The layout is the one `sawd --sim` builds (crates/sawbones-mvp-host/src/sim.rs).
 VALUES = {
     "vbus": ("sys/class/hwmon/hwmon3/in0_input", "{milli}\n", 5.012),
     "ibus": ("sys/class/hwmon/hwmon3/curr1_input", "{milli}\n", 0.250),
@@ -149,7 +149,7 @@ def set_value(root, name, value):
 
 
 def config_text(root, principals=(), socket_group=None):
-    """The saw-bench configuration for the fake tree at `root`.
+    """The sawd configuration for the fake tree at `root`.
 
     The serial instruments (the meter, the radar) and the iron are left out of
     this version: see the SERIAL FAKES HOOK in ci/install_to_working.sh.
@@ -159,7 +159,7 @@ def config_text(root, principals=(), socket_group=None):
 poll_ms = 1000
 history = 16
 allow_stimulus = false
-bench_max_volts = "12"
+max_volts = "12"
 usb_sys_root = "{root}/sys"
 time_source = "real_time_clock"
 heartbeat_s = 2
@@ -312,7 +312,7 @@ def run_session(cmd, settle_s=60, principal=None):
             "initialize",
             {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ci-install", "version": "0"}},
         )
-        if init["serverInfo"]["name"] != "saw-bench":
+        if init["serverInfo"]["name"] != "sawd":
             raise Broken("initialize: wrong server name")
         rows.append(("initialize", "ok"))
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -401,11 +401,11 @@ REFUSED_UNMAPPED = (
     'running this connection is not a principal of this bench"}}'
 )
 DAEMON_CLOSED = (
-    "saw-bench front: the bench daemon closed the connection (it may have restarted, or "
+    "sawd front: the bench daemon closed the connection (it may have restarted, or "
     "refused this user); start the client again"
 )
 NO_SOCKET = (
-    "saw-bench front: cannot reach the bench daemon's socket (is it running, and is this "
+    "sawd front: cannot reach the bench daemon's socket (is it running, and is this "
     "user in the socket's group?)"
 )
 # Groups that open instruments, or the bench's own. A login in any of them
@@ -417,7 +417,7 @@ INSTRUMENT_GROUPS = {
 
 
 class Mcp:
-    """One MCP connection over stdio to `cmd` (a saw-bench front)."""
+    """One MCP connection over stdio to `cmd` (a sawd front)."""
 
     def __init__(self, cmd, label):
         self.label = label
@@ -599,8 +599,8 @@ def kill_front(user, cmd_user, cmd_other):
         victim.init()
         other.init()
         victim.status()
-        pid_before = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "saw-bench"], capture_output=True, text=True).stdout.strip()
-        subprocess.run(["sudo", "-n", "pkill", "-KILL", "-u", user, "-f", "saw-bench front"], check=False)
+        pid_before = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "sawd"], capture_output=True, text=True).stdout.strip()
+        subprocess.run(["sudo", "-n", "pkill", "-KILL", "-u", user, "-f", "sawd front"], check=False)
         time.sleep(1)
         smoke.check_orient(other.status(), mode="live")
         again = Mcp(cmd_user, user)
@@ -609,7 +609,7 @@ def kill_front(user, cmd_user, cmd_other):
             smoke.check_orient(again.status(), mode="live")
         finally:
             again.close()
-        pid_after = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "saw-bench"], capture_output=True, text=True).stdout.strip()
+        pid_after = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "sawd"], capture_output=True, text=True).stdout.strip()
         if pid_before != pid_after or pid_before in ("", "0"):
             raise Broken(f"the daemon's main process changed ({pid_before} -> {pid_after})")
     finally:
@@ -626,7 +626,7 @@ def restart_front(cmd):
     try:
         m.init()
         m.status()
-        subprocess.run(["sudo", "-n", "systemctl", "restart", "saw-bench"], check=True)
+        subprocess.run(["sudo", "-n", "systemctl", "restart", "sawd"], check=True)
         try:
             code = m.child.wait(timeout=30)
         except subprocess.TimeoutExpired:
@@ -662,7 +662,7 @@ def check_socket_files(readme_path):
     text = Path(readme_path).read_text()
     rows = README_ROW.findall(text)
     paths = [r[0] for r in rows]
-    for needed in ("/run/sawbones", "/run/sawbones/saw-bench.sock", "/var/lib/sawbones"):
+    for needed in ("/run/sawbones", "/run/sawbones/sawd.sock", "/var/lib/sawbones"):
         if needed not in paths:
             raise Broken(f"the README has no table row for {needed}")
     done = []
@@ -970,7 +970,7 @@ def self_test():
         raise AssertionError(f"check_mode_owner accepted mode {mode:o} owner {owner}")
 
     # The live-mode status and inventory checks.
-    live = "bench: saw-bench (live) at T: 5 instrument(s), 5 serving, 0 starting, 0 withheld | withheld: none | x"
+    live = "bench: sawd (live) at T: 5 instrument(s), 5 serving, 0 starting, 0 withheld | withheld: none | x"
     check_live_status_complete(live)
     for bad in (
         live.replace("(live)", "(simulated)"),
@@ -1024,7 +1024,7 @@ def self_test():
     # The README table the socket check reads.
     readme = Path(__file__).resolve().parent.parent / "deploy" / "brain" / "README.md"
     rows = README_ROW.findall(readme.read_text())
-    assert {r[0] for r in rows} >= {"/run/sawbones", "/run/sawbones/saw-bench.sock", "/var/lib/sawbones"}, rows
+    assert {r[0] for r in rows} >= {"/run/sawbones", "/run/sawbones/sawd.sock", "/var/lib/sawbones"}, rows
     sock = [r for r in rows if r[0].endswith(".sock")][0]
     assert sock[1:] == ("socket", "sawbones", "sawbones-mcp", "0660"), sock
     # The instrument-group list covers the groups the README and the unit name.
@@ -1038,7 +1038,7 @@ def self_test():
     else:
         raise AssertionError("split_commands accepted a missing ::")
     # check_principal with a live status.
-    named = "bench: saw-bench (live) at T: 5 instrument(s), 5 serving, 0 starting, 0 withheld | principal: mac-1 (from the connecting user's id; x)"
+    named = "bench: sawd (live) at T: 5 instrument(s), 5 serving, 0 starting, 0 withheld | principal: mac-1 (from the connecting user's id; x)"
     check_live_status_complete(named, "mac-1")
     try:
         check_live_status_complete(named, "mac-2")

@@ -162,7 +162,7 @@ fn two_ch340_devices_are_two_devices_with_their_own_ttys() {
 }
 
 #[test]
-fn the_other_bench_devices_classify_and_report_their_serial_nodes() {
+fn the_other_unit_devices_classify_and_report_their_serial_nodes() {
     let t = bench_tree();
     let inv = read_inventory(&t.sys()).unwrap();
 

@@ -11,7 +11,7 @@
           "readOnlyHint": true,
           "title": "Where things stand"
         },
-        "description": "orient, status, overview, where things stand, start here: instrument counts and the ones withheld, what you may do, every principal's taint latch (you are marked), the configuration digest (signed or unsigned, and why), each serial port's mark (ask: each exact message needs the owner's approval; free: sent without approval, not yet available; never: nothing may be sent, a listen-only port), role and power flag, listen-only ports, stimulus (refused: the bench refuses meter changes that apply a stimulus, decision #311; allowed_by_file: the operator's file allows them), the clock source (time_source unknown means no clock source has been confirmed, so received_at and age_ms are by the host's own clock, unverified), what changed since your cursor, the holds and notes on the bench (ids, writers and sizes, never a note's words), unfinished intents (every principal's, by handle only) and your last receipts (handle and outcome), blind spots (withheld instruments, stale channels, pairs waiting, not comparable or disagreeing), the sources, readings made, the export outbox, stored handles, the version and a cursor for the next call. Optional cursor (from an earlier orient) and response_format concise (default) or detailed. Written by the host: it never returns outside text and never trips the latch. Call it first. Returns text and structuredContent.saw.",
+        "description": "orient, status, overview, where things stand, start here: instrument counts and the ones withheld, what you may do, every principal's taint latch (you are marked), the configuration digest (signed or unsigned, and why), each serial port's mark (ask: each exact message needs the owner's approval; free: sent without approval, not yet available; never: nothing may be sent, a listen-only port), role and power flag, listen-only ports, stimulus (refused: the bench refuses meter changes that apply a stimulus, decision #311; allowed_by_file: the operator's file allows them), the clock source (time_source unknown means no clock source has been confirmed, so received_at and age_ms are by the host's own clock, unverified), what changed since your cursor, the holds and notes on the S.A.W. (ids, writers and sizes, never a note's words), unfinished intents (every principal's, by handle only) and your last receipts (handle and outcome), blind spots (withheld instruments, stale channels, pairs waiting, not comparable or disagreeing), the sources, readings made, the export outbox, stored handles, the version and a cursor for the next call. Optional cursor (from an earlier orient) and response_format concise (default) or detailed. Written by the host: it never returns outside text and never trips the latch. Call it first. Returns text and structuredContent.saw.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -253,8 +253,8 @@
                         "bad_signature",
                         "verifier_failed",
                         "verify_output_unexpected",
-                        "no_bench_id",
-                        "other_bench",
+                        "no_unit_id",
+                        "other_unit",
                         "serial_rolled_back",
                         "serial_state_bad",
                         "serial_text_changed"
@@ -306,7 +306,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -1264,7 +1271,7 @@
           "readOnlyHint": true,
           "title": "What is connected and what it can do"
         },
-        "description": "A list of what the bench has, in host-written fields only: kind instruments (id, kind, state and why, poll period, health counters, reader opens), pairs (the pairs the operator configured, from the configuration, unsigned) or usb (port, vendor and product numbers, speed, parent hub). Default kind: instruments. limit and cursor page the rows; the cursor is minted by the host. Every row says latch none or text: what describe on that item would cost. Never reports to the taint latch and carries no device text; describe reads an item's own words. Returns text and structuredContent.saw.",
+        "description": "A list of what the S.A.W. has, in host-written fields only: kind instruments (id, kind, state and why, poll period, health counters, reader opens), pairs (the pairs the operator configured, from the configuration, unsigned) or usb (port, vendor and product numbers, speed, parent hub). Default kind: instruments. limit and cursor page the rows; the cursor is minted by the host. Every row says latch none or text: what describe on that item would cost. Never reports to the taint latch and carries no device text; describe reads an item's own words. Returns text and structuredContent.saw.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -1324,7 +1331,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -1839,7 +1853,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -2255,7 +2276,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -2807,7 +2835,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -3122,7 +3157,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -3589,7 +3631,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -4083,7 +4132,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -4667,7 +4723,7 @@
           "idempotentHint": true,
           "openWorldHint": false,
           "readOnlyHint": true,
-          "title": "A chart drawn by the bench"
+          "title": "A chart drawn by the S.A.W."
         },
         "description": "A chart of stored readings, drawn by the host, one series per channel of each handle in from_handles (1 to 4 handles from read, 4 series at most), over readings from..to as in session_query, or over a time window {last_s: N}: the readings received in the N seconds up to the newest reading of the handles named, with the x axis in time and 64 buckets of equal width. kind band (the default) shows, per bucket (at most 64: of consecutive readings, or of time over a window), the minimum, mean and maximum; bars shows a bar from zero (or the axis end nearer to it) to each bucket's mean; histogram shows how many readings fall in each of up to 64 equal-width value bins. Returns one PNG image and a text legend with the axes and each series' count, minimum, maximum, mean and slope (per reading position, or per second over a window) (and, for a histogram, its count per bin). No structuredContent; a refusal is coded in its text. Reported to the taint latch, as session_query is for the same handle. Budgeted: each bucket or bin of each series is one bucketed value, and a principal has 512 per source per rolling hour; a chart that would go past it is refused whole (bucket_budget_spent, with the refill time) and charges nothing; session_query is never budgeted.",
         "inputSchema": {
@@ -4725,7 +4781,7 @@
           "type": "object"
         },
         "name": "render",
-        "title": "A chart drawn by the bench"
+        "title": "A chart drawn by the S.A.W."
       },
       {
         "annotations": {
@@ -5118,17 +5174,17 @@
       {
         "annotations": {
           "destructiveHint": false,
-          "idempotentHint": true,
+          "idempotentHint": false,
           "openWorldHint": false,
           "readOnlyHint": true,
           "title": "Plan a list of changes"
         },
-        "description": "plan, dry run, check before changing: ops (1 to 64 of op, target, args, if_version) and an optional guarantee floor (all_or_nothing, compensated or ordered_stop). Runs the real validation across the whole list with the effect stage removed and CHANGES NOTHING on the bench or in the journal. If every step would apply or be a no-op you get a plan id (pl-N, single use, yours alone, valid 600 s, void at a restart), the lane, the guarantee the bench can promise, each step's class, undo and proof, what the plan relies on, what will be different afterwards (after), and the exact next_call with a suggested idempotency_key. If any step would be refused you get no plan id: the first 8 refused steps are listed with their typed code and what would fix them (the rest are counted), and structuredContent.saw.steps gives every step's verdict and code. A guarantee the bench cannot meet is refused and names the strongest it can; compensated is not built, so a floor of compensated is always refused. Kinds: note.add, timemark.add, hold.acquire, hold.release. The commit tool named by next_call for the safe lane is invoke_safe. Host-written lines only. Returns text and structuredContent.saw.",
+        "description": "plan, dry run, check before changing: ops (1 to 64 of op, target, args, if_version) and an optional guarantee floor (all_or_nothing, compensated or ordered_stop). Runs the real validation across the whole list with the effect stage removed and CHANGES NOTHING on the S.A.W. or in the journal. If every step would apply or be a no-op you get a plan id (pl-N, single use, yours alone, valid 600 s, void at a restart), the lane, the guarantee the S.A.W. can promise, each step's class, undo and proof, what the plan relies on, what will be different afterwards (after), and the exact next_call with a suggested idempotency_key. If any step would be refused you get no plan id: the first 8 refused steps are listed with their typed code and what would fix them (the rest are counted), and structuredContent.saw.steps gives every step's verdict and code. A guarantee the S.A.W. cannot meet is refused and names the strongest it can; compensated is not built, so a floor of compensated is always refused. Kinds: note.add, timemark.add, hold.acquire, hold.release, operator.request (asks the person at the bench to put a probe on a node or take it off; a job, class 0, no energy moves). The commit tool named by next_call for the safe lane is invoke_safe. Host-written lines only. Returns text and structuredContent.saw.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
             "guarantee": {
-              "description": "A floor: the plan is refused if the bench cannot meet it. compensated is not built; the refusal names the strongest the list can get.",
+              "description": "A floor: the plan is refused if the S.A.W. cannot meet it. compensated is not built; the refusal names the strongest the list can get.",
               "enum": [
                 "all_or_nothing",
                 "compensated",
@@ -5142,7 +5198,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "args": {
-                    "description": "The kind's arguments: text for note.add, label for timemark.add; none for the holds.",
+                    "description": "The kind's arguments: text for note.add, label for timemark.add; none for the holds; instruction, expect and timeout_s for operator.request.",
                     "type": "object"
                   },
                   "if_version": {
@@ -5151,12 +5207,12 @@
                     "type": "string"
                   },
                   "op": {
-                    "description": "An operation kind: note.add, timemark.add, hold.acquire or hold.release.",
+                    "description": "An operation kind: note.add, timemark.add, hold.acquire, hold.release or operator.request.",
                     "maxLength": 48,
                     "type": "string"
                   },
                   "target": {
-                    "description": "What it acts on: bench for note.add, a handle (rd-N) for timemark.add, an instrument id for hold.acquire, a hold id (hd-N) for hold.release.",
+                    "description": "What it acts on: bench for note.add, a handle (rd-N) for timemark.add, an instrument id for hold.acquire, a hold id (hd-N) for hold.release, a node name for operator.request.",
                     "maxLength": 64,
                     "type": "string"
                   }
@@ -5189,6 +5245,7 @@
                     "enum": [
                       "records_added",
                       "holds_changed",
+                      "requests_made",
                       "settings_changed",
                       "settings_unchanged"
                     ],
@@ -5222,7 +5279,14 @@
                         "no_such_hold",
                         "conflicting_steps",
                         "too_many_plans",
-                        "journal_unavailable"
+                        "journal_unavailable",
+                        "bad_decimal",
+                        "invalid_band",
+                        "timeout_out_of_range",
+                        "no_such_node",
+                        "source_not_on_node",
+                        "band_reaches_noise",
+                        "not_permitted"
                       ],
                       "type": "string"
                     }
@@ -5425,7 +5489,14 @@
                           "no_such_hold",
                           "conflicting_steps",
                           "too_many_plans",
-                          "journal_unavailable"
+                          "journal_unavailable",
+                          "bad_decimal",
+                          "invalid_band",
+                          "timeout_out_of_range",
+                          "no_such_node",
+                          "source_not_on_node",
+                          "band_reaches_noise",
+                          "not_permitted"
                         ],
                         "type": [
                           "string",
@@ -5441,7 +5512,8 @@
                           "note.add",
                           "timemark.add",
                           "hold.acquire",
-                          "hold.release"
+                          "hold.release",
+                          "operator.request"
                         ],
                         "type": "string"
                       },
@@ -5536,7 +5608,7 @@
           "readOnlyHint": false,
           "title": "Commit a safe change"
         },
-        "description": "Commit a change in the safe lane (class 0 to 1: holds on instruments and notes in the bench log). Send idempotency_key (8 to 128 of A-Z a-z 0-9 . _ : -) and exactly one of plan_id (a plan from plan, single use, valid 600 s) or ops (exactly one operation: op, target, args, if_version). A list of two or more operations goes through plan. The key is checked first: the same key and request again returns the first receipt (mws.replayed true) with no new effect; the same key with another request is idempotency_key_reused. if_version is required where the kind rejects stale writes (version_required). A plan above the safe lane is wrong_tool and names the right tool. The intent is journaled before the first effect; if the journal cannot be written nothing happens. A refusal before any effect changes nothing and frees the key. Returns the receipt (mws and saw) as a JSON line after the first line. Host-written; never returns outside text.",
+        "description": "Commit a change in the safe lane (class 0 to 1: holds on instruments and notes in the S.A.W. log). Send idempotency_key (8 to 128 of A-Z a-z 0-9 . _ : -) and exactly one of plan_id (a plan from plan, single use, valid 600 s) or ops (exactly one operation: op, target, args, if_version). A list of two or more operations goes through plan. The key is checked first: the same key and request again returns the first receipt (mws.replayed true) with no new effect; the same key with another request is idempotency_key_reused. if_version is required where the kind rejects stale writes (version_required). A plan above the safe lane is wrong_tool and names the right tool. The intent is journaled before the first effect; if the journal cannot be written nothing happens. A refusal before any effect changes nothing and frees the key. Returns the receipt (mws and saw) as a JSON line after the first line. Host-written; never returns outside text.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -5551,7 +5623,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "args": {
-                    "description": "The kind's typed arguments (note.add: text).",
+                    "description": "The kind's typed arguments (note.add: text; operator.request: instruction probe_on or probe_off, expect {source, cmp: between, low, high}, timeout_s 1 to 600).",
                     "type": "object"
                   },
                   "if_version": {
@@ -5560,12 +5632,12 @@
                     "type": "string"
                   },
                   "op": {
-                    "description": "An operation kind: note.add, hold.acquire, hold.release (timemark.add has no effect in this build).",
+                    "description": "An operation kind: note.add, hold.acquire, hold.release, operator.request (timemark.add has no effect in this build).",
                     "maxLength": 48,
                     "type": "string"
                   },
                   "target": {
-                    "description": "What it acts on: bench for a note, an instrument id for a hold, a hold id (hd-N) to release.",
+                    "description": "What it acts on: bench for a note, an instrument id for a hold, a hold id (hd-N) to release, a node name for operator.request.",
                     "maxLength": 64,
                     "type": "string"
                   }
@@ -5582,7 +5654,7 @@
             },
             "plan_id": {
               "description": "A plan from plan, single use. Send this or ops, not both.",
-              "pattern": "^pl-[1-9][0-9]{0,8}$",
+              "pattern": "^pl-[1-9][0-9]{0,17}$",
               "type": "string"
             }
           },

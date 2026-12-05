@@ -8,7 +8,7 @@
 > - **Serial sending (a related decision, 2 December):** serial ports are general-purpose, and sending needs a forced approval for each exact message, reusing FlynnOS's fingerprint approval approach. The inverter and battery ports stay listen-only. This changes the section 4g text below that says the bench MVP has no approvals: for serial sending, it now has one, and the approval path is a host job, not built yet.
 > - **Rank 1 in section 6 is done:** the clock states its time source.
 > - **The bench host is `crates/sawbones-mvp-host`.** (`crates/sawbones-perf` is the benchmark crate, not the host.)
-> - **Example identifiers** in section 5 now use the reader vocabulary (`xdm1241/primary`, `volt_dc`; see [bench-mvp-conventions.md](bench-mvp-conventions.md)).
+> - **Example identifiers** in section 5 now use the reader vocabulary (`xdm1241/primary`, `volt_dc`; see [saw-mvp-conventions.md](saw-mvp-conventions.md)).
 
 **Who this is for.** Every later agent working on the S.A.W. reads this before touching readings, time, storage, approvals or anything that leaves the bench. Section 8 holds the questions for the owner.
 
@@ -34,7 +34,7 @@ FlynnOS is the house. It runs on one small always-on box at home (ARCADE, a Rasp
 | Trust tiers (5) | Measured, operator-attested, documented, agent-inferred, unverified | Provenance labels (5), stamped by the kernel, lowest wins | Mapped, not the same (section 4a) | `Trust` in `reading.rs`; D-068, D-090 |
 | Hazard classes (0 to 4) | Observe, touch-safe, bounded, hazardous, not offered | Action classes for agent actions (App Safety idea AS-2) | Parallel. FlynnOS's side is parked, not decided | Sawbones project document; FlynnOS App Safety is parked |
 | Plugins | Sandboxed Wasm plugins under a host in the S.A.W. | Plugins (ISOs): signed cartridges, own plugins built native in CI, an interpreter for network, private-read or outside-author plugins | Independent: same principle, different runtime | ROADMAP P0.3; D-028, D-030, D-082 |
-| Bench MVP instruments | XDM1241 meter, KM003C power meter, sysfs sensors, serial taps | None | Feed through the S.A.W. | [bench-mvp-parts.md](bench-mvp-parts.md) |
+| Bench MVP instruments | XDM1241 meter, KM003C power meter, sysfs sensors, serial taps | None | Feed through the S.A.W. | [saw-mvp-parts.md](saw-mvp-parts.md) |
 | PiKVM field module | A whole PiKVM V4 Mini in the pack: screen read, and actions behind approvals | A planned PiKVM connector (LIGHT CYCLE, stage 10), with physical actions behind App Safety | Overlapping, independent: two plans for the same kind of device | Sawbones DECISIONS, 2 December; D-022 |
 
 ## 3. Where the S.A.W. plugs in
@@ -247,7 +247,7 @@ One entry is one observation, as the S.A.W.'s host stamped it. It is built only 
 | 4 | Append-only outbox writer with segment hashes and the monotonic time hold | Bench host (`crates/sawbones-mvp-host`) | Seams 4b, 4e; path C | Medium: file handling on a power-cut bench | No |
 | 5 | Fixture rule in practice: synthetic serials and endpoints, marked "synthetic", in every reader test; no raw capture committed | Each reader crate's tests | Seam 4i; arrival day is 8 to 12 December | Low | No |
 | 6 | A `sawbones-redteam` test that the exporter is not on the `as_untrusted_str()` allow-list and that the export type holds no `WorldText` | `crates/sawbones-redteam` | Seam 4f | Low | No |
-| 7 | Mark the PiKVM action lines "not on the bench MVP" and keep the screen-read line only | [bench-mvp-capabilities.md](bench-mvp-capabilities.md), [bench-mvp-parts.md](bench-mvp-parts.md) | Seam 4g: no approval path exists | Low | Yes (question 4) |
+| 7 | Mark the PiKVM action lines "not on the bench MVP" and keep the screen-read line only | [saw-mvp-capabilities.md](saw-mvp-capabilities.md), [saw-mvp-parts.md](saw-mvp-parts.md) | Seam 4g: no approval path exists | Low | Yes (question 4) |
 | 8 | Mark the 25 November brain row and the "bench Yellow" store row as superseded by the 2 December allocation; record the outcome of this document's questions | [DECISIONS.md](DECISIONS.md), [project-document.md](project-document.md) | Section 7, item 4 | Low | Yes, for the content |
 | 9 | Park C.H.A.R.T. work (#138) for the bench MVP | ROADMAP P0.5 | Seam 4c | Medium: changes the P0.5 plan | Yes (question 2) |
 | 10 | Run FlynnOS's public privacy gate in Sawbones CI | `.github/workflows/` (protected: `guards-change` label and the clean-room reviewer) | Seam 4i | Medium: new CI step; licence needed | Yes (question 5) |

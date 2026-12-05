@@ -4,4 +4,6 @@ The API is **provisional**. Breaking changes are listed here, and announced in a
 
 ## Unreleased
 
+- `PrincipalSource`, `SelfAsserted` and `PRINCIPAL_META_KEY` now live in `mws_engine::principal` and are re-exported here (#538).
+- Added `PrincipalSource` and the self-asserted default reading `_meta["io.mws/principal"]` (#538).
 - Created the crate, with no S.A.W. dependencies, checked in CI by `ci/check_mws_standalone.sh` (#538).

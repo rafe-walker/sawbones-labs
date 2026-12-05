@@ -36,7 +36,7 @@ Every refusal below uses the one shape the design already sets. It is stated onc
 | Put a probe on a named node | `node`: a node name from the owner-signed configuration | Built by the host from the vocabulary and the node name, never written by the agent. Exact wording: **open: owner question** | none | `node` must be a configured node that has a bench-owned source able to read it | D 9.8 |
 | Take a probe off | `node`: as above | As above | none | As above | D 9.8 |
 
-- The machine spellings of the two kinds (for example `probe_on`, `probe_off`) are **open: owner question**; the design names the two acts and no identifiers.
+- The machine spellings of the two kinds are `probe_on` and `probe_off` (built in #450 as the lead's reading of question 1; open to the owner's veto). The design names the two acts and no identifiers. For `probe_off` the band says where the hand-held source should read once the probe is off the node; it follows the same rules as `probe_on`, so it cannot be an open-circuit band.
 - Nothing else is on the list. Turning a supply to a value, raising a load, wiring a meter in series and changing a meter's function are not in the vocabulary (D 9.8, red-team card 21 in D 20).
 - Each control's allowed values would come from the owner-signed configuration (D 9.8). There are no controls on the MVP vocabulary.
 - The host adds one fixed line after the meter has been on a current function: check which jack the lead is in (D 9.8, D 9.1).
@@ -48,7 +48,7 @@ Every refusal below uses the one shape the design already sets. It is stated onc
 |---|---|---|---|---|---|
 | `instruction` | one kind from 1a | none | exactly the two kinds above | The one thing the person is asked to do | D 9.8 |
 | `expect` | one comparison from 1c | per source | see 1c | When the request counts as done | D 9.8, D 7.3 |
-| `timeout_s` | integer | s | **open: owner question** | How long the job waits for the reading to move into the band | D 9.8 |
+| `timeout_s` | integer | s | 1 to 600 (built in #450; lead's reading of question 8) | How long the job waits for the reading to move into the band | D 9.8 |
 
 ### 1c. `expect` forms
 
@@ -56,7 +56,7 @@ The form is the closed comparison of `read` and `checks`: `{"source": ..., "cmp"
 
 | Field | Type | Unit | Bounds or allowed values | Meaning | Source |
 |---|---|---|---|---|---|
-| `source` | source id, `<instrument>/<channel>` | the source's own | a bench-owned numeric source; the id is at most 64 bytes | What is read. A hand-held source is allowed (see 1d) | D 7.3, D 9.8, D 11; `docs/bench-mvp-conventions.md` section 1 |
+| `source` | source id, `<instrument>/<channel>` | the source's own | a bench-owned numeric source; the id is at most 64 bytes | What is read. A hand-held source is allowed (see 1d) | D 7.3, D 9.8, D 11; `docs/saw-mvp-conventions.md` section 1 |
 | `cmp` | one word | none | a closed comparison with a band on both sides. The lead's reading is that only `between` fits, so the other `cmp` words of `read` and `checks` are not allowed here (**open: owner question**, question 2) | The comparison | D 9.8 |
 | `low` | decimal string, `^-?(0\|[1-9][0-9]*)(\.[0-9]+)?$` | the source's quantity unit | the band must include neither zero nor the source's noise floor | Lower edge of the band | D 6.3, D 9.8 |
 | `high` | decimal string, same grammar | the source's quantity unit | greater than `low` | Upper edge of the band | D 6.3, D 9.8 |
@@ -70,16 +70,18 @@ Rules that come with the form, all from D 9.8:
 
 The full list of `cmp` words for `read` and `checks` is not closed in the design. The design shows `between` (D 7.3) and `lt` (D 11) in examples, and says only "a closed comparison". The full set is **open: owner question** (question 2). It does not change this list, which allows `between` alone.
 
-Outcomes of the job, as the design names them: completed (reading moved into the band), `already_plausible`, and a timeout. A timeout is a normal result with the current state (D 11, for waits). The exact outcome word for a timeout is **open: owner question** (part of question 1).
+Outcomes of the job, as the design names them: completed (reading moved into the band), `already_plausible`, and a timeout. A timeout is a normal result with the current state (D 11, for waits). Built in #450 as the words `completed`, `already_plausible`, `timed_out` and `cancelled` (a later step of its plan failed); the timeout word is the lead's reading, open to the owner's veto.
+
+**Codes added by `operator.request` (#450):** `not_in_vocabulary` (an instruction or `cmp` not on the list), `bad_decimal`, `invalid_band` (`low` not below `high`), `timeout_out_of_range`, `no_such_node`, `source_not_on_node` (the node's source in the signed configuration is another), `band_reaches_noise` and `not_permitted` (the meter is on, or may be on, a stimulus function). The node, its one source, its noise floor and its placement come from the signed configuration's `[[node]]` sections; the agent writes none of them.
 
 ### 1d. Hand-held sources
 
 | Item | Value | Source |
 |---|---|---|
-| How a source becomes hand-held | The owner-signed configuration marks it `placement: by hand` | D 9.8 |
+| How a source becomes hand-held | The owner-signed configuration marks its `[[node]]` `placement = "by_hand"` (built in #450) | D 9.8 |
 | What it belongs to | No node. A `read` by node never returns it | D 9.8 |
 | Label on every reading from it, in both halves of the result | `asked: <node> \| plausible at <time, RFC 3339 UTC> \| not verified` | D 9.8 |
-| The label lapses when | the reading leaves the band; another request is made; a stated time passes. The stated time is **open: owner question** | D 9.8 |
+| The label lapses when | the reading leaves the band; another request is made; a stated time passes. The stated time is 300 s in #450 (lead's reading, open to the owner's veto) | D 9.8 |
 | Label for a stimulus measurement the person set up | `set up by the person \| wiring not verified` | D 9.8 |
 
 ### Anything else
@@ -103,10 +105,10 @@ Nothing is guessed or corrected. The refusal returns the failing field's schema 
 
 | Argument | Type | Unit | Bounds or allowed values | Meaning | Source |
 |---|---|---|---|---|---|
-| `target` | instrument id, at most 32 bytes, no `/` | none | a bench-owned instrument | What captures. An instrument that is already capturing is refused | D 9.1, D 11; `docs/bench-mvp-conventions.md` section 1 |
+| `target` | instrument id, at most 32 bytes, no `/` | none | a bench-owned instrument | What captures. An instrument that is already capturing is refused | D 9.1, D 11; `docs/saw-mvp-conventions.md` section 1 |
 | `mode` | one word | none | two values: the meter's on-board log, or host polling. Their identifiers are **open: owner question** (suggestion: `onboard_log`, `host_poll`) | Where the samples come from | D 9.1, D 11 |
 | `source` | source id or ids | the source's own | bench-owned. A source on a listen-only port serves what was heard | What is recorded | D 7.3, D 11 |
-| `rate` | number | readings per second | **open: owner question.** Fixed points: the meter's log holds 1,000 points at up to 65 readings a second; host polling has "its own rate" with no stated bound | How fast samples are taken | D 11, `docs/bench-mvp-capabilities.md` section 1 |
+| `rate` | number | readings per second | **open: owner question.** Fixed points: the meter's log holds 1,000 points at up to 65 readings a second; host polling has "its own rate" with no stated bound | How fast samples are taken | D 11, `docs/saw-mvp-capabilities.md` section 1 |
 | `duration` | integer | s | **open: owner question** | How long the capture runs. An eight-hour capture is expected to work (D 11) | D 11 |
 | `stop_when` | list of conditions, see 2b | | counted with `mark_when`: at most four per job | Ends the capture with `ended: stop_condition` and the reading that caused it | D 11 |
 | `mark_when` | list of conditions, see 2b | | as above | Adds a named time mark and carries on | D 11 |
@@ -326,7 +328,7 @@ There is no agent argument, field or tool path that moves a mark up (red-team ca
 | `bad_handle`, `no_such_handle` | A time mark names something that is not an `rd-N`, or one the principal cannot see. | code (`tools.rs`) |
 | `no_such_instrument`, `no_such_hold` | The target is not an enrolled instrument, or not a live hold of the caller's (another principal's hold reads as none, so ids cannot be probed). | added |
 | `conflicting_steps` | Two hold steps in one plan act on the same instrument; each step is judged against the bench as it is now. | added |
-| `too_many_plans` | The principal already has 32 live plans. | added |
+| `too_many_plans` | The principal already has 32 live plans, or the daemon already holds 256 (`MAX_PLANS_PER_PRINCIPAL`, `MAX_LIVE_PLANS`), or this run has made a million. | added |
 | `journal_unavailable` | `session_query {idempotency_key}` on a bench with no intent journal (stdio and simulated modes) or whose daemon could not open it at start; `plan` on a daemon that could not open it (it cannot see unsettled intents). | added (D 9.5, 9.6) |
 | `no_such_plan`, `plan_expired` | At commit: the plan id is unknown, used, void after a restart or another principal's; or its 600 s passed. | added (D 9.2) |
 

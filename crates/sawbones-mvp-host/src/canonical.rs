@@ -8,7 +8,7 @@
 //! `key value` line per field, so a change shows as a short line diff
 //! ([`diff`]) and not as a whole file.
 //!
-//! After the header come the bench id and the serial (`bench_id none` and
+//! After the header come the bench id and the serial (`unit_id none` and
 //! `config_serial 0` when the file sets neither), so a signature is for one
 //! bench and one point in its history (#497). In the daemon the principals
 //! (name and Unix user id, sorted by user id) follow as `daemon principal`
@@ -19,10 +19,10 @@
 //! a different instrument). The text stays in the owner's own files: the
 //! state directory (mode 0600) and the owner's terminal. No tool shows it.
 
-use crate::config::{Config, Endpoint, InstrumentConfig, PairConfig, PortMark};
+use crate::config::{Config, Endpoint, InstrumentConfig, NodeConfig, PairConfig, PortMark};
 
 /// The first line of every canonical text.
-pub const HEADER: &str = "sawbones-config canonical v2";
+pub const HEADER: &str = "sawbones-config canonical v3";
 
 fn flag(b: bool) -> &'static str {
     if b {
@@ -126,6 +126,22 @@ fn pair_lines(out: &mut String, p: &PairConfig) {
     line("max_age_ms", &p.max_age_ms.to_string());
 }
 
+fn node_lines(out: &mut String, n: &NodeConfig) {
+    let name = n.name.as_str();
+    let mut line = |key: &str, value: &str| {
+        out.push_str("node ");
+        out.push_str(name);
+        out.push(' ');
+        out.push_str(key);
+        out.push(' ');
+        out.push_str(value);
+        out.push('\n');
+    };
+    line("source", n.source.as_str());
+    line("noise_floor", n.noise_floor.text());
+    line("placement", n.placement.as_str());
+}
+
 /// The canonical text of `config` with no daemon principals (the
 /// single-process modes): [`canonical_with`] and an empty list.
 #[must_use]
@@ -150,8 +166,8 @@ pub fn canonical_with(config: &Config, principals: &[(String, u32)]) -> String {
     let mut out = String::new();
     out.push_str(HEADER);
     out.push('\n');
-    out.push_str("bench_id ");
-    out.push_str(config.bench_id.as_ref().map_or("none", |b| b.as_str()));
+    out.push_str("unit_id ");
+    out.push_str(config.unit_id.as_ref().map_or("none", |b| b.as_str()));
     out.push('\n');
     out.push_str(&format!("config_serial {}\n", config.config_serial));
     let mut sorted: Vec<&(String, u32)> = principals.iter().collect();
@@ -169,7 +185,7 @@ pub fn canonical_with(config: &Config, principals: &[(String, u32)]) -> String {
     host("poll_ms", &config.poll_ms.to_string());
     host("history", &config.history.to_string());
     host("allow_stimulus", flag(config.allow_stimulus));
-    host("bench_max_volts", config.bench_max_volts.text());
+    host("max_volts", config.max_volts.text());
     host("usb_sys_root", &config.usb_sys_root.display().to_string());
     host(
         "time_source",
@@ -185,6 +201,13 @@ pub fn canonical_with(config: &Config, principals: &[(String, u32)]) -> String {
     pairs.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
     for p in pairs {
         pair_lines(&mut out, p);
+    }
+    // Nodes come last, and a configuration with none adds no line, so every
+    // signature made before nodes existed still matches its text.
+    let mut nodes: Vec<&NodeConfig> = config.nodes.iter().collect();
+    nodes.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+    for n in nodes {
+        node_lines(&mut out, n);
     }
     out
 }

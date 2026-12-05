@@ -61,7 +61,7 @@
 //! with the custom codes are not served yet; the receipt is the JSON line
 //! after the first line of the text.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -70,10 +70,12 @@ use sha2::{Digest, Sha256};
 use sawbones_policy::ops::{Lane, OpKind};
 use sawbones_reading::UtcNanos;
 
+use crate::jobs::JobIds;
 use crate::journal::{
     self, Body, Digest32, Effect, IdemKey, Intent, IntentToken, Journal, JournalError, KeyStatus,
     LatchState as JLatch, Outcome as JOutcome, Principal, Step, Target, Verdict,
 };
+use crate::operator::{self, OperatorJobs};
 use crate::plan::{
     BenchView, HoldInfo, LatchStamp, OpRequest, PlanRecord, PlanRefusal, PlannedStep, Planner,
     StepVerdict, TakeError,
@@ -217,6 +219,15 @@ pub trait BenchFacts {
     fn instrument_enrolled(&self, id: &str) -> bool;
     /// The content version of a stored set of readings the caller may see.
     fn handle_version(&self, handle: &str) -> Option<String>;
+    /// The node `name`, for `operator.request`: the owner's signed statement
+    /// and the meter's state now. `None`: there is no such node.
+    fn node(&self, _name: &str) -> Option<crate::operator::NodeInfo> {
+        None
+    }
+    /// One look at `source` now, the baseline a request is judged from.
+    fn seen(&self, _source: &str) -> Option<crate::operator::Seen> {
+        None
+    }
 }
 
 /// The planner's view of the bench: the bench's facts, the lane's holds and
@@ -225,6 +236,23 @@ struct View<'a> {
     facts: &'a dyn BenchFacts,
     holds: &'a HoldStore,
     journal: &'a Journal,
+    /// Read once per view, when a step first needs it (#489).
+    index: std::cell::OnceCell<JournalIndex<'a>>,
+}
+
+impl<'a> View<'a> {
+    fn new(facts: &'a dyn BenchFacts, holds: &'a HoldStore, journal: &'a Journal) -> Self {
+        View {
+            facts,
+            holds,
+            journal,
+            index: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn index(&self) -> &JournalIndex<'a> {
+        self.index.get_or_init(|| JournalIndex::of(self.journal))
+    }
 }
 
 impl BenchView for View<'_> {
@@ -244,6 +272,10 @@ impl BenchView for View<'_> {
         self.facts.handle_version(handle)
     }
 
+    fn node(&self, name: &str) -> Option<crate::operator::NodeInfo> {
+        self.facts.node(name)
+    }
+
     fn hold_on(&self, instrument: &str) -> Option<HoldInfo> {
         self.holds.on(instrument).cloned()
     }
@@ -253,41 +285,66 @@ impl BenchView for View<'_> {
     }
 
     fn outcome_unknown(&self, target: &str) -> bool {
-        outcome_unknown(self.journal, target)
+        self.index().outcome_unknown(target)
     }
 
     fn last_settled(&self, target: &str) -> u64 {
-        last_settled(self.journal, target)
+        self.index().last_settled(target)
     }
 }
 
-/// Whether the journal has an intent of unknown outcome with a step on
-/// `target`. One definition, shared with `plan` ([`crate::plan_tool`]).
-pub(crate) fn outcome_unknown(journal: &Journal, target: &str) -> bool {
-    journal
-        .unsettled()
-        .iter()
-        .any(|u| u.intent.steps.iter().any(|s| s.target.as_str() == target))
+/// What the journal says of every target, read in one pass (#489): the
+/// targets with an intent of unknown outcome, and the sequence of the last
+/// outcome written for an intent with a step on each target. One definition,
+/// shared with `plan` ([`crate::plan_tool`]), so a plan's suggested key and
+/// the commit's re-check agree. A call builds it at most once, however many
+/// steps and targets it has, where a scan per step cost the journal's length
+/// each time and cloned every open intent.
+pub(crate) struct JournalIndex<'a> {
+    unknown: HashSet<&'a str>,
+    settled: HashMap<&'a str, u64>,
 }
 
-/// The sequence of the last outcome written for an intent with a step on
-/// `target` (0 if none). One definition, shared with `plan`, so a plan's
-/// suggested key and the commit's re-check agree.
-pub(crate) fn last_settled(journal: &Journal, target: &str) -> u64 {
-    let mut touched: HashMap<u64, bool> = HashMap::new();
-    let mut last = 0;
-    for e in journal.entries() {
-        match &e.body {
-            Body::Intent(i) => {
-                touched.insert(e.seq, i.steps.iter().any(|s| s.target.as_str() == target));
+impl<'a> JournalIndex<'a> {
+    pub(crate) fn of(journal: &'a Journal) -> Self {
+        // An intent is open until an outcome is written for it, so the open
+        // ones come from the entries themselves: no copy of any intent.
+        let mut settled: HashMap<&'a str, u64> = HashMap::new();
+        let mut steps_of: BTreeMap<u64, &'a [Step]> = BTreeMap::new();
+        let mut done: HashSet<u64> = HashSet::new();
+        for e in journal.entries() {
+            match &e.body {
+                Body::Intent(i) => {
+                    steps_of.insert(e.seq, &i.steps);
+                }
+                Body::Outcome { intent, .. } => {
+                    for s in steps_of.get(intent).copied().unwrap_or_default() {
+                        settled.insert(s.target.as_str(), e.seq);
+                    }
+                    done.insert(*intent);
+                }
+                _ => {}
             }
-            Body::Outcome { intent, .. } if touched.get(intent) == Some(&true) => {
-                last = e.seq;
-            }
-            _ => {}
         }
+        let unknown: HashSet<&'a str> = steps_of
+            .iter()
+            .filter(|(seq, _)| !done.contains(seq))
+            .flat_map(|(_, steps)| steps.iter().map(|s| s.target.as_str()))
+            .collect();
+        JournalIndex { unknown, settled }
     }
-    last
+
+    /// Whether the journal has an intent of unknown outcome with a step on
+    /// `target`.
+    pub(crate) fn outcome_unknown(&self, target: &str) -> bool {
+        self.unknown.contains(target)
+    }
+
+    /// The sequence of the last outcome written for an intent with a step on
+    /// `target` (0 if none).
+    pub(crate) fn last_settled(&self, target: &str) -> u64 {
+        self.settled.get(target).copied().unwrap_or(0)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -448,6 +505,7 @@ fn object_word(k: OpKind) -> &'static str {
         OpKind::NoteAdd => "note",
         OpKind::TimemarkAdd => "timemark",
         OpKind::HoldAcquire | OpKind::HoldRelease => "hold",
+        OpKind::OperatorRequest => "job",
     }
 }
 
@@ -511,7 +569,7 @@ fn refusal_parts(r: &PlanRefusal) -> (&'static str, &'static str) {
 
 fn is_plan_id(s: &str) -> bool {
     s.strip_prefix("pl-")
-        .is_some_and(|n| !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()))
+        .is_some_and(|n| !n.is_empty() && n.len() <= 18 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The receipt's `journal.sha256` for entry `seq`: the journal's own chain
@@ -545,6 +603,8 @@ pub struct Call<'a> {
 pub struct SafeLane {
     holds: HoldStore,
     notes: NoteLog,
+    /// The requests made to the person at the bench (`operator.request`).
+    jobs: OperatorJobs,
     /// The first receipt of each settled intent, by the intent's sequence,
     /// for a replay in the same run. After a restart a replay is rebuilt from
     /// the journal.
@@ -574,6 +634,8 @@ struct Executed {
     proof: Vec<Proof>,
     /// Whether the outcome reached the journal.
     sealed: bool,
+    /// Text of the landed steps that the reply carries.
+    notices: Vec<String>,
 }
 
 /// What a landed step left, to undo it.
@@ -582,12 +644,25 @@ enum Undo {
     ReleaseHold(String),
     RestoreHold(HoldInfo),
     RemoveNote(String),
+    CancelJob(String),
 }
 
 struct Landed {
     id: Option<String>,
     pointer: Option<String>,
     undo: Undo,
+    /// Host-written text the reply carries (the instruction for the person).
+    notice: Option<String>,
+}
+
+/// What an operation that starts a job needs besides the lane's stores: the
+/// job store and its handle allocator, the bench's facts, and the host's
+/// time. The lane's hooks into `operator` are one call per step.
+struct Ops<'a> {
+    jobs: &'a mut OperatorJobs,
+    ids: &'a mut JobIds,
+    facts: &'a dyn BenchFacts,
+    at: UtcNanos,
 }
 
 /// Whether a step can run now, looked at before its started marker is
@@ -598,6 +673,7 @@ struct Landed {
 fn precheck(
     holds: &HoldStore,
     notes: &NoteLog,
+    ops: &Ops<'_>,
     step: &PlannedStep,
     who: &Principal,
 ) -> Result<(), &'static str> {
@@ -616,6 +692,8 @@ fn precheck(
         },
         Some(OpKind::NoteAdd) if notes.notes().len() >= MAX_NOTES => Err("store_full"),
         Some(OpKind::NoteAdd) => Ok(()),
+        Some(OpKind::OperatorRequest) if ops.jobs.has_room() => Ok(()),
+        Some(OpKind::OperatorRequest) => Err("store_full"),
         Some(OpKind::TimemarkAdd) | None => Err("not_in_this_phase"),
     }
 }
@@ -638,6 +716,7 @@ fn bench_proof() -> Effect {
 fn run_step(
     holds: &mut HoldStore,
     notes: &mut NoteLog,
+    ops: &mut Ops<'_>,
     step: &PlannedStep,
     who: &Principal,
     tripped: bool,
@@ -649,6 +728,7 @@ fn run_step(
                 id: Some(h.id.clone()),
                 pointer: None,
                 undo: Undo::None,
+                notice: None,
             }),
             Some(_) => Err("held"),
             None => {
@@ -656,6 +736,7 @@ fn run_step(
                 Ok(Landed {
                     pointer: Some(format!("/holds/{}", h.id)),
                     undo: Undo::ReleaseHold(h.id.clone()),
+                    notice: None,
                     id: Some(h.id),
                 })
             }
@@ -669,6 +750,7 @@ fn run_step(
                     id: Some(h.id.clone()),
                     pointer: Some(format!("/holds/{}", h.id)),
                     undo: Undo::RestoreHold(h),
+                    notice: None,
                 })
             }
         },
@@ -678,6 +760,32 @@ fn run_step(
             Ok(Landed {
                 pointer: Some(format!("/notes/{id}")),
                 undo: Undo::RemoveNote(id.clone()),
+                notice: None,
+                id: Some(id),
+            })
+        }
+        Some(OpKind::OperatorRequest) => {
+            let req = operator::parse_args(&step.args).map_err(|_| "invalid_arguments")?;
+            let node = ops.facts.node(target).ok_or("no_such_node")?;
+            let seen = ops.facts.seen(&req.source);
+            let job = ops
+                .jobs
+                .start(
+                    ops.ids,
+                    who,
+                    tripped,
+                    target,
+                    &req,
+                    &node,
+                    seen.as_ref(),
+                    ops.at,
+                )
+                .ok_or("store_full")?;
+            let (id, text) = (job.id.clone(), job.text());
+            Ok(Landed {
+                pointer: Some(format!("/jobs/{id}")),
+                undo: Undo::CancelJob(id.clone()),
+                notice: Some(text),
                 id: Some(id),
             })
         }
@@ -685,7 +793,7 @@ fn run_step(
     }
 }
 
-fn apply_undo(holds: &mut HoldStore, notes: &mut NoteLog, undo: Undo) {
+fn apply_undo(holds: &mut HoldStore, notes: &mut NoteLog, jobs: &mut OperatorJobs, undo: Undo) {
     match undo {
         Undo::None => {}
         Undo::ReleaseHold(id) => {
@@ -693,6 +801,7 @@ fn apply_undo(holds: &mut HoldStore, notes: &mut NoteLog, undo: Undo) {
         }
         Undo::RestoreHold(h) => holds.restore(h),
         Undo::RemoveNote(id) => notes.remove(&id),
+        Undo::CancelJob(id) => jobs.cancel(&id),
     }
 }
 
@@ -703,6 +812,7 @@ fn execute(
     journal: &mut Journal,
     holds: &mut HoldStore,
     notes: &mut NoteLog,
+    ops: &mut Ops<'_>,
     record: &PlanRecord,
     who: &Principal,
     tripped: bool,
@@ -720,7 +830,7 @@ fn execute(
         // Each step is journaled the real way (#499): the started marker
         // before the effect, then the effect, then its proof. A step that
         // cannot run is refused first, with nothing journaled for it.
-        if let Err(c) = precheck(holds, notes, step, who) {
+        if let Err(c) = precheck(holds, notes, ops, step, who) {
             code = c;
             failing = Some(i);
             first_unrun = i + 1;
@@ -736,7 +846,7 @@ fn execute(
             first_unrun = i + 1;
             break;
         }
-        match run_step(holds, notes, step, who, tripped) {
+        match run_step(holds, notes, ops, step, who, tripped) {
             Ok(l) => {
                 let wrote = journal.record_effect(&token, i as u32, bench_proof(), at);
                 landed.push((i, l));
@@ -777,12 +887,13 @@ fn execute(
         .collect();
     let mut changed = Vec::new();
     let mut proof = Vec::new();
+    let mut notices = Vec::new();
     let mut undone = false;
     if failed && undoes {
         for (i, l) in landed.drain(..).rev() {
             items[i].id = l.id.clone();
             items[i].outcome = ItemOutcome::RolledBack;
-            apply_undo(holds, notes, l.undo);
+            apply_undo(holds, notes, ops.jobs, l.undo);
             // A put-back that cannot be journaled is still done in memory.
             let _ = journal.record_effect(&token, i as u32, Effect::Undone, at);
             undone = true;
@@ -793,6 +904,9 @@ fn execute(
             items[*i].outcome = ItemOutcome::Applied;
             if let Some(p) = &l.pointer {
                 changed.push(p.clone());
+            }
+            if let Some(t) = &l.notice {
+                notices.push(t.clone());
             }
             proof.push(Proof {
                 step: *i,
@@ -850,6 +964,7 @@ fn execute(
         changed,
         proof,
         sealed,
+        notices,
     };
     // Applied or partial, but the journal does not say so: it is not a clean
     // outcome the journal can back, so it is reported as unknown.
@@ -871,6 +986,7 @@ impl SafeLane {
         SafeLane {
             holds: HoldStore::default(),
             notes: NoteLog::default(),
+            jobs: OperatorJobs::default(),
             first: HashMap::new(),
         }
     }
@@ -887,12 +1003,30 @@ impl SafeLane {
         &self.notes
     }
 
+    /// The requests made to the person at the bench.
+    #[must_use]
+    pub fn jobs(&self) -> &OperatorJobs {
+        &self.jobs
+    }
+
+    /// Looks at every waiting request's source and judges the readings that
+    /// arrived; each request that ends is written to the bench log as a
+    /// host-written note. Called after each host tick.
+    pub fn observe_jobs(&mut self, host: &crate::host::Host) {
+        for done in self.jobs.observe(host) {
+            // A full log drops the note; the job's own state still says how
+            // it ended.
+            let _ = self.notes.add(&done.principal, &done.note, done.tripped);
+        }
+    }
+
     /// Runs one `invoke_safe` call against the bench's planner and journal
     /// (`None`: the daemon has none open, so nothing is changed).
     pub fn invoke(
         &mut self,
         planner: &mut Planner,
         journal: Option<&mut Journal>,
+        ids: &mut JobIds,
         call: &Call<'_>,
         arguments: Value,
     ) -> Reply {
@@ -910,6 +1044,15 @@ impl SafeLane {
         let Ok(who) = Principal::new(call.who) else {
             return bare("not_permitted", "this connection has no principal");
         };
+        // The raw array's length first: a list beyond the most `plan` takes
+        // is refused before any of it is read as an operation (#489).
+        if arguments
+            .get("ops")
+            .and_then(Value::as_array)
+            .is_some_and(|ops| ops.len() > crate::plan::MAX_STEPS)
+        {
+            return bare("invalid_arguments", "ops: exactly one operation");
+        }
         let Ok(args) = serde_json::from_value::<InvokeArgs>(arguments) else {
             return bare(
                 "invalid_arguments",
@@ -1135,8 +1278,15 @@ impl SafeLane {
         let SafeLane {
             holds,
             notes,
+            jobs,
             first,
         } = self;
+        let mut ops = Ops {
+            jobs,
+            ids,
+            facts: call.facts,
+            at: call.at,
+        };
         let token = match journal.record_intent(
             Intent {
                 key,
@@ -1177,8 +1327,9 @@ impl SafeLane {
         };
 
         let (ex, seq) = execute(
-            journal, holds, notes, &record, &who, tripped, token, call.at,
+            journal, holds, notes, &mut ops, &record, &who, tripped, token, call.at,
         );
+        let notices = ex.notices.clone();
 
         let object = if direct {
             let id = ex
@@ -1254,7 +1405,16 @@ impl SafeLane {
                 );
                 r
             }
-            _ => build(input),
+            _ => {
+                let mut r = build(input);
+                // What the person is to be asked, written by the host. The
+                // agent carries it to the bench in chat.
+                for t in &notices {
+                    r.line.push_str(" Ask the person at the bench: ");
+                    r.line.push_str(t);
+                }
+                r
+            }
         }
     }
 
@@ -1305,13 +1465,9 @@ fn plan_one(
     op: &OpRequest,
     call: &Call<'_>,
 ) -> Result<PlanRecord, (&'static str, &'static str)> {
-    let view = View {
-        facts: call.facts,
-        holds,
-        journal,
-    };
+    let view = View::new(call.facts, holds, journal);
     let r = planner
-        .plan(who, std::slice::from_ref(op), None, &view, call.now_ms)
+        .plan_transient(who, std::slice::from_ref(op), None, &view, call.now_ms)
         .map_err(|r| refusal_parts(&r))?;
     planner
         .take(&r.id(), who, call.now_ms)
@@ -1343,13 +1499,9 @@ fn revalidate(
             if_version: s.if_version.clone(),
         })
         .collect();
-    let view = View {
-        facts: call.facts,
-        holds,
-        journal,
-    };
+    let view = View::new(call.facts, holds, journal);
     let again = planner
-        .plan(who, &ops, Some(record.guarantee), &view, call.now_ms)
+        .plan_transient(who, &ops, Some(record.guarantee), &view, call.now_ms)
         .map_err(|r| refusal_parts(&r))?;
     let _ = planner.take(&again.id(), who, call.now_ms);
     if again.digest == record.digest {
