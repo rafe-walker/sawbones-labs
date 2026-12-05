@@ -54,8 +54,8 @@ use crate::tools::{
     instrument_content, live_version, n, name_of, obj, opt_time, output_schema, quantity_of,
     rounded_of, s_array, s_dec_or_null, s_evidence, s_id, s_object, s_quantity_or_null,
     s_source_or_null, s_time_or_null, s_uint, s_unit_or_null, s_version, s_word, source_of,
-    stable_digest, tier_name, time_source_word, unit_of, unit_text, verdict_text, verdict_words,
-    version_line, w, Snapshot, TIME_SOURCE_WORDS, TOOLS,
+    stable_digest, tier_name_for, time_source_word, unit_of, unit_text, verdict_text,
+    verdict_words, version_line, w, Snapshot, TIME_SOURCE_WORDS, TOOLS,
 };
 
 const TOOL: &str = "explain";
@@ -104,8 +104,9 @@ const REASON_WORDS: [&str; 9] = [
 ];
 
 /// A tool's words for the maximum tier counts, in the order of the tiers.
-const TIER_KEYS: [&str; 5] = [
+const TIER_KEYS: [&str; 6] = [
     "measured",
+    "measured_unsigned",
     "operator_attested",
     "documented",
     "agent_inferred",
@@ -457,6 +458,7 @@ pub fn run(
     store: &Store<Snapshot>,
     ledger: &dyn VersionLedger,
     vocab: &Vocab,
+    signed: bool,
     arguments: Value,
 ) -> Envelope {
     let Ok(a) = serde_json::from_value::<Args>(arguments) else {
@@ -490,7 +492,7 @@ pub fn run(
         );
     }
     if r.starts_with("rd-") {
-        return explain_handle(host, latch, store, ledger, vocab, r, detailed);
+        return explain_handle(host, latch, store, ledger, vocab, signed, r, detailed);
     }
     if r.contains('/') {
         return explain_source(host, latch, ledger, vocab, r, format_word, detailed);
@@ -904,16 +906,18 @@ fn explain_instrument(
     env
 }
 
-/// How many readings of each tier, in the order of [`TIER_KEYS`].
-fn tier_counts(readings: &[Reading]) -> [u64; 5] {
-    let mut c = [0u64; 5];
+/// How many readings of each tier, in the order of [`TIER_KEYS`]. Measured
+/// readings under unsigned configuration count as `measured_unsigned` (#555).
+fn tier_counts(readings: &[Reading], signed: bool) -> [u64; 6] {
+    let mut c = [0u64; 6];
     for r in readings {
         let i = match r.trust() {
-            Trust::Measured => 0,
-            Trust::OperatorAttested => 1,
-            Trust::Documented => 2,
-            Trust::AgentInferred => 3,
-            Trust::Unverified => 4,
+            Trust::Measured if signed => 0,
+            Trust::Measured => 1,
+            Trust::OperatorAttested => 2,
+            Trust::Documented => 3,
+            Trust::AgentInferred => 4,
+            Trust::Unverified => 5,
         };
         c[i] = c[i].saturating_add(1);
     }
@@ -926,6 +930,7 @@ fn explain_handle(
     store: &Store<Snapshot>,
     ledger: &dyn VersionLedger,
     vocab: &Vocab,
+    signed: bool,
     r: &str,
     detailed: bool,
 ) -> Envelope {
@@ -952,7 +957,7 @@ fn explain_handle(
     // report to the latch, as `read` does for the readings themselves.
     let mut channels: Vec<Sterile> = Vec::new();
     for (source, readings) in &snapshot.channels {
-        let counts = tier_counts(readings);
+        let counts = tier_counts(readings, signed);
         let last = readings.last();
         let quantity = last.map_or("", |l| l.quantity().as_str());
         let unit = last.and_then(Reading::unit);
@@ -1024,11 +1029,12 @@ fn explain_handle(
 /// (`operator-attested`).
 fn tier_name_of(key: &str) -> &'static str {
     match key {
-        "measured" => tier_name(Trust::Measured),
-        "operator_attested" => tier_name(Trust::OperatorAttested),
-        "documented" => tier_name(Trust::Documented),
-        "agent_inferred" => tier_name(Trust::AgentInferred),
-        _ => tier_name(Trust::Unverified),
+        "measured" => tier_name_for(Trust::Measured, true),
+        "measured_unsigned" => tier_name_for(Trust::Measured, false),
+        "operator_attested" => tier_name_for(Trust::OperatorAttested, true),
+        "documented" => tier_name_for(Trust::Documented, true),
+        "agent_inferred" => tier_name_for(Trust::AgentInferred, true),
+        _ => tier_name_for(Trust::Unverified, true),
     }
 }
 
@@ -1045,7 +1051,7 @@ fn s_id_or_null() -> Value {
 pub fn output() -> Value {
     let tiers = s_object(
         json!({
-            "measured": s_uint(), "operator_attested": s_uint(), "documented": s_uint(),
+            "measured": s_uint(), "measured_unsigned": s_uint(), "operator_attested": s_uint(), "documented": s_uint(),
             "agent_inferred": s_uint(), "unverified": s_uint(),
         }),
         &TIER_KEYS,

@@ -172,6 +172,61 @@ fn regression_555_unsigned_pairs_do_not_earn_the_measured_tier_word() {
     assert!(r.text.contains("(measured)"), "{}", r.text);
 }
 
+/// #555: `session_query`, `explain` and `orient` count and name readings
+/// from unsigned configuration as `measured_unsigned`, never `measured`.
+#[test]
+fn regression_555_session_query_and_explain_never_say_measured_under_unsigned_config() {
+    use sawbones_mvp_host::config_sig::ConfigSigned;
+    let mut b = warmed();
+    let r = b.call_tool_result("read", json!({ "instrument": "meter" }));
+    assert!(!r.is_error, "{}", r.text);
+    let handle = saw(&r)["handle"].as_str().unwrap().to_owned();
+
+    // session_query: the window's per-channel counts.
+    let r = b.call_tool_result("session_query", json!({ "handle": handle }));
+    assert!(!r.is_error, "{}", r.text);
+    let ch = saw(&r)["channels"][0].clone();
+    assert_eq!(ch["measured"], 0, "{ch}");
+    assert!(ch["measured_unsigned"].as_u64().unwrap() > 0, "{ch}");
+    assert!(r.text.contains(", 0 measured, "), "{}", r.text);
+    assert!(r.text.contains("measured-unsigned"), "{}", r.text);
+
+    // explain: the per-tier counts, in both halves.
+    let r = b.call_tool_result("explain", json!({ "ref_id": handle }));
+    assert!(!r.is_error, "{}", r.text);
+    let tiers = saw(&r)["channels"][0]["tiers"].clone();
+    assert_eq!(tiers["measured"], 0, "{tiers}");
+    assert!(tiers["measured_unsigned"].as_u64().unwrap() > 0, "{tiers}");
+    assert!(
+        r.text.contains("measured 0, measured-unsigned "),
+        "{}",
+        r.text
+    );
+
+    // orient: the readings made.
+    let r = b.call_tool_result("orient", json!({}));
+    assert!(!r.is_error, "{}", r.text);
+    let readings = saw(&r)["readings"].clone();
+    assert_eq!(readings["measured"], 0, "{readings}");
+    assert!(
+        readings["measured_unsigned"].as_u64().unwrap() > 0,
+        "{readings}"
+    );
+    assert!(r.text.contains(" 0 measured, "), "{}", r.text);
+    assert!(r.text.contains("measured-unsigned"), "{}", r.text);
+
+    // Signed configuration earns the bare tier again.
+    b.set_config_signed(ConfigSigned::Signed {
+        key: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".to_owned(),
+    });
+    let r = b.call_tool_result("explain", json!({ "ref_id": handle }));
+    let tiers = saw(&r)["channels"][0]["tiers"].clone();
+    assert_eq!(tiers["measured_unsigned"], 0, "{tiers}");
+    assert!(tiers["measured"].as_u64().unwrap() > 0, "{tiers}");
+    let r = b.call_tool_result("session_query", json!({ "handle": handle }));
+    assert_eq!(saw(&r)["channels"][0]["measured_unsigned"], 0, "{}", r.text);
+}
+
 /// #556: crosscheck's limits are named like inventory's pairs.
 #[test]
 fn regression_556_crosscheck_names_its_limits_max_skew_and_max_age() {

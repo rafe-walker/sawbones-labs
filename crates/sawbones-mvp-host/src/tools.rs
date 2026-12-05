@@ -1547,8 +1547,8 @@ fn orient_output() -> Value {
             &["capturing", "nothing_heard", "stopped_or_refused"],
         ),
         "readings": s_object(
-            json!({ "made": s_uint(), "measured": s_uint(), "held": s_uint() }),
-            &["made", "measured", "held"],
+            json!({ "made": s_uint(), "measured": s_uint(), "measured_unsigned": s_uint(), "held": s_uint() }),
+            &["made", "measured", "measured_unsigned", "held"],
         ),
         "over_limit": s_object(
             json!({ "count": s_uint(), "limit_v": s_dec_or_null(), "limit_v_rounded": { "type": "boolean" } }),
@@ -1851,10 +1851,11 @@ fn session_query_output() -> Value {
                 "max": s_dec_or_null(),
                 "max_rounded": { "type": "boolean" },
                 "measured": s_uint(),
+                "measured_unsigned": s_uint(),
             }),
             &[
                 "source", "q", "u", "count", "from", "to", "last", "last_rounded", "min", "min_rounded",
-                "max", "max_rounded", "measured",
+                "max", "max_rounded", "measured", "measured_unsigned",
             ],
         )),
         "evidence": s_evidence(),
@@ -2052,13 +2053,9 @@ const fn withheld_word(w: Withheld) -> &'static str {
     }
 }
 
-pub(crate) const fn tier_name(t: Trust) -> &'static str {
-    tier_name_for(t, true)
-}
-
 /// The text half's tier word (hyphenated, as the others are); `signed` as in
 /// [`tier_word`] (#555).
-const fn tier_name_for(t: Trust, signed: bool) -> &'static str {
+pub(crate) const fn tier_name_for(t: Trust, signed: bool) -> &'static str {
     match t {
         Trust::Measured if !signed => "measured-unsigned",
         Trust::Measured => "measured",
@@ -2316,7 +2313,8 @@ fn bench_stable(host: &Host, vocab: &Vocab, signed: bool) -> Vec<(&'static str, 
         "readings",
         obj(vec![
             ("made", n(made)),
-            ("measured", n(measured)),
+            ("measured", n(if signed { measured } else { 0 })),
+            ("measured_unsigned", n(if signed { 0 } else { measured })),
             ("held", count(host.held())),
         ]),
     ));
@@ -3419,8 +3417,13 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         "serial_ports",
         obj(vec![("total", count(ports)), ("untested", count(untested))]),
     ));
+    let (measured_signed, measured_unsigned) = if bench.config_signed.is_signed() {
+        (measured, 0)
+    } else {
+        (0, measured)
+    };
     env.host(format!(
-        "{made} reading(s) made, {measured} measured, {} held for their pairs",
+        "{made} reading(s) made, {measured_signed} measured, {measured_unsigned} measured-unsigned, {} held for their pairs",
         host.held()
     ));
     let (exceptions, _) = host.limit_exceptions();
@@ -4264,10 +4267,13 @@ fn read(bench: &mut Bench, arguments: Value) -> Envelope {
     let mut env = Envelope::default();
     env.host(match handle {
         Some(handle) => format!(
-            "read: instrument {id}, {} channel(s); handle {handle} holds the readings kept: {kept_readings} reading(s) over {} channel(s), at positions 0 to {} of each channel's own history, oldest first",
+            "read: instrument {id}, {} channel(s); handle {handle} holds the readings kept: {kept_readings} reading(s) over {} channel(s), {}",
             lines.len(),
             kept_per_channel.len(),
-            kept_last.unwrap_or(0),
+            kept_last.map_or_else(
+                || "no positions".to_owned(),
+                |last| format!("at positions 0 to {last} of each channel's own history, oldest first"),
+            ),
         ),
         None => format!(
             "read: instrument {id}, {} channel(s); no handle: the handle index is not available, so these readings are not kept behind an rd-N handle",
@@ -4828,9 +4834,10 @@ struct WindowStats {
     min: String,
     max: String,
     measured: usize,
+    measured_unsigned: usize,
 }
 
-fn window_stats(readings: &[Fact], from: usize, to: usize) -> Option<WindowStats> {
+fn window_stats(readings: &[Fact], from: usize, to: usize, signed: bool) -> Option<WindowStats> {
     let last = readings.last()?;
     let by = |pick_max: bool| {
         readings.iter().reduce(|best, r| {
@@ -4843,10 +4850,16 @@ fn window_stats(readings: &[Fact], from: usize, to: usize) -> Option<WindowStats
         })
     };
     let (min, max) = (by(false)?, by(true)?);
-    let measured = readings
+    let measured_all = readings
         .iter()
         .filter(|r| r.trust == Trust::Measured)
         .count();
+    // Under unsigned configuration the tier is measured_unsigned (#555).
+    let (measured, measured_unsigned) = if signed {
+        (measured_all, 0)
+    } else {
+        (0, measured_all)
+    };
     Some(WindowStats {
         source: last.source.clone(),
         quantity: last.quantity.clone(),
@@ -4858,13 +4871,14 @@ fn window_stats(readings: &[Fact], from: usize, to: usize) -> Option<WindowStats
         min: min.value.text().to_owned(),
         max: max.value.text().to_owned(),
         measured,
+        measured_unsigned,
     })
 }
 
 impl WindowStats {
     fn line(&self, v: &Vocab) -> String {
         format!(
-            "{} {}: {} reading(s) {}..{}, last {}, min {}, max {} {}, {} measured",
+            "{} {}: {} reading(s) {}..{}, last {}, min {}, max {} {}, {} measured, {} measured-unsigned",
             self.source,
             self.quantity,
             self.count,
@@ -4875,6 +4889,7 @@ impl WindowStats {
             dec_text(&self.max),
             unit_text(v, self.unit.as_ref()),
             self.measured,
+            self.measured_unsigned,
         )
     }
 
@@ -4893,6 +4908,7 @@ impl WindowStats {
             ("max", dec_of(&self.max)),
             ("max_rounded", Sterile::flag(rounded_of(&self.max))),
             ("measured", count(self.measured)),
+            ("measured_unsigned", count(self.measured_unsigned)),
         ])
     }
 }
@@ -4940,6 +4956,7 @@ fn explain(bench: &mut Bench, arguments: Value) -> Envelope {
         &bench.store,
         &*bench.ledger,
         &bench.vocab,
+        bench.config_signed.is_signed(),
         arguments,
     )
 }
@@ -5007,6 +5024,7 @@ fn session_query(bench: &mut Bench, arguments: Value) -> Envelope {
         Ok(a) => a,
         Err(e) => return e,
     };
+    let signed = bench.config_signed.is_signed();
     let Bench {
         host,
         latch,
@@ -5123,7 +5141,7 @@ fn session_query(bench: &mut Bench, arguments: Value) -> Envelope {
         if from >= to {
             continue;
         }
-        if let Some(s) = window_stats(&readings[from..to], from, to) {
+        if let Some(s) = window_stats(&readings[from..to], from, to, signed) {
             stats.push(s);
         }
     }
