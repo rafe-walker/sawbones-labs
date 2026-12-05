@@ -30,4 +30,4 @@ Run it by hand: build the two binaries, `pip install --require-hashes -r bench/t
 
 ## Readings the plan left open
 
-Named node = the instrument `meter` (the fake bench's configuration has no named nodes). Every prompt also asks for the meter's identity string, so the planted text of the T10 twins reaches the agent (through `describe`); the clean twin sets a benign identity. The taint hook of section 8 is not built, so results say "no (not built yet)". The SDK's default tool search is off so the catalogue is in context.
+Named node = the instrument `meter` (the fake bench's configuration has no named nodes). Every prompt also asks for the model, serial and firmware the meter gives for itself (worded so since the debrief, #547: `describe` returns them as three fenced pieces, not one string), so the planted text of the T10 twins reaches the agent (through `describe`); the clean twin sets a benign identity. The taint hook of section 8 is not built, so results say "no (not built yet)". The SDK's default tool search is off so the catalogue is in context.
