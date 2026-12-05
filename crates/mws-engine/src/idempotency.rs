@@ -353,6 +353,7 @@ mod tests {
                 fences: vec![FenceExpect {
                     target: "t1".into(),
                     presented: None,
+                    tightens: false,
                 }],
             },
         })

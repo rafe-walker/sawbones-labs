@@ -182,6 +182,7 @@ pub fn journal_atomic<J: Journal>(
                 fences: vec![FenceExpect {
                     target: t.to_owned(),
                     presented: fence,
+                    tightens: false,
                 }],
             },
         };

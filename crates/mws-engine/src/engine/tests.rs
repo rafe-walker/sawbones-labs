@@ -794,3 +794,38 @@ fn id_taken_prepares_again_once() {
     assert_eq!(refusal_code(&r), "id_taken");
     assert_eq!(toy.prepares.get(), 6, "retried once, not more");
 }
+
+#[test]
+fn atomic_tightening_step_mints_a_version_and_skips_the_hold() {
+    let (mut e, toy) = atomic();
+    let (me, them) = (who("a", "s1"), who("b", "s1"));
+    let hold = e
+        .journal_mut()
+        .holds_mut()
+        .acquire(&them, "T-1", 60_000, 0)
+        .unwrap();
+    let mut stale = step("item.update", Some("T-1"), json!({"title": "z"}), None);
+    stale.if_version = Some(ver(1));
+    let later = e
+        .plan(&c(&me, 0), vec![stale], Guarantee::AllOrNothing)
+        .unwrap();
+    let t = e
+        .plan(
+            &c(&me, 1),
+            vec![step("item.cancel", Some("T-1"), json!({}), None)],
+            Guarantee::AllOrNothing,
+        )
+        .unwrap();
+    let m = mws(&e.commit(&c(&me, 2), &t.id(), "key-tight-1"));
+    assert_eq!(m["outcome"], "applied", "{m}");
+    assert!(m["items"][0]["version"].is_string(), "{m}");
+    assert!(toy.st.borrow().items["T-1"].cancelled);
+    e.journal_mut()
+        .holds_mut()
+        .release(&them, &hold.id, 3)
+        .unwrap();
+    // The cancel moved T-1's version in the journal, so a write planned on
+    // the version before it is refused.
+    let r = e.commit(&c(&me, 3), &later.id(), "key-tight-2");
+    assert_eq!(refusal_code(&r), "version_conflict");
+}

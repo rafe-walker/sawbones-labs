@@ -69,7 +69,7 @@ use crate::domain::{
 use crate::hold::{Fence, HoldRefusal, HoldStore};
 use crate::idempotency::{IdempotencyIndex, KeyStatus, RebuildError, Replay};
 use crate::journal::{
-    AtomicBatch, Expect, FenceExpect, Intent, Journal, JournalError, Mode, Outcome, Record,
+    AtomicBatch, Expect, FenceExpect, Intent, Journal, JournalError, Mode, Outcome, Record, Seq,
 };
 use crate::principal::Principal;
 use crate::receipt::{
@@ -802,8 +802,9 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         let mut h = Sha256::new();
         h.update(DIGEST_TAG.as_bytes());
         h.update([0]);
-        // serde_json's map is ordered by key, so this encoding is canonical.
-        h.update(serde_json::to_vec(&canonical).unwrap_or_default());
+        // Keys are sorted here, not by serde_json's map, which keeps insertion
+        // order when any crate in the build turns on `preserve_order`.
+        write_canonical(&mut h, &canonical);
         let d: [u8; 32] = h.finalize().into();
         hex(&d)
     }
@@ -1369,7 +1370,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         prepared: &[Prepared],
         resolved: &[Resolved],
         handles: &BTreeMap<String, String>,
-    ) -> (AtomicBatch, ReceiptInput) {
+    ) -> Result<(AtomicBatch, ReceiptInput), Refusal> {
         let pid = plan.id();
         let steps_json: Vec<Value> = resolved
             .iter()
@@ -1389,19 +1390,22 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                 before: p.before.clone(),
             })
             .collect();
-        let mut fences: BTreeMap<String, Option<Fence>> = BTreeMap::new();
+        // Target -> (fence presented, every write to it only tightens).
+        let mut fences: BTreeMap<String, (Option<Fence>, bool)> = BTreeMap::new();
         for ((p, r), ps) in prepared.iter().zip(resolved).zip(&plan.steps) {
-            if ps.no_op || self.domain.only_tightens(&r.step) {
+            if ps.no_op {
                 continue;
             }
+            let tightens = self.domain.only_tightens(&r.step);
             let mut targets = Self::written(&r.step);
             targets.extend(p.target.iter().cloned());
             for t in targets {
                 let presented = r.step.fences.get(&t).copied();
-                let e = fences.entry(t).or_insert(None);
-                if e.is_none() {
-                    *e = presented;
+                let e = fences.entry(t).or_insert((None, true));
+                if e.0.is_none() {
+                    e.0 = presented;
                 }
+                e.1 &= tightens;
             }
         }
         let mut input = self.base_input(ctx, &pid, Some(plan), Situation::Applied, items);
@@ -1418,7 +1422,11 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             ),
             sha256: sha_hex(&serde_json::to_vec(&intent).unwrap_or_default()),
         });
-        let receipt_json = Receipt::new(input.clone()).map_or(Value::Null, |r| r.to_json());
+        // A receipt that cannot be built is refused before anything is
+        // journaled, never stored as a null outcome.
+        let receipt_json = Receipt::new(input.clone())
+            .map_err(|_| Refusal::journal_unavailable())?
+            .to_json();
         let batch = AtomicBatch {
             effects: prepared.iter().map(|p| p.records.clone()).collect(),
             outcome: Outcome {
@@ -1432,12 +1440,16 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                 versions: plan.reads(),
                 fences: fences
                     .into_iter()
-                    .map(|(target, presented)| FenceExpect { target, presented })
+                    .map(|(target, (presented, tightens))| FenceExpect {
+                        target,
+                        presented,
+                        tightens,
+                    })
                     .collect(),
             },
             intent,
         };
-        (batch, input)
+        Ok((batch, input))
     }
 
     fn commit_atomic(&mut self, ctx: &Ctx<'_>, plan: &PlanRecord, key: &str) -> Receipt {
@@ -1451,15 +1463,22 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                     return self.refused(ctx, &pid, Some(plan), Refusal::from_problem(&p));
                 }
             };
-            let (batch, input) = self.batch_for(ctx, plan, key, &prepared, &resolved, &handles);
+            let (batch, input) =
+                match self.batch_for(ctx, plan, key, &prepared, &resolved, &handles) {
+                    Ok(x) => x,
+                    Err(r) => return self.refused(ctx, &pid, Some(plan), r),
+                };
             match self.journal.commit_atomic(&batch) {
                 Ok(res) => {
-                    self.index.apply(&Record::Atomic(
+                    let applied = self.index.apply(&Record::Atomic(
                         res.seq,
                         batch.intent.clone(),
                         batch.outcome.clone(),
                         res.versions.clone(),
                     ));
+                    if !applied {
+                        self.bind_or_rebuild(&batch.intent);
+                    }
                     let mut input = input;
                     for it in &mut input.items {
                         if let (None, Some(id)) = (&it.version, &it.id) {
@@ -1470,9 +1489,19 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                                 .map(|(_, v)| v.0.clone());
                         }
                     }
-                    return Receipt::new(input).unwrap_or_else(|_| {
-                        self.refused(ctx, &pid, Some(plan), Refusal::journal_unavailable())
-                    });
+                    // The batch has landed: never answer "nothing changed".
+                    // The same input built a receipt before the append; only
+                    // the minted versions were added since, so failing now
+                    // falls back to the stored one, then to an unknown one.
+                    return match Receipt::new(input.clone()) {
+                        Ok(r) => r,
+                        Err(e) => self.unknown_receipt(
+                            ctx,
+                            plan,
+                            input,
+                            &format!("the batch landed but its receipt was rejected: {e}"),
+                        ),
+                    };
                 }
                 Err(JournalError::IdTaken { target }) if attempt == 1 => {
                     let _ = target;
@@ -1513,7 +1542,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                     return self.refused(ctx, &pid, Some(plan), r);
                 }
                 Err(JournalError::Unknown(why)) => {
-                    return self.unknown_atomic(ctx, plan, input, &why);
+                    return self.unknown_atomic(ctx, plan, &batch.intent, input, &why);
                 }
                 Err(_) => {
                     return self.refused(ctx, &pid, Some(plan), Refusal::journal_unavailable());
@@ -1528,12 +1557,37 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         &mut self,
         ctx: &Ctx<'_>,
         plan: &PlanRecord,
+        intent: &Intent,
+        input: ReceiptInput,
+        why: &str,
+    ) -> Receipt {
+        self.bind_or_rebuild(intent);
+        self.unknown_receipt(ctx, plan, input, why)
+    }
+
+    /// Reads the index again from the journal. If that fails, binds the
+    /// intent's key as in flight, so a batch that may have landed is never
+    /// answered as free (a retry gets `in_progress` until a rebuild works).
+    fn bind_or_rebuild(&mut self, intent: &Intent) {
+        match IdempotencyIndex::rebuild(&self.journal) {
+            Ok(index) => self.index = index,
+            Err(_) => {
+                // No sequence was returned; the open entry is never settled
+                // by an outcome, only replaced by a later rebuild.
+                let _ = self.index.apply(&Record::Intent(Seq::MAX, intent.clone()));
+            }
+        }
+    }
+
+    /// The receipt for a commit whose outcome is not known: every item
+    /// `unknown`.
+    fn unknown_receipt(
+        &self,
+        ctx: &Ctx<'_>,
+        plan: &PlanRecord,
         mut input: ReceiptInput,
         why: &str,
     ) -> Receipt {
-        if let Ok(index) = IdempotencyIndex::rebuild(&self.journal) {
-            self.index = index;
-        }
         for it in &mut input.items {
             it.outcome = ItemOutcome::Unknown;
         }
@@ -1550,6 +1604,38 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         Receipt::new(input).unwrap_or_else(|_| {
             self.refused(ctx, &plan.id(), Some(plan), Refusal::journal_unavailable())
         })
+    }
+}
+
+/// Feeds `v` to the hash as JSON with every object's keys sorted, whatever
+/// order the map keeps them in.
+fn write_canonical(h: &mut Sha256, v: &Value) {
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            h.update(b"{");
+            for (i, k) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    h.update(b",");
+                }
+                h.update(serde_json::to_vec(k).unwrap_or_default());
+                h.update(b":");
+                write_canonical(h, &m[k.as_str()]);
+            }
+            h.update(b"}");
+        }
+        Value::Array(a) => {
+            h.update(b"[");
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    h.update(b",");
+                }
+                write_canonical(h, x);
+            }
+            h.update(b"]");
+        }
+        other => h.update(serde_json::to_vec(other).unwrap_or_default()),
     }
 }
 

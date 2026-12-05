@@ -140,6 +140,9 @@ impl MemoryJournal {
     fn check_fences(&self, batch: &AtomicBatch) -> Result<(), JournalError> {
         let e = &batch.expect;
         for f in &e.fences {
+            if f.tightens {
+                continue;
+            }
             let fenced = |held_by: Option<String>| JournalError::Fenced {
                 target: f.target.clone(),
                 held_by,
