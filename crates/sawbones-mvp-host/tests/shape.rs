@@ -1076,7 +1076,7 @@ fn regression_413_orient_text_and_structured_halves_agree() {
         let line = t.lines().next().unwrap();
         assert!(
             line.starts_with(&format!(
-                "bench: saw-bench ({}) at {}: {} instrument(s), {} serving, {} starting, {} withheld",
+                "bench: sawd ({}) at {}: {} instrument(s), {} serving, {} starting, {} withheld",
                 d["mode"].as_str().unwrap(),
                 d["at"].as_str().unwrap(),
                 d["instruments"]["total"],

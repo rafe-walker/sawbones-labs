@@ -220,7 +220,7 @@ pub(crate) fn input_schema() -> Value {
             "guarantee": {
                 "type": "string",
                 "enum": ["all_or_nothing", "compensated", "ordered_stop"],
-                "description": "A floor: the plan is refused if the bench cannot meet it. compensated is not built; the refusal names the strongest the list can get.",
+                "description": "A floor: the plan is refused if the S.A.W. cannot meet it. compensated is not built; the refusal names the strongest the list can get.",
             },
         },
         "required": ["ops"],

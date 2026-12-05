@@ -2,7 +2,7 @@
 //!
 //! **This crate is provisional, like the bench MVP it serves.**
 //!
-//! The bench MVP host (`saw-bench`): one process that owns the bench's
+//! The bench MVP host (`sawd`): one process that owns the bench's
 //! read-only instruments, polls them, cross-checks them, stamps trust tiers
 //! and serves the results over MCP (T.R.I.A.G.E.) on `sawbones-mcp`'s server
 //! loop. Low voltage, read only, ahead of P1, not the module standard: it
@@ -72,7 +72,7 @@
 //!   network checks (`sawbones-netcheck`, through [`readers::netcheck`]) are
 //!   served too; their acting checks and `sawbones-solar-assistant` are
 //!   libraries only.
-//! - [`sim::SimWorld`]: the simulated bench behind `saw-bench --sim`.
+//! - [`sim::SimWorld`]: the simulated bench behind `sawd --sim`.
 //!
 //! ## What is not here
 //!

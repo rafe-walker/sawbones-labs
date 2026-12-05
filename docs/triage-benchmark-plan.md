@@ -88,7 +88,7 @@ From section 19, "Measures". **Success is judged from the record, not the transc
 
 ## 4. Where it runs
 
-- **The simulated bench first.** `saw-bench --sim`, the practice twin of section 10. For phase B onward this is the **fault-injecting simulator** that section 18 requires before any real instrument is written to; the injected events of section 2 are its faults. The benchmark adds no simulator of its own beyond the effect log, the fixture loader and arm 1.
+- **The simulated bench first.** `sawd --sim`, the practice twin of section 10. For phase B onward this is the **fault-injecting simulator** that section 18 requires before any real instrument is written to; the injected events of section 2 are its faults. The benchmark adds no simulator of its own beyond the effect log, the fixture loader and arm 1.
 - **The real bench** once it is up (owner rule: prefer the real target). The read tasks (T1, T2, T11) and their pairs in T10 are run there as well once phase A is on the real instruments, and their results are reported beside the simulated ones, never merged with them. Lead's reading, open to veto.
 - **On GitHub.** The harness, the fixtures and the scorer are tested in CI on every pull request that changes them, with a scripted driver in place of a model, so that a broken harness is caught without spending model tokens. The model runs themselves call a paid API. **They may spend API tokens** (owner's decision, 4 December, "Benchmark model runs" in [`docs/DECISIONS.md`](DECISIONS.md)): from the owner's API credits, with a key kept as a secret in a protected GitHub environment that only a run started by hand on `main` can read (never a pull request run), once per phase. The owner adds the key when the model runner exists.
 

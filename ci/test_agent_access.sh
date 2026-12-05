@@ -275,8 +275,8 @@ reset_state() {
     chmod 0600 "$FAKE/etc/sawbones/agent.pub"
     printf 'ssh-ed25519 AAAAFAKE someone@x\n' >"$FAKE/home/someone/.ssh/authorized_keys"
     printf 'cdc_acm 1 0 - Live 0x0\nusbcore 2 1 - Live 0x0\n' >"$FAKE/proc/modules"
-    printf 'fake saw-bench binary\n' >"$FAKE/usr/local/bin/saw-bench"
-    chmod 0755 "$FAKE/usr/local/bin/saw-bench"
+    printf 'fake sawd binary\n' >"$FAKE/usr/local/bin/sawd"
+    chmod 0755 "$FAKE/usr/local/bin/sawd"
     printf '#!/bin/sh\n' >"$FAKE/usr/local/sbin/saw-ctl"
     chmod 0755 "$FAKE/usr/local/sbin/saw-ctl"
     make_fakes
@@ -373,7 +373,7 @@ check_sh "saw-access.env agrees with saw-ctl and setup (every path)" "$KIT" <<'S
     . "$1/saw-access.env"
     for pair in "SAW_AGENT_USER:AGENT_USER" "SAW_FLAG:FLAG_FILE" "SAW_WINDOW_SUDOERS:WINDOW_DROPIN" "SAW_ALLOWED_SIGNERS:ALLOWED_SIGNERS" \
         "SAW_ACCEPTED_BUILD:ACCEPTED_FILE" "SAW_MAINT_DIR:MAINT_DIR" "SAW_NAMESPACE:NAMESPACE" "SAW_SIGNER_IDENTITY:SIGNER_IDENTITY" \
-        "SAW_RESIGN_MARKER:RESIGN_MARKER" "SAW_TRIPWIRE_CHANGES:CHANGES_FILE" "SAW_CTL:SAW_CTL_PATH" "SAW_BENCH_BIN:SAW_BENCH_BIN" \
+        "SAW_RESIGN_MARKER:RESIGN_MARKER" "SAW_TRIPWIRE_CHANGES:CHANGES_FILE" "SAW_CTL:SAW_CTL_PATH" "SAWD_BIN:SAWD_BIN" \
         "SAW_REQUEST_VALID_SECONDS:VALID_SECONDS" "SAW_CLOSE_TIMER:CLOSE_TIMER" "SAW_CLOSE_SERVICE:CLOSE_SERVICE" "SAW_SERVICE:SERVICE_UNIT" "SAW_WINDOW_RUN_DIR:WINDOW_RUN_DIR" \
         "SAW_AGENT_KEY_STORE:KEY_STORE" "SAW_AGENT_KEYS_RUN_DIR:KEY_PUB_DIR" "SAW_AGENT_KEYS_PUBLISHED:KEY_PUB_FILE" "SAW_WINDOW_MARKER_DIR:MARKER_DIR" "SAW_WINDOW_MARKER:MARKER_FILE" \
         "SAW_UNLOCK_NAMESPACE:UNLOCK_NAMESPACE" "SAW_UNLOCK_IDENTITY:UNLOCK_IDENTITY" "SAW_UNLOCK_SIGNERS:UNLOCK_SIGNERS" "SAW_SSHD_RECORD:SSHD_RECORD"; do
@@ -434,7 +434,7 @@ check "no arguments at all refused" refused
 
 reset_state
 run_ctl status
-check "control: status runs the fixed command" logged '^systemctl --no-pager --plain --full -n 20 status saw-bench.service$'
+check "control: status runs the fixed command" logged '^systemctl --no-pager --plain --full -n 20 status sawd.service$'
 check "control: status output is passed on" test "$RC" -eq 0 -a "$OUT" = "fake status output"
 check "status: pager variables are set (no pager can start)" logged 'ENV SYSTEMD_PAGER=\[\] PAGER=\[cat\] SYSTEMD_LESS=\[\]'
 : >"$LOG"
@@ -442,17 +442,17 @@ PAGER=evil SYSTEMD_PAGER=evil SYSTEMD_LESS=evil run_ctl status
 check "status: a hostile PAGER in the caller's environment is overridden" logged 'ENV SYSTEMD_PAGER=\[\] PAGER=\[cat\] SYSTEMD_LESS=\[\]'
 : >"$LOG"
 run_ctl logs
-check "control: logs defaults to 100 lines of the bench unit only" logged '^journalctl --no-pager -u saw-bench.service -n 100 -o short-iso$'
+check "control: logs defaults to 100 lines of the bench unit only" logged '^journalctl --no-pager -u sawd.service -n 100 -o short-iso$'
 : >"$LOG"
 run_ctl logs 500
-check "control: logs 500 is accepted" logged '^journalctl --no-pager -u saw-bench.service -n 500 -o short-iso$'
+check "control: logs 500 is accepted" logged '^journalctl --no-pager -u sawd.service -n 500 -o short-iso$'
 : >"$LOG"
 run_ctl logs 1
-check "control: logs 1 is accepted" logged '^journalctl --no-pager -u saw-bench.service -n 1 -o short-iso$'
+check "control: logs 1 is accepted" logged '^journalctl --no-pager -u sawd.service -n 1 -o short-iso$'
 check "logs: no pager variable leaks (journalctl)" logged 'ENV SYSTEMD_PAGER=\[\] PAGER=\[cat\]'
 : >"$LOG"
 run_ctl restart
-check "control: restart restarts the bench unit and nothing else" test "$(grep -c '^systemctl' "$LOG")" -eq 1 && logged '^systemctl restart saw-bench.service$'
+check "control: restart restarts the bench unit and nothing else" test "$(grep -c '^systemctl' "$LOG")" -eq 1 && logged '^systemctl restart sawd.service$'
 printf '%s\n' "echo BASH_ENV-RAN >>\"\$FAKE_CTL/bashenv\"" >"$WORK/evil.sh"
 BASH_ENV="$WORK/evil.sh" "$CTL" status >/dev/null 2>&1 || true
 check "saw-ctl does not read BASH_ENV (bash -p)" test ! -e "$CTLDIR/bashenv"
@@ -776,7 +776,7 @@ check_sh "the re-sign marker exists, root-owned, mode 0600" "$M" "$MYUID" <<'SH'
 [ -f "$1" ] && [ "$(stat -c "%a %u" "$1")" = "600 $2" ]
 SH
 check "the marker says the configuration needs the owner's signature again" grep -qxF 'needs_owner_signature=configuration' "$M"
-check "the marker holds the saw-bench hash at closing" grep -qxF "saw_bench_sha256=$(sha256sum <"$FAKE/usr/local/bin/saw-bench" | cut -d' ' -f1)" "$M"
+check "the marker holds the sawd hash at closing" grep -qxF "sawd_sha256=$(sha256sum <"$FAKE/usr/local/bin/sawd" | cut -d' ' -f1)" "$M"
 check "with no accepted-build file it says so" grep -qxF 'last_accepted_sha256=no accepted build recorded' "$M"
 check "the build match is unknown then" grep -qxF 'build_matches_accepted=unknown' "$M"
 C="$FAKE/var/lib/sawbones-maint/changes"
@@ -806,20 +806,20 @@ check "control: and its changes file is empty" test ! -s "$FAKE/var/lib/sawbones
 
 # accepted build match
 reset_state
-printf '%s  saw-bench\n' "$(sha256sum <"$FAKE/usr/local/bin/saw-bench" | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_saw_bench.sha256"
+printf '%s  sawd\n' "$(sha256sum <"$FAKE/usr/local/bin/sawd" | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_sawd.sha256"
 open_window 5
 run_ctl maint-close
-check_sh "with the accepted hash equal, the marker says yes and shows both hashes" "$FAKE/var/lib/sawbones-maint/needs-owner-signature" "$(sha256sum <"$FAKE/usr/local/bin/saw-bench" | cut -d' ' -f1)" <<'SH'
+check_sh "with the accepted hash equal, the marker says yes and shows both hashes" "$FAKE/var/lib/sawbones-maint/needs-owner-signature" "$(sha256sum <"$FAKE/usr/local/bin/sawd" | cut -d' ' -f1)" <<'SH'
 grep -qx build_matches_accepted=yes "$1" && [ "$(grep -c "$2" "$1")" -eq 2 ]
 SH
 reset_state
-printf '%s  saw-bench\n' "$(printf 'x' | sha256sum | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_saw_bench.sha256"
+printf '%s  sawd\n' "$(printf 'x' | sha256sum | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_sawd.sha256"
 open_window 5
 run_ctl maint-close
 check "with another accepted hash, the marker says no" grep -qx build_matches_accepted=no "$FAKE/var/lib/sawbones-maint/needs-owner-signature"
 reset_state
-printf '%s  saw-bench\n' "$(sha256sum <"$FAKE/usr/local/bin/saw-bench" | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_saw_bench.sha256"
-chmod 0666 "$FAKE/etc/sawbones/accepted_saw_bench.sha256"
+printf '%s  sawd\n' "$(sha256sum <"$FAKE/usr/local/bin/sawd" | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_sawd.sha256"
+chmod 0666 "$FAKE/etc/sawbones/accepted_sawd.sha256"
 open_window 5
 run_ctl maint-close
 check "an accepted-build file writable by others is not believed" grep -qx 'last_accepted_sha256=no accepted build recorded' "$FAKE/var/lib/sawbones-maint/needs-owner-signature"
@@ -2110,7 +2110,7 @@ tripwire_case "regression_328_sshd_binary_hash: sshd-session swapped for a file 
 tripwire_case "regression_328_pam_module_hash: a PAM module swapped for a file of the same size and time" 'file.*security/pam_unix.so' $'mkdir -p "$1/usr/lib/x86_64-linux-gnu/security"; printf aaaa >"$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"' $'touch -r "$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so" "$1/ref.p"; printf bbbb >"$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"; touch -r "$1/ref.p" "$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"'
 tripwire_case "regression_328_pam_config_hash: a file under /etc/security" 'etc/security/access.conf' $'mkdir -p "$1/etc/security"; echo a >"$1/etc/security/access.conf"' $'echo b >>"$1/etc/security/access.conf"'
 # ---- round 9: the programs the kit and the bench run must be reachable only by root --------------------------
-# (the runner showed the agent could write /usr/local/bin, where saw-bench lives)
+# (the runner showed the agent could write /usr/local/bin, where sawd lives)
 prog_door() { # prog_door NAME PATH MODE-WHEN-BAD MODE-GOOD [PRE-SNIPPET: run with $1 = the scratch root, after the first sweep]
     reset_state
     run_ctl maint-sweep
@@ -2128,9 +2128,9 @@ prog_door() { # prog_door NAME PATH MODE-WHEN-BAD MODE-GOOD [PRE-SNIPPET: run wi
     run_ctl agent-unlock
     check "regression_328_program_dirs_root_only: $1: ...and works once it is root-only again" test "$([ "$RC" -eq 0 ] && key_published && echo y)" = y
 }
-prog_door "a world-writable /usr/local/bin (saw-bench lives there)" "$FAKE/usr/local/bin" 0777 0755
+prog_door "a world-writable /usr/local/bin (sawd lives there)" "$FAKE/usr/local/bin" 0777 0755
 prog_door "a group-writable /usr/local/sbin (saw-ctl lives there)" "$FAKE/usr/local/sbin" 0775 0755
-prog_door "a group-writable saw-bench" "$FAKE/usr/local/bin/saw-bench" 0775 0755
+prog_door "a group-writable sawd" "$FAKE/usr/local/bin/sawd" 0775 0755
 prog_door "a writable directory above a tool saw-ctl runs" "$FAKE/usr/bin" 0777 0755
 prog_door "a world-writable /usr/local/lib (libraries every root program loads)" "$FAKE/usr/local/lib" 0777 0755 $'mkdir -p "$1/usr/local/lib"'
 prog_door "a group-writable directory named in /etc/ld.so.conf.d" "$FAKE/opt/libs" 0775 0755 $'mkdir -p "$1/opt/libs" "$1/etc/ld.so.conf.d"; echo "$1/opt/libs" >"$1/etc/ld.so.conf.d/x.conf"'
@@ -2193,7 +2193,7 @@ for f in cmd_open cmd_close cmd_sweep cmd_agent_unlock cmd_sshd_record cmd_unloc
     awk -v f="$f" '$0 ~ "^" f "\\(\\)" {on=1; next} on && /take_lock|IFS= read/ {exit 1} on && /trap .. HUP PIPE/ {ok = 1; exit} END {exit ok ? 0 : 1}' "$1" || { echo "$f"; exit 1; }
 done
 SH
-# R364-44 (round 11, from the first real runs): /run/sawbones belongs to saw-bench.service (RuntimeDirectory=sawbones), so it is
+# R364-44 (round 11, from the first real runs): /run/sawbones belongs to sawd.service (RuntimeDirectory=sawbones), so it is
 # the bench user's, not root's. The kit refused it ("a directory this command relies on is not trusted") and left half a window.
 # The cases with another owner need root to give the fake directory that owner (and saw-ctl, run as that
 # root, to write the flag in a directory it does not own). The deploy-scripts job runs this file twice: as
@@ -2710,10 +2710,10 @@ SH
 run_setup --dry-run "$WORK/agent.pub"
 check "regression_328_program_dirs_root_only: --dry-run refuses it too" test "$RC" -ne 0
 chmod 0755 "$FAKE/usr/local/bin"
-chmod 0775 "$FAKE/usr/local/bin/saw-bench"
+chmod 0775 "$FAKE/usr/local/bin/sawd"
 run_setup "$WORK/agent.pub"
-check "regression_328_program_dirs_root_only: install refuses a group-writable saw-bench" test "$(grep -q "saw-bench" <<<"$OUT" && [ "$RC" -ne 0 ] && echo y)" = y
-chmod 0755 "$FAKE/usr/local/bin/saw-bench"
+check "regression_328_program_dirs_root_only: install refuses a group-writable sawd" test "$(grep -q "sawd" <<<"$OUT" && [ "$RC" -ne 0 ] && echo y)" = y
+chmod 0755 "$FAKE/usr/local/bin/sawd"
 run_setup "$WORK/agent.pub"
 check "regression_328_program_dirs_root_only control: with root-only program directories the install goes ahead" test "$RC" -eq 0
 setup_world

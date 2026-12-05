@@ -56,7 +56,7 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 
 ## What comes next
 
-1. **Hardware bring-up** when the parts arrive, by `docs/bench-mvp-bringup.md`:
+1. **Hardware bring-up** when the parts arrive, by `docs/saw-mvp-bringup.md`:
    - first, the receive-only tap check on the inverter and battery ports (#349);
    - nothing powered or switchable is connected while the agent holds full root;
    - then prove the access kit on the real Pi.

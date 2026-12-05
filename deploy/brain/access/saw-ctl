@@ -51,7 +51,7 @@ readonly REQUIRE_EUID=0
 readonly ROOT_UID=0
 readonly TRUST_ANCHOR=""
 readonly AGENT_USER=sawagent
-readonly SERVICE_UNIT=saw-bench.service
+readonly SERVICE_UNIT=sawd.service
 readonly CLOSE_TIMER=saw-maint-close.timer
 readonly CLOSE_SERVICE=saw-maint-close.service
 readonly NAMESPACE=sawbones-maintenance
@@ -66,8 +66,8 @@ readonly WINDOW_RUN_DIR=/run/saw-grant
 readonly WINDOW_DROPIN=/run/saw-grant/saw-window
 readonly LEGACY_WINDOW_DROPIN=/etc/sudoers.d/zz-sawbones-maint-window
 readonly ALLOWED_SIGNERS=/etc/sawbones/maint_allowed_signers
-readonly ACCEPTED_FILE=/etc/sawbones/accepted_saw_bench.sha256
-readonly SAW_BENCH_BIN=/usr/local/bin/saw-bench
+readonly ACCEPTED_FILE=/etc/sawbones/accepted_sawd.sha256
+readonly SAWD_BIN=/usr/local/bin/sawd
 readonly SAW_CTL_PATH=/usr/local/sbin/saw-ctl
 readonly RESIGN_MARKER=/var/lib/sawbones-maint/needs-owner-signature
 readonly CHANGES_FILE=/var/lib/sawbones-maint/changes
@@ -330,7 +330,7 @@ ensure_dir() {
     trusted_dir "$1" || { jlog "refused: a directory this command relies on is not trusted: $TRUST_WHY"; fail "refused: a directory this command relies on is not trusted: ${TRUST_WHY:-$1 is not a plain directory}"; }
 }
 
-# ensure_flag_dir: /run/sawbones is made by saw-bench.service (RuntimeDirectory=sawbones: owner sawbones, mode 0711), so it is
+# ensure_flag_dir: /run/sawbones is made by sawd.service (RuntimeDirectory=sawbones: owner sawbones, mode 0711), so it is
 # NOT root's on a brain whose bench service is running. That is expected, and the first CI run found the kit refusing it (round 10:
 # "a directory this command relies on is not trusted"). It is accepted when it is a plain directory owned by root or by the bench
 # service user, not writable by group or others, below a trusted parent. Nothing security-relevant lives in it: the root rule is in
@@ -544,8 +544,8 @@ sshd_effective_ok() {
 }
 
 # programs_root_only (round 9): every program this script runs as root, and the bench program the service runs
-# (saw-bench), must be reached only through root-owned directories that are not group- or world-writable, and be
-# root-owned and not group- or world-writable themselves. If the agent could write the directory holding saw-bench
+# (sawd), must be reached only through root-owned directories that are not group- or world-writable, and be
+# root-owned and not group- or world-writable themselves. If the agent could write the directory holding sawd
 # or saw-ctl it could replace the program and run its own code through its allowed `saw-ctl restart`. Checked twice
 # for each program: the path as written (what a link points at, per component) and the resolved path (every
 # directory from the filesystem root, or from TRUST_ANCHOR in the tests). Sets PROG_WHY on failure. A program that is
@@ -597,7 +597,7 @@ programs_root_only() {
         r=$("$P_READLINK" -f -- "$p" 2>/dev/null) || r=""
         if [ -n "$r" ] && [ "$r" != "$p" ]; then if chain_bad "$r"; then return 1; fi; fi
     done < <(lib_dirs)
-    for p in "${PROGRAM_PATHS[@]}" "$SAW_BENCH_BIN" /bin/bash; do # /bin/bash: the interpreter of this script and of the units
+    for p in "${PROGRAM_PATHS[@]}" "$SAWD_BIN" /bin/bash; do # /bin/bash: the interpreter of this script and of the units
         [ -e "$p" ] || continue
         if chain_bad "$p" -L; then return 1; fi
         r=$("$P_READLINK" -f -- "$p" 2>/dev/null) || r=""
@@ -1407,8 +1407,8 @@ revoke_grant() {
 
 sha_of_bench() {
     local h
-    if [ -f "$SAW_BENCH_BIN" ]; then
-        h=$("$P_SHA256SUM" -- "$SAW_BENCH_BIN" | "$P_CUT" -d' ' -f1)
+    if [ -f "$SAWD_BIN" ]; then
+        h=$("$P_SHA256SUM" -- "$SAWD_BIN" | "$P_CUT" -d' ' -f1)
         [[ $h =~ ^[0-9a-f]{64}$ ]] && { printf '%s' "$h"; return 0; }
     fi
     printf 'absent'
@@ -1488,7 +1488,7 @@ do_close() {
     if [ "$bench" = absent ] || [ "$accepted" = "no accepted build recorded" ]; then match=unknown
     elif [ "$bench" = "$accepted" ]; then match=yes
     else match=no; fi
-    write_atomic "$RESIGN_MARKER" 0600 "$(printf 'sawbones-maintenance/needs-resign/v1\nneeds_owner_signature=configuration\nclosed_unix=%s\nwindow_request=%s\nsaw_bench_sha256=%s\nlast_accepted_sha256=%s\nbuild_matches_accepted=%s\ntripwire_differences=%s\nwindow_changes_undone=%s\nwindow_changes_not_undone=%s\nagent_lock_ok=%s\n' "$now" "$rid" "$bench" "$accepted" "$match" "$changes" "$UNDONE" "$NOT_UNDONE" "$LOCK_OK")
+    write_atomic "$RESIGN_MARKER" 0600 "$(printf 'sawbones-maintenance/needs-resign/v1\nneeds_owner_signature=configuration\nclosed_unix=%s\nwindow_request=%s\nsawd_sha256=%s\nlast_accepted_sha256=%s\nbuild_matches_accepted=%s\ntripwire_differences=%s\nwindow_changes_undone=%s\nwindow_changes_not_undone=%s\nagent_lock_ok=%s\n' "$now" "$rid" "$bench" "$accepted" "$match" "$changes" "$UNDONE" "$NOT_UNDONE" "$LOCK_OK")
 "
     if [ -n "$LEFT" ]; then
         jlog "maint-close: window closed, grant removed, BUT processes of $AGENT_USER survived: $LEFT; tripwire differences: $changes (undone $UNDONE, not undone $NOT_UNDONE); build matches accepted: $match; the agent's login stays LOCKED"
@@ -1511,7 +1511,7 @@ do_close() {
     else
         lock_note="the agent's login stays LOCKED: the close was not clean (owner: read $CLEANUP_FILE, then run: saw-ctl agent-unlock)"
     fi
-    jlog "maint-close: window closed by $(caller); grant removed; processes of $AGENT_USER ended; tripwire differences: $changes (undone $UNDONE, not undone $NOT_UNDONE)${manifest_note:+ ($manifest_note)}; saw-bench sha256 $bench, accepted: $accepted; the configuration needs the owner's signature again; $lock_note"
+    jlog "maint-close: window closed by $(caller); grant removed; processes of $AGENT_USER ended; tripwire differences: $changes (undone $UNDONE, not undone $NOT_UNDONE)${manifest_note:+ ($manifest_note)}; sawd sha256 $bench, accepted: $accepted; the configuration needs the owner's signature again; $lock_note"
     OUT_MSG=$(printf 'saw-ctl: window closed; tripwire differences: %s (undone %s, not undone %s; see %s); the configuration needs the owner'"'"'s signature again; %s' "$changes" "$UNDONE" "$NOT_UNDONE" "$CLEANUP_FILE" "$lock_note")
 }
 

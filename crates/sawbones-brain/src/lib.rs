@@ -1,7 +1,7 @@
 //! # sawbones-brain: PROVISIONAL
 //!
 //! A **read-only** view of the bench computer's own health, for the S.A.W.
-//! bench MVP (`docs/bench-mvp-parts.md`): a Raspberry Pi Compute Module 4 on
+//! bench MVP (`docs/saw-mvp-parts.md`): a Raspberry Pi Compute Module 4 on
 //! a Waveshare CM4-IO-BASE-B carrier, Raspberry Pi OS Lite 64-bit. Everything
 //! is a file read under an injectable `/sys` root and `/proc` root. Nothing
 //! is written, switched or run.

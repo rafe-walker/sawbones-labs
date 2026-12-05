@@ -81,7 +81,7 @@ Locally: `cargo install cargo-mutants --locked`, then `cargo mutants --package s
 
 ### Build caching
 
-The heavy Rust jobs in `ci.yml` and the new workflows use `Swatinem/rust-cache` (pinned). Since the CI rebuild (`docs/ci-redesign.md`) `ci.yml` holds every check: `quick`, `build` (compiles and archives the x86 tests once), `test` (two shards from the archive, plus the root-only tests), `arm64`, `install to working`, `embedded`, `bench sim`, `coverage`, `cargo-deny` and the gate `ci-ok`. Agents and the merge queue look at `ci-ok` only.
+The heavy Rust jobs in `ci.yml` and the new workflows use `Swatinem/rust-cache` (pinned). Since the CI rebuild (`docs/ci-redesign.md`) `ci.yml` holds every check: `quick`, `build` (compiles and archives the x86 tests once), `test` (two shards from the archive, plus the root-only tests), `arm64`, `install to working`, `embedded`, `sim`, `coverage`, `cargo-deny` and the gate `ci-ok`. Agents and the merge queue look at `ci-ok` only.
 
 Caches are saved only from `main` (#455). A cache saved by a pull request can be read only by that pull request, and those caches filled the 10 GB limit and evicted main's. Jobs that build the same thing share one cache through a `shared-key` family (`x86-dev`, `arm64`, `embedded`, `coverage`); one job per family saves with `save-if: ${{ github.ref == 'refs/heads/main' }}`, the rest have `save-if: false`. `ci/check_rust_cache.py` (in `Lint workflows`) fails any other `save-if`. A new Rust job joins the family whose target, profile and flags it matches, or starts its own.
 

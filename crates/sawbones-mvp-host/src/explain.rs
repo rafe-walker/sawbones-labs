@@ -165,7 +165,7 @@ pub const REFUSALS: [Refusal; 31] = [
         tools: &["read"],
         rule: "the session store has used every handle it can make, and a read keeps one each time",
         rule_word: "session_store_exhausted",
-        passes_when: "start a new session (restart saw-bench); a store that has room makes a handle for each read",
+        passes_when: "start a new session (restart sawd); a store that has room makes a handle for each read",
         needs_word: "session_store_has_room",
     },
     Refusal {

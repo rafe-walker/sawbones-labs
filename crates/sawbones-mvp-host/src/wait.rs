@@ -31,7 +31,7 @@
 //! - **Sim**: each check advances the simulated clock one poll period
 //!   through the bench's own catch-up. No real sleep; the deadline is in
 //!   simulated time.
-//! - **Live** (`saw-bench` on stdio, one process): real sleeps between ticks.
+//! - **Live** (`sawd` on stdio, one process): real sleeps between ticks.
 //! - **Served** (the daemon): the bench thread never waits. The connection
 //!   thread runs `drive`: it sends the bench thread short check requests
 //!   ([`check`], one quick call each), sleeps between them on its own thread

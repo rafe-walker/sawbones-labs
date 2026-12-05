@@ -168,7 +168,7 @@ impl RefusalReason {
     pub const fn describe(self) -> &'static str {
         match self {
             Self::FileCap => "the tap had reached its limit on capture files",
-            Self::CapturesDirectory => "the captures directory failed a check (a symlink or not a directory, writable by group or others, or not owned by the user saw-bench runs as)",
+            Self::CapturesDirectory => "the captures directory failed a check (a symlink or not a directory, writable by group or others, or not owned by the user sawd runs as)",
             Self::GitWorkTree => "the state or captures directory is inside a git work tree, or the check for that could not be completed",
             Self::Other => "a safety or configuration check",
         }
@@ -178,14 +178,14 @@ impl RefusalReason {
 /// The fixed texts of the refusals in [`prepare_capture_dir`].
 mod msg {
     pub const FILE_CAP: &str =
-        "this tap has made its most capture files for this run; restart saw-bench";
+        "this tap has made its most capture files for this run; restart sawd";
     pub const TOO_MANY_FILES: &str = "too many capture files in the capture directory";
     pub const STATE_IN_GIT: &str = "the state directory is inside a git work tree (or could not be checked); captures are never written there";
     pub const CAPTURES_IN_GIT: &str =
         "the capture directory is inside a git work tree; captures are never written there";
     pub const SYMLINK: &str = "the capture directory is a symlink or not a directory";
     pub const LOOSE: &str = "the capture directory is writable by group or others";
-    pub const OWNER: &str = "the capture directory is not owned by the user saw-bench runs as";
+    pub const OWNER: &str = "the capture directory is not owned by the user sawd runs as";
 }
 
 impl CaptureState {
@@ -195,15 +195,15 @@ impl CaptureState {
         match self {
             CaptureState::NothingHeardYet => "port open, NOTHING HEARD YET (an unplugged line, a silent device or the wrong port look the same)",
             CaptureState::Capturing => "capturing",
-            CaptureState::StoppedAtByteCap => "STOPPED at its byte cap: the capture file no longer grows and the counters are final; restart saw-bench to capture again",
-            CaptureState::StoppedAtTimeCap => "STOPPED at its time cap: the capture file no longer grows and the counters are final; restart saw-bench to capture again",
-            CaptureState::StoppedAtReadCap => "STOPPED at its read cap: the capture file no longer grows and the counters are final; restart saw-bench to capture again",
+            CaptureState::StoppedAtByteCap => "STOPPED at its byte cap: the capture file no longer grows and the counters are final; restart sawd to capture again",
+            CaptureState::StoppedAtTimeCap => "STOPPED at its time cap: the capture file no longer grows and the counters are final; restart sawd to capture again",
+            CaptureState::StoppedAtReadCap => "STOPPED at its read cap: the capture file no longer grows and the counters are final; restart sawd to capture again",
             CaptureState::StoppedAtFault => "STOPPED after a fault (the capture could not be written or the reader was dropped); a fresh capture file starts if the reader reopens",
             CaptureState::Refused(why) => match why {
-                RefusalReason::FileCap => "REFUSED: the tap had reached its limit on capture files, so the port was not opened; it stays refused until saw-bench restarts",
-                RefusalReason::CapturesDirectory => "REFUSED: the captures directory failed a check (a symlink or not a directory, writable by group or others, or not owned by the user saw-bench runs as), so the port was not opened; it stays refused until saw-bench restarts",
-                RefusalReason::GitWorkTree => "REFUSED: the state or captures directory is inside a git work tree, or the check for that could not be completed, so the port was not opened; it stays refused until saw-bench restarts",
-                RefusalReason::Other => "REFUSED: a safety or configuration check stopped it from opening, so the port was not opened; it stays refused until saw-bench restarts",
+                RefusalReason::FileCap => "REFUSED: the tap had reached its limit on capture files, so the port was not opened; it stays refused until sawd restarts",
+                RefusalReason::CapturesDirectory => "REFUSED: the captures directory failed a check (a symlink or not a directory, writable by group or others, or not owned by the user sawd runs as), so the port was not opened; it stays refused until sawd restarts",
+                RefusalReason::GitWorkTree => "REFUSED: the state or captures directory is inside a git work tree, or the check for that could not be completed, so the port was not opened; it stays refused until sawd restarts",
+                RefusalReason::Other => "REFUSED: a safety or configuration check stopped it from opening, so the port was not opened; it stays refused until sawd restarts",
             },
         }
     }
