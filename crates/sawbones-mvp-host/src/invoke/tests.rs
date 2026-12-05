@@ -1207,3 +1207,258 @@ fn an_operator_request_overtaken_by_a_failed_note_is_cancelled_with_the_plan() {
     assert_eq!(jobs[0].state, operator::JobState::Cancelled);
     assert_eq!(l.lane.jobs().live(), 0);
 }
+
+/// #519: a later step that fails after earlier steps landed is `partial` in
+/// an `ordered_stop` plan, also when the failing step is the last one.
+#[test]
+fn regression_519_a_last_step_that_fails_after_earlier_ones_landed_is_partial() {
+    let (mut l, _d) = lane("ordered-last");
+    let f = facts();
+    let r = run(
+        &mut l,
+        "agent-1",
+        &f,
+        one("hold.acquire", "dmm1", "key-00000001"),
+    );
+    let hd = mws(&r)["items"][0]["id"].as_str().unwrap().to_owned();
+    let mut rel = req("hold.release", &hd);
+    rel.args.clear();
+    let mut note = req("note.add", "bench");
+    note.args.insert("text".into(), json!("x"));
+    let p = plan(&mut l, &me(), &f, &[note, rel]);
+    assert_eq!(p.guarantee, journal::Guarantee::OrderedStop);
+    // The hold goes away between the plan and the run, so the release fails.
+    l.lane.holds.release(&hd).unwrap();
+    let Rig {
+        lane, journal, ids, ..
+    } = &mut l;
+    let SafeLane {
+        holds, notes, jobs, ..
+    } = lane;
+    let journal = journal.as_mut().unwrap();
+    let mut ops = Ops {
+        jobs,
+        ids,
+        facts: &f,
+        at: at(),
+    };
+    let steps = p
+        .steps
+        .iter()
+        .map(|s| Step {
+            op: journal::OpKind::new(s.kind.unwrap().name()).unwrap(),
+            target: s.target.clone().unwrap(),
+        })
+        .collect();
+    let token = journal
+        .record_intent(
+            Intent {
+                key: IdemKey::new("key-00000002").unwrap(),
+                principal: me(),
+                plan_digest: p.digest,
+                guarantee: p.guarantee,
+                steps,
+                latch: JLatch::Clear,
+            },
+            at(),
+        )
+        .unwrap();
+    let (ex, _) = execute(
+        journal,
+        holds,
+        notes,
+        &mut ops,
+        &p,
+        &me(),
+        false,
+        token,
+        at(),
+    );
+    assert!(ex.sealed);
+    assert!(
+        matches!(ex.situation, Situation::Partial),
+        "{:?}",
+        ex.situation
+    );
+    assert_eq!(ex.items[0].outcome, ItemOutcome::Applied);
+    assert_eq!(ex.items[1].outcome, ItemOutcome::NotAttempted);
+    assert_eq!(notes.notes().len(), 1, "the note that landed stays");
+    let last = journal.entries().last().unwrap();
+    assert!(matches!(
+        &last.body,
+        Body::Outcome {
+            outcome: JOutcome::Partial,
+            ..
+        }
+    ));
+    // The receipt fits the table.
+    let r = build(ReceiptInput {
+        operation: Operation::InvokeSafe,
+        situation: ex.situation,
+        object: ObjectRef {
+            kind: "plan".into(),
+            id: p.id(),
+            scope: "bench".into(),
+        },
+        changed: ex.changed,
+        items: ex.items,
+        guarantee: rguarantee(p.guarantee),
+        lane: receipt::Lane::Safe,
+        values: Vec::new(),
+        proof: ex.proof,
+        journal: Some(receipt::Journal {
+            entry: "jr-1".into(),
+            sha256: "0".repeat(64),
+        }),
+        latch: rlatch(false),
+        touched_instrument: false,
+    });
+    assert_eq!(mws(&r)["outcome"], "partial");
+}
+
+/// #519: when the started marker of step 0 cannot be journaled the journal is
+/// poisoned and the `not_applied` outcome cannot be written either, so the
+/// key is still in flight. The reply says so; it never says the key is free.
+#[test]
+fn regression_519_a_marker_failure_that_cannot_be_settled_says_the_key_is_not_free() {
+    let (mut l, _d) = lane("marker-unsettled");
+    let f = facts();
+    let p = plan(&mut l, &me(), &f, &[req("hold.acquire", "dmm1")]);
+    let Rig {
+        lane, journal, ids, ..
+    } = &mut l;
+    let SafeLane {
+        holds, notes, jobs, ..
+    } = lane;
+    let journal = journal.as_mut().unwrap();
+    let mut ops = Ops {
+        jobs,
+        ids,
+        facts: &f,
+        at: at(),
+    };
+    let token = journal
+        .record_intent(
+            Intent {
+                key: IdemKey::new("key-00000001").unwrap(),
+                principal: me(),
+                plan_digest: p.digest,
+                guarantee: p.guarantee,
+                steps: vec![Step {
+                    op: journal::OpKind::new("hold.acquire").unwrap(),
+                    target: Target::new("dmm1").unwrap(),
+                }],
+                latch: JLatch::Clear,
+            },
+            at(),
+        )
+        .unwrap();
+    journal.fail_next(FailAt::HalfLine);
+    let (ex, _) = execute(
+        journal,
+        holds,
+        notes,
+        &mut ops,
+        &p,
+        &me(),
+        false,
+        token,
+        at(),
+    );
+    assert!(holds.list().is_empty());
+    assert!(!ex.sealed, "no outcome reached the journal");
+    assert!(journal.is_poisoned());
+    let Situation::Refused { code, .. } = ex.situation else {
+        panic!("{:?}", ex.situation);
+    };
+    let r = settled_refusal(
+        ObjectRef {
+            kind: "plan".into(),
+            id: p.id(),
+            scope: "bench".into(),
+        },
+        ex.items,
+        rguarantee(p.guarantee),
+        code,
+        ex.sealed,
+        false,
+    );
+    assert!(r.is_error);
+    assert!(r.line.contains("key is NOT free"), "{}", r.line);
+    assert!(!r.line.contains("key free"), "{}", r.line);
+    assert_eq!(mws(&r)["repeat"], "read_first");
+    // A settled refusal (the existing case) still frees the key.
+    let r = settled_refusal(
+        ObjectRef {
+            kind: "plan".into(),
+            id: p.id(),
+            scope: "bench".into(),
+        },
+        Vec::new(),
+        rguarantee(p.guarantee),
+        None,
+        true,
+        false,
+    );
+    assert!(!r.line.contains("NOT free"), "{}", r.line);
+}
+
+/// #519: a plan refused at commit with `version_conflict` is already used up;
+/// the fix text says so.
+#[test]
+fn regression_519_a_version_conflict_at_commit_says_the_plan_is_used_up() {
+    let (mut l, _d) = lane("used-up");
+    let mut f = facts();
+    f.tripped = true;
+    let p = plan(&mut l, &me(), &f, &[req("hold.acquire", "dmm1")]);
+    f.tripped = false;
+    let r = run(
+        &mut l,
+        "agent-1",
+        &f,
+        json!({ "plan_id": p.id(), "idempotency_key": "key-00000001" }),
+    );
+    assert_eq!(code(&r), "version_conflict");
+    assert!(
+        r.line.contains("the plan is used up: make a new plan"),
+        "{}",
+        r.line
+    );
+    // It is used up: the same plan id is gone.
+    let r = run(
+        &mut l,
+        "agent-1",
+        &f,
+        json!({ "plan_id": p.id(), "idempotency_key": "key-00000002" }),
+    );
+    assert_eq!(code(&r), "no_such_plan");
+}
+
+/// #519: the first receipts kept for replays are bounded, oldest first, and a
+/// replay of one that was dropped is rebuilt from the journal.
+#[test]
+fn regression_519_the_first_receipts_are_capped_and_an_evicted_replay_is_rebuilt() {
+    let (mut l, _d) = lane("first-cap");
+    let f = facts();
+    let r = run(&mut l, "agent-1", &f, note_args("key-00000001", "one"));
+    assert_eq!(mws(&r)["outcome"], "applied");
+    assert_eq!(l.lane.first.len(), 1);
+    // The cap drops the oldest sequence first.
+    let any = l.lane.first.values().next().unwrap().clone();
+    let mut m: HashMap<u64, ReceiptInput> = HashMap::new();
+    for seq in 1..=5 {
+        remember_first(&mut m, seq, any.clone(), 3);
+    }
+    let mut kept: Vec<u64> = m.keys().copied().collect();
+    kept.sort_unstable();
+    assert_eq!(kept, vec![3, 4, 5]);
+    assert_eq!(MAX_FIRST_RECEIPTS, 4096);
+    // Evict the first receipt of the call above: its replay still works.
+    l.lane.first.clear();
+    let before = entries(&l);
+    let again = run(&mut l, "agent-1", &f, note_args("key-00000001", "one"));
+    assert_eq!(mws(&again)["replayed"], true, "{again:?}");
+    assert_eq!(mws(&again)["outcome"], "applied");
+    assert_eq!(entries(&l), before, "no new effect");
+    assert_eq!(l.notes().notes().len(), 1);
+}
