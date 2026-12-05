@@ -3,7 +3,7 @@
 //!
 //! ```toml
 //! [daemon]
-//! socket = "/run/sawbones/saw-bench.sock"   # default
+//! socket = "/run/sawbones/sawd.sock"   # default
 //! socket_group = "sawbones-mcp"             # a group name or a number; default: the daemon's own group
 //! socket_mode = "0660"                      # "0660" (default) or "0600"
 //! max_connections = 16                      # the whole daemon, 1 to 64
@@ -39,7 +39,7 @@ use serde::Deserialize;
 use crate::config::{ConfigError, MAX_CONFIG_BYTES};
 
 /// Where the socket is when the file says nothing.
-pub const DEFAULT_SOCKET: &str = "/run/sawbones/saw-bench.sock";
+pub const DEFAULT_SOCKET: &str = "/run/sawbones/sawd.sock";
 /// The default file mode of the socket.
 pub const DEFAULT_SOCKET_MODE: u32 = 0o660;
 /// The default most connections the daemon serves at once.
@@ -526,7 +526,7 @@ mod tests {
     fn temp_config(name: &str, text: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("saw-dc-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("saw-bench.toml");
+        let path = dir.join("saw.toml");
         std::fs::write(&path, text).unwrap();
         path
     }

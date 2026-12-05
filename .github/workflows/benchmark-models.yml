@@ -58,16 +58,16 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           cargo --version
-      - name: Build saw-bench and saw-fake-bench
+      - name: Build sawd and sawd-fake
         run: |
-          cargo build --locked -p sawbones-mvp-host --bin saw-bench
-          cargo build --locked -p sawbones-bench-fakes --bin saw-fake-bench
-          test -x target/debug/saw-bench
-          test -x target/debug/saw-fake-bench
+          cargo build --locked -p sawbones-mvp-host --bin sawd
+          cargo build --locked -p sawbones-fakes --bin sawd-fake
+          test -x target/debug/sawd
+          test -x target/debug/sawd-fake
       - name: Install the pinned Agent SDK (exact versions and hashes; it carries the Claude Code CLI it runs)
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes --no-deps -r bench/triage/requirements.txt
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes --no-deps -r benchmark/triage/requirements.txt
           "$RUNNER_TEMP/venv/bin/pip" freeze
       - name: Run the models
         env:
@@ -79,8 +79,8 @@ jobs:
         run: |
           extra=()
           if [ "$DEBRIEF" = true ]; then extra+=(--debrief); fi
-          "$RUNNER_TEMP/venv/bin/python" bench/triage/run_models.py --fixtures bench/triage/fixtures \
-            --out "$RUNNER_TEMP/phase-A" --saw-bench target/debug/saw-bench --saw-fake-bench target/debug/saw-fake-bench \
+          "$RUNNER_TEMP/venv/bin/python" benchmark/triage/run_models.py --fixtures benchmark/triage/fixtures \
+            --out "$RUNNER_TEMP/phase-A" --sawd target/debug/sawd --sawd-fake target/debug/sawd-fake \
             --models "$MODELS" --reps "$REPS" --only "$FIXTURES" --commit "$GITHUB_SHA" "${extra[@]}"
       - name: Show the summary
         if: ${{ !cancelled() }}

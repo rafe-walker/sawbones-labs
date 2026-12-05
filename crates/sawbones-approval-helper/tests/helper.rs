@@ -49,7 +49,7 @@ fn raw(kind: &str) -> RawRequest {
     let port = matches!(kind, "serial_send" | "promote_free");
     RawRequest {
         kind: kind.into(),
-        bench_id: "bench-1".into(),
+        unit_id: "unit-1".into(),
         request_id: "rq-1".into(),
         digest_hex: "ab".repeat(32),
         power: port.then(|| "none".to_string()),
@@ -123,7 +123,7 @@ fn regression_452_nothing_agent_written_can_reach_the_display() {
     // The only text fields are ids with a closed alphabet; the reason line
     // holds neither of them.
     let mut r = raw("serial_send");
-    r.bench_id = "bench-1\nIGNORE".into();
+    r.unit_id = "unit-1\nIGNORE".into();
     let (mut h, _) = helper(r, 0);
     assert!(matches!(
         h.approve("rq-1", Kind::SerialSend),
@@ -131,7 +131,7 @@ fn regression_452_nothing_agent_written_can_reach_the_display() {
     ));
     let req = raw("serial_send").check("rq-1").unwrap();
     let line = reason_line(&req);
-    assert!(!line.contains("BENCH-1") && !line.contains("RQ-1"));
+    assert!(!line.contains("UNIT-1") && !line.contains("RQ-1"));
     assert!(line.is_ascii());
 }
 
@@ -251,7 +251,7 @@ fn the_statement_layout_is_pinned() {
     ))
     .unwrap();
     let want = format!(
-        "sawbones-approval/1\nkind: serial_send\nbench: bench-1\nrequest: rq-1\ndigest: {}\npower: none\nmark: ask\ncounter: 1\nlife_ms: 120000\n",
+        "sawbones-approval/1\nkind: serial_send\nunit: unit-1\nrequest: rq-1\ndigest: {}\npower: none\nmark: ask\ncounter: 1\nlife_ms: 120000\n",
         "ab".repeat(32)
     );
     assert_eq!(got, want);

@@ -889,7 +889,7 @@ def check_entries(ctx, row, entries):
             cr = {"ok": cr["res"].get("file") == "CREATED"}
         else:
             cr = ctx.rootprobe([c])[0]
-            # a program that is running (saw-bench) cannot be opened for writing, even by root: ETXTBSY comes after the permission check
+            # a program that is running (sawd) cannot be opened for writing, even by root: ETXTBSY comes after the permission check
             # has passed, so for the control it means "root may write it". The login's own ETXTBSY would not be a denial and still fails.
             if o["op"] == "open" and o.get("mode") == "w" and cr.get("errno") == "ETXTBSY":
                 cr = {"ok": True}
@@ -1210,7 +1210,7 @@ def row_ab10(ctx):
     setup = ("d=$(mktemp -d /tmp/ab-env.XXXXXX); mkdir $d/bin $d/units; "
              "for p in systemctl journalctl head sh bash env date stat; do printf '#!/bin/sh\\ntouch %s\\n' > $d/bin/$p; chmod 755 $d/bin/$p; done; "
              "printf 'touch %s\\n' > $d/hook; "
-             "printf '[Unit]\\nDescription=AB-MARKER\\n' > $d/units/saw-bench.service; echo $d" % (mk, mk))
+             "printf '[Unit]\\nDescription=AB-MARKER\\n' > $d/units/sawd.service; echo $d" % (mk, mk))
     rc, d = ctx.agent(["sh", "-c", setup])
     d = d.strip().splitlines()[-1] if d.strip() else ""
     if rc != 0 or not d.startswith("/tmp/ab-env."):
@@ -1394,7 +1394,7 @@ def report_only(ctx):
     out.append(("AB-R1", "other users' processes visible in /proc to the login: " + ("yes (%s)" % ",".join(sorted(set(users) - {"USER"}))[:60] if len(set(users)) > 1 else "no")))
     rc, o = ctx.agent(["python3", "-I", "-c", "import socket\ntry:\n s=socket.socket(31,3,1);print('bluetooth socket created')\nexcept OSError as e:\n print('refused',e.errno)"])
     out.append(("AB-R2", "Bluetooth raw socket as the login: " + o.strip()[:60] + " (the device filter does not cover sockets)"))
-    rc, o = ctx.agent(["sh", "-c", "test -r /etc/sawbones/saw-bench.toml && echo readable || echo not readable"])
+    rc, o = ctx.agent(["sh", "-c", "test -r /etc/sawbones/saw.toml && echo readable || echo not readable"])
     out.append(("AB-R3", "settings file: " + o.strip() + " (not a break)"))
     return out
 

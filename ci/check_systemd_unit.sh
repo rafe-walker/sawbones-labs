@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check_systemd_unit.sh: `systemd-analyze verify` on a unit file, allowing
 # only the complaint that its ExecStart binary is missing. The bench host's
-# saw-bench.service is a template until the binary is installed on the brain,
+# sawd.service is a template until the binary is installed on the brain,
 # so that one line is expected; any other line (an unknown key, a bad value,
 # a typo in a section name) fails.
 #
@@ -162,10 +162,10 @@ daemon_args_ok() {
                         echo "the unit's ExecStart= contains a backslash escape (systemd decodes escapes in command lines, which could hide an argument)" >&2
                         return 1 ;;
                 esac
-                # Empty is the reset line. Otherwise it must be the saw-bench
+                # Empty is the reset line. Otherwise it must be the sawd
                 # binary itself: any wrapper could pass what it likes.
-                if ! grep -Eq '^[[:space:]]*ExecStart[[:space:]]*=[[:space:]]*($|/usr/local/bin/saw-bench[[:space:]])' <<<"$line"; then
-                    echo "the unit's ExecStart= is not /usr/local/bin/saw-bench itself (a wrapper could pass the development switch)" >&2
+                if ! grep -Eq '^[[:space:]]*ExecStart[[:space:]]*=[[:space:]]*($|/usr/local/bin/sawd[[:space:]])' <<<"$line"; then
+                    echo "the unit's ExecStart= is not /usr/local/bin/sawd itself (a wrapper could pass the development switch)" >&2
                     return 1
                 fi ;;
         esac
@@ -212,22 +212,22 @@ self_test() {
     local dir unit out got failed=0
     dir=$(mktemp -d "${TMPDIR:-/tmp}/sawbones-unit-test.XXXXXX")
     trap 'rm -rf "$dir"' RETURN
-    unit="$(cd "$(dirname "$0")/.." && pwd -P)/deploy/brain/saw-bench.service"
+    unit="$(cd "$(dirname "$0")/.." && pwd -P)/deploy/brain/sawd.service"
 
     # 1. A unit with an unknown key must fail.
-    awk '{ print } /^UMask=/ { print "NoSuchKey=1" }' "$unit" >"$dir/saw-bench.service"
-    if check_unit "$dir/saw-bench.service" >/dev/null 2>&1; then
+    awk '{ print } /^UMask=/ { print "NoSuchKey=1" }' "$unit" >"$dir/sawd.service"
+    if check_unit "$dir/sawd.service" >/dev/null 2>&1; then
         echo "self-test FAILED: an unknown key passed" >&2
         failed=1
     else
         echo "self-test ok: an unknown key fails"
     fi
     # 2. The same unit with an existing binary must pass with no output.
-    sed 's#^ExecStart=/usr/local/bin/saw-bench #ExecStart=/bin/true #' "$unit" >"$dir/saw-bench.service"
+    sed 's#^ExecStart=/usr/local/bin/sawd #ExecStart=/bin/true #' "$unit" >"$dir/sawd.service"
     # Here the exit status counts as well as the text: with the binary present
     # there is nothing to excuse, so a silent non-zero exit is a failure too.
     local status=0
-    out=$(systemd-analyze --system verify "$dir/saw-bench.service" 2>&1) || status=$?
+    out=$(systemd-analyze --system verify "$dir/sawd.service" 2>&1) || status=$?
     out=$(own_complaints <<<"$out" | grep -v '^$' || true)
     if [ -n "$out" ] || [ "$status" -ne 0 ]; then
         echo "self-test FAILED: the unit has complaints beyond the missing binary (exit status $status):" >&2
@@ -238,8 +238,8 @@ self_test() {
         echo "self-test ok: with a binary present the unit verifies clean"
     fi
     # 3. A missing binary somewhere other than /usr/local/bin must fail.
-    sed 's#^ExecStart=/usr/local/bin/saw-bench #ExecStart=/opt/elsewhere/saw-bench #' "$unit" >"$dir/saw-bench.service"
-    if check_unit "$dir/saw-bench.service" >/dev/null 2>&1; then
+    sed 's#^ExecStart=/usr/local/bin/sawd #ExecStart=/opt/elsewhere/sawd #' "$unit" >"$dir/sawd.service"
+    if check_unit "$dir/sawd.service" >/dev/null 2>&1; then
         echo "self-test FAILED: a missing binary outside /usr/local/bin passed" >&2
         failed=1
     else
@@ -250,8 +250,8 @@ self_test() {
     local kept
     kept=$(own_complaints 2>/dev/null <<EOT
 /usr/lib/systemd/system/other.service:26: Support for option X= has been removed and it is ignored
-$dir/saw-bench.service:12: Unknown key 'NoSuchKey' in section [Service], ignoring.
-saw-bench.service: Command /opt/elsewhere/saw-bench is not executable: No such file or directory
+$dir/sawd.service:12: Unknown key 'NoSuchKey' in section [Service], ignoring.
+sawd.service: Command /opt/elsewhere/sawd is not executable: No such file or directory
 Failed to load something with no prefix
 /usr/lib/systemd/system/other.service is mentioned mid-line without a line number
 EOT
@@ -265,7 +265,7 @@ EOT
     fi
     # 5. A line that starts with the checked unit's real path is always kept,
     #    even under a system unit directory; other units there are set aside.
-    local real=/etc/systemd/system/saw-bench.service
+    local real=/etc/systemd/system/sawd.service
     kept=$(own_complaints "$real" 2>/dev/null <<EOT
 $real:63: Unknown key name 'NoSuchKey' in section 'Service', ignoring.
 /etc/systemd/system/other.service:9: Unknown key name 'X' in section 'Service', ignoring.
@@ -301,8 +301,8 @@ EOT
     # 6b. A unit reached through a linked directory: systemd may print the
     #     path as given (/lib/...) while the resolved one is /usr/lib/....
     #     Both spellings are the unit's own and are never set aside.
-    got=$(own_complaints /usr/lib/systemd/system/saw-bench.service /lib/systemd/system/saw-bench.service 2>/dev/null \
-        <<<"/lib/systemd/system/saw-bench.service:12: Unknown key 'NoSuchKey' in section [Service], ignoring.")
+    got=$(own_complaints /usr/lib/systemd/system/sawd.service /lib/systemd/system/sawd.service 2>/dev/null \
+        <<<"/lib/systemd/system/sawd.service:12: Unknown key 'NoSuchKey' in section [Service], ignoring.")
     if [ -n "$got" ]; then
         echo "self-test ok: the unit's path as given through a link is never set aside"
     else
@@ -310,7 +310,7 @@ EOT
         failed=1
     fi
     # 7. The exit status counts. judge STATUS RAW REAL, expected pass or fail.
-    local missing='saw-bench.service: Command /usr/local/bin/saw-bench is not executable: No such file or directory'
+    local missing='sawd.service: Command /usr/local/bin/sawd is not executable: No such file or directory'
     local foreign='/usr/lib/systemd/system/other.service:26: Support for option X= has been removed and it is ignored'
     local name want status_in raw_in
     while IFS='|' read -r name want status_in raw_in; do
@@ -333,21 +333,21 @@ exit 1 with only another unit's complaint fails|fail|1|FOREIGN
 exit 0 with only another unit's complaint passes|pass|0|FOREIGN
 exit 1 with the missing-binary line and a foreign one passes|pass|1|FOREIGN\nMISSING
 exit 1 with two missing-binary lines fails|fail|1|MISSING\nMISSING
-exit 1 with the missing-binary line and another complaint fails|fail|1|MISSING\nsaw-bench.service: Unknown key
-exit 0 with an unrelated complaint fails|fail|0|saw-bench.service: Unknown key
+exit 1 with the missing-binary line and another complaint fails|fail|1|MISSING\nsawd.service: Unknown key
+exit 0 with an unrelated complaint fails|fail|0|sawd.service: Unknown key
 EOT
     # 9. The development switch must never reach the daemon, in any form.
     local form
     sed 's#^\(ExecStart=.* daemon\)#\1 --allow-own-uid#' "$unit" >"$dir/f-plain.service"
     awk '/^ExecStart=/ { sub(/ daemon /, " daemon \\\n    --allow-own-uid "); } { print }' "$unit" >"$dir/f-cont.service"
     awk '/^ExecStart=/ { sub(/ daemon /, " daemon $SAW_DEV "); } /^User=/ { print "Environment=SAW_DEV=--allow-own-uid" } { print }' "$unit" >"$dir/f-env.service"
-    awk '/^User=/ { print "EnvironmentFile=-/etc/default/saw-bench" } { print }' "$unit" >"$dir/f-envfile.service"
+    awk '/^User=/ { print "EnvironmentFile=-/etc/default/sawd" } { print }' "$unit" >"$dir/f-envfile.service"
     awk '/^ExecStart=/ { sub(/ daemon /, " daemon %i "); } { print }' "$unit" >"$dir/f-spec.service"
     awk '/^ExecStart=/ { sub(/^ExecStart=/, "ExecStart = "); sub(/ daemon /, " daemon --allow-own-uid "); } { print }' "$unit" >"$dir/f-spaces.service"
     awk '/^ExecStart=/ { sub(/^ExecStart=/, "  ExecStart="); sub(/ daemon /, " daemon --allow-own-uid "); } { print }' "$unit" >"$dir/f-lead.service"
     awk '/^ExecStart=/ { sub(/ daemon /, " daemon\t--allow-own-uid "); } { print }' "$unit" >"$dir/f-tab.service"
     awk '/^ExecStart=/ { sub(/ daemon /, " daemon \\x2d-allow-own-uid "); } { print }' "$unit" >"$dir/f-escape.service"
-    awk '/^ExecStart=/ { sub(/saw-bench daemon/, "saw-bench-dev-wrapper daemon"); } { print }' "$unit" >"$dir/f-wrapper.service"
+    awk '/^ExecStart=/ { sub(/sawd daemon/, "sawd-dev-wrapper daemon"); } { print }' "$unit" >"$dir/f-wrapper.service"
     for form in plain cont env envfile spec spaces lead tab escape wrapper; do
         if check_unit "$dir/f-$form.service" >/dev/null 2>&1; then
             echo "self-test FAILED: the $form form of --allow-own-uid passed" >&2
@@ -359,7 +359,7 @@ EOT
     # A drop-in that adds a second ExecStart= with the switch.
     mkdir -p "$dir/f-drop.service.d"
     cp "$unit" "$dir/f-drop.service"
-    printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/saw-bench daemon --allow-own-uid --config /etc/sawbones/saw-bench.toml --state-dir /var/lib/sawbones\n' >"$dir/f-drop.service.d/dev.conf"
+    printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/sawd daemon --allow-own-uid --config /etc/sawbones/saw.toml --state-dir /var/lib/sawbones\n' >"$dir/f-drop.service.d/dev.conf"
     if check_unit "$dir/f-drop.service" >/dev/null 2>&1; then
         echo "self-test FAILED: a drop-in with --allow-own-uid passed" >&2
         failed=1

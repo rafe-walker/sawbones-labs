@@ -10,7 +10,7 @@
 //! out and counted in a host line, so the safety fields always survive.
 //!
 //! The latch is reached through the [`Latch`] trait, so a host other than
-//! the simulated bench's supervisor (the bench MVP host, `saw-bench`) can
+//! the simulated bench's supervisor (the bench MVP host, `sawd`) can
 //! build results the same way with its own latch.
 
 use serde_json::{json, Value};

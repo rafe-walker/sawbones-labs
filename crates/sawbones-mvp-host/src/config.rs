@@ -16,14 +16,14 @@
 //! carry its serial number.
 //!
 //! ```toml
-//! bench_id = "bench-1"     # optional; names this bench in the signed text (the daemon's --bench-id must match)
+//! unit_id = "bench-1"     # optional; names this bench in the signed text (the daemon's --unit-id must match)
 //! config_serial = 1        # optional, default 0; rises with every signed change (never lower than the last accepted)
 //!
 //! [host]
 //! poll_ms = 1000           # default poll period, 50 to 3600000
 //! history = 64             # readings kept per channel, 1 to 1024
 //! allow_stimulus = false   # decision #311: meter changes that drive a test current
-//! bench_max_volts = "12"   # volt readings above this are flagged as exceptions
+//! max_volts = "12"   # volt readings above this are flagged as exceptions
 //! usb_sys_root = "/sys"    # where the USB inventory is read
 //! time_source = "real_time_clock"   # what the host clock is disciplined by; default unknown
 //! heartbeat_s = 60         # the outbox writes an unchanged value at least this often
@@ -443,7 +443,7 @@ fn invalid(message: impl Into<String>) -> ConfigError {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFile {
-    bench_id: Option<String>,
+    unit_id: Option<String>,
     config_serial: Option<u64>,
     #[serde(default)]
     host: RawHost,
@@ -453,9 +453,9 @@ struct RawFile {
     pair: Vec<RawPair>,
     #[serde(default)]
     node: Vec<RawNode>,
-    // The daemon's sections. `saw-bench --config` on stdio (the single-process
+    // The daemon's sections. `sawd --config` on stdio (the single-process
     // development mode) does not use them and ignores their contents;
-    // `crate::daemon_config` parses them strictly for `saw-bench daemon`.
+    // `crate::daemon_config` parses them strictly for `sawd daemon`.
     #[serde(default)]
     #[allow(dead_code)]
     daemon: Option<toml::Value>,
@@ -470,7 +470,7 @@ struct RawHost {
     poll_ms: Option<u64>,
     history: Option<usize>,
     allow_stimulus: Option<bool>,
-    bench_max_volts: Option<String>,
+    max_volts: Option<String>,
     usb_sys_root: Option<String>,
     time_source: Option<TimeSourceName>,
     heartbeat_s: Option<u64>,
@@ -732,8 +732,8 @@ pub struct PairConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// The bench this configuration is signed for, if the file names one.
-    /// A signature counts only on the daemon whose `--bench-id` is this (#497).
-    pub bench_id: Option<Ident>,
+    /// A signature counts only on the daemon whose `--unit-id` is this (#497).
+    pub unit_id: Option<Ident>,
     /// The configuration's serial: a signature counts only if this is not
     /// lower than the highest serial the daemon accepted before (#497).
     pub config_serial: u64,
@@ -750,7 +750,7 @@ pub struct Config {
     /// probes are. To be revisited when the bench has a physical press.
     pub allow_stimulus: bool,
     /// The bench's voltage limit, exact decimal text in volts.
-    pub bench_max_volts: DecimalValue,
+    pub max_volts: DecimalValue,
     /// The `/sys` root the USB inventory is read under.
     pub usb_sys_root: PathBuf,
     /// What the host clock is disciplined by, as the operator states it.
@@ -894,7 +894,7 @@ fn instrument_id(text: &str) -> Result<Ident, ConfigError> {
 
 /// A bench id: the same characters as an instrument id, and not the word
 /// `none`, which the canonical text uses for a missing one.
-fn bench_id(text: &str) -> Result<Ident, ConfigError> {
+fn unit_id(text: &str) -> Result<Ident, ConfigError> {
     let ok = !text.is_empty()
         && text != "none"
         && text.len() <= MAX_ID_BYTES
@@ -904,7 +904,7 @@ fn bench_id(text: &str) -> Result<Ident, ConfigError> {
     match Ident::new(text) {
         Ok(id) if ok => Ok(id),
         _ => Err(invalid(format!(
-            "bench_id must be 1 to {MAX_ID_BYTES} bytes of letters, digits, '_', '-' or '.', and not \"none\""
+            "unit_id must be 1 to {MAX_ID_BYTES} bytes of letters, digits, '_', '-' or '.', and not \"none\""
         ))),
     }
 }
@@ -1331,15 +1331,15 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
     if !(1..=MAX_HISTORY).contains(&history) {
         return Err(invalid(format!("host: history must be 1 to {MAX_HISTORY}")));
     }
-    let bench_max_volts = DecimalValue::parse(
+    let max_volts = DecimalValue::parse(
         raw.host
-            .bench_max_volts
+            .max_volts
             .as_deref()
             .unwrap_or(DEFAULT_BENCH_MAX_VOLTS),
     )
     .ok()
     .filter(|v| v.as_f64() > 0.0)
-    .ok_or_else(|| invalid("host: bench_max_volts must be a positive decimal number"))?;
+    .ok_or_else(|| invalid("host: max_volts must be a positive decimal number"))?;
     let usb_sys_root = path(
         raw.host.usb_sys_root.as_deref().unwrap_or("/sys"),
         "host: usb_sys_root",
@@ -1478,16 +1478,16 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
         TimeSourceName::NetworkTime => sawbones_instrument::TimeSource::NetworkTime,
         TimeSourceName::Gnss => sawbones_instrument::TimeSource::Gnss,
     };
-    let bench_id = raw.bench_id.as_deref().map(bench_id).transpose()?;
+    let unit_id = raw.unit_id.as_deref().map(unit_id).transpose()?;
     Ok(Config {
-        bench_id,
+        unit_id,
         config_serial: raw.config_serial.unwrap_or(0),
         poll_ms,
         time_source,
         heartbeat_s,
         history,
         allow_stimulus: raw.host.allow_stimulus.unwrap_or(false),
-        bench_max_volts,
+        max_volts,
         usb_sys_root,
         instruments,
         pairs,
@@ -1506,7 +1506,7 @@ mod tests {
 poll_ms = 500
 history = 8
 allow_stimulus = false
-bench_max_volts = "12"
+max_volts = "12"
 usb_sys_root = "/sys"
 
 [[instrument]]
@@ -1558,7 +1558,7 @@ max_skew_ms = 2000
     fn a_good_file_parses_with_defaults_filled_in() {
         let c = parse(GOOD).unwrap();
         assert_eq!((c.poll_ms, c.history, c.allow_stimulus), (500, 8, false));
-        assert_eq!(c.bench_max_volts.text(), "12");
+        assert_eq!(c.max_volts.text(), "12");
         assert_eq!(c.instruments.len(), 5);
         assert_eq!(
             c.instruments[0].endpoint,
@@ -1627,7 +1627,7 @@ max_skew_ms = 2000
         assert_eq!(c.poll_ms, DEFAULT_POLL_MS);
         assert_eq!(c.history, DEFAULT_HISTORY);
         assert!(!c.allow_stimulus);
-        assert_eq!(c.bench_max_volts.text(), DEFAULT_BENCH_MAX_VOLTS);
+        assert_eq!(c.max_volts.text(), DEFAULT_BENCH_MAX_VOLTS);
         assert!(c.instruments.is_empty() && c.pairs.is_empty());
     }
 
@@ -1677,8 +1677,7 @@ max_skew_ms = 2000
         assert!(message("[host]\nhistory = 1025").contains("history"));
         for bad in ["0", "-1", "twelve", "1e400", ""] {
             assert!(
-                message(&format!("[host]\nbench_max_volts = \"{bad}\""))
-                    .contains("bench_max_volts"),
+                message(&format!("[host]\nmax_volts = \"{bad}\"")).contains("max_volts"),
                 "{bad}"
             );
         }
@@ -2014,7 +2013,7 @@ max_skew_ms = 2000
             std::env::temp_dir().join(format!("sawbones-mvp-host-config-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("saw-bench.toml");
+        let file = dir.join("saw.toml");
         std::fs::write(&file, GOOD).unwrap();
         assert_eq!(load(&file).unwrap().instruments.len(), 5);
         assert!(matches!(
@@ -2241,24 +2240,24 @@ max_skew_ms = 2000
     #[test]
     fn regression_497_bench_id_and_serial_are_in_the_canonical_text() {
         let c = parse(CANON_A).unwrap();
-        assert!(c.bench_id.is_none());
+        assert!(c.unit_id.is_none());
         assert_eq!(c.config_serial, 0);
         let t = crate::canonical::canonical(&c);
-        assert!(t.starts_with("sawbones-config canonical v2\nbench_id none\nconfig_serial 0\n"));
-        let set = format!("bench_id = \"bench-1\"\nconfig_serial = 7\n{CANON_A}");
+        assert!(t.starts_with("sawbones-config canonical v3\nunit_id none\nconfig_serial 0\n"));
+        let set = format!("unit_id = \"bench-1\"\nconfig_serial = 7\n{CANON_A}");
         let c = parse(&set).unwrap();
-        assert_eq!(c.bench_id.as_ref().unwrap().as_str(), "bench-1");
+        assert_eq!(c.unit_id.as_ref().unwrap().as_str(), "bench-1");
         assert_eq!(c.config_serial, 7);
         let t = crate::canonical::canonical(&c);
-        assert!(t.starts_with("sawbones-config canonical v2\nbench_id bench-1\nconfig_serial 7\n"));
+        assert!(t.starts_with("sawbones-config canonical v3\nunit_id bench-1\nconfig_serial 7\n"));
         for bad in [
-            "bench_id = \"\"",
-            "bench_id = \"none\"",
-            "bench_id = \"a b\"",
-            "bench_id = \"a/b\"",
+            "unit_id = \"\"",
+            "unit_id = \"none\"",
+            "unit_id = \"a b\"",
+            "unit_id = \"a/b\"",
         ] {
             let m = message(&format!("{bad}\n{CANON_A}"));
-            assert!(m.contains("bench_id must be"), "{bad}: {m}");
+            assert!(m.contains("unit_id must be"), "{bad}: {m}");
         }
         assert_eq!(
             err(&format!("config_serial = -1\n{CANON_A}")),
@@ -2392,7 +2391,7 @@ poll_ms = 500
         );
         assert_eq!(ta, tb);
         assert_eq!(a.digest, b.digest);
-        assert!(ta.starts_with("sawbones-config canonical v2\n"));
+        assert!(ta.starts_with("sawbones-config canonical v3\n"));
         assert!(ta.ends_with('\n'));
     }
 
@@ -2420,7 +2419,7 @@ poll_ms = 500
                 "port = \"/dev/ttyUSB1\"",
                 "port = \"/dev/ttyUSB1\"\npower = \"none\"\npower_declared = \"2026-12-08\"",
             ),
-            ("[host]", "bench_id = \"bench-1\"\n[host]"),
+            ("[host]", "unit_id = \"bench-1\"\n[host]"),
             ("[host]", "config_serial = 1\n[host]"),
             ("[host]", "[host]\nallow_stimulus = true"),
         ];
