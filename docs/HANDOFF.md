@@ -67,11 +67,11 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
    - the owner-signed configuration with port marks and power flags (#445, PR #466), and its security fixes: the trust anchor comes from the daemon's start arguments, signatures are bound to a bench id and a rising serial, power flags have an undeclared state, and `read` reports the real signature state (#496, #497, #498, #502, PR #508; hardening follow-ups in #468 and #510). Existing signatures were invalidated once, before the owner signed a real bench config;
    - the intent journal (#446), idempotency keys (#447), the journal's consistency checks and file lock (#499) and what receipts need from it (#500);
    - `plan` (#448, PR #488) and its audit gaps (#501, PR #517; follow-ups in #489);
-   - the fault-injecting simulator (#453) and the write checker (#454).
+   - the fault-injecting simulator (#453) and the write checker (#454). The library side of the approval helper (#452, PR #522): kinds with one key and namespace each, the fixed prompt, the request fetched from the daemon, 120 s, the per-kind counter. Still open under #452: the Mac signing backend and the proof on the owner's Mac (#529), and the brain-side verifier (#528).
 
    Next, in order:
    1. `invoke_safe` (#449, PR #518), the first tool that changes anything on the bench (notes and holds only).
-   2. `operator.request` (#450).
+   2. `operator.request` (#450): built (probe placement, moved-into-band rule, `[[node]]` in the signed configuration, the job store and the label for hand-held sources). Follow-ups: the label on `read` and `wait_for` lines, `rd-N` for the completing reading, the lead-jack line, and `job-N` in `explain`.
    3. Capture stop and mark conditions (#451); then time marks on charts (#469) and `job-N` handles (#406).
    4. The approval helper proven on the owner's Mac (#452).
    5. Phase B hardening that must land before phase C makes a signed mark sendable: journal rollback edges (#473, #474, #475) and phase C entry kinds (#507).
