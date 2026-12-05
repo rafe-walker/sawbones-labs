@@ -32,6 +32,8 @@ pub struct Problem {
     pub at: String,
     /// The typed refusal code from the closed vocabulary.
     pub code: String,
+    /// What is wrong, host-written ("T-2 is at v:3 but you sent v:1").
+    pub message: String,
     /// What would fix it, host-written.
     pub fix: String,
 }
@@ -56,6 +58,10 @@ pub trait Staged {
     fn state(&self, target: &str) -> StagedState;
     /// Whether a batch-local handle was bound by an earlier step.
     fn has_handle(&self, handle: &str) -> bool;
+    /// Every target (real id or handle) an earlier step touched, so a domain
+    /// can enumerate them (for example to find the ids earlier creates took)
+    /// instead of probing.
+    fn targets(&self) -> Vec<String>;
 }
 
 /// A simple [`Staged`] the engine keeps while it walks a plan.
@@ -82,6 +88,10 @@ impl Staged for StagedMap {
 
     fn has_handle(&self, handle: &str) -> bool {
         crate::step::is_handle(handle) && self.states.contains_key(handle)
+    }
+
+    fn targets(&self) -> Vec<String> {
+        self.states.keys().cloned().collect()
     }
 }
 
@@ -135,10 +145,18 @@ pub struct Applied {
 /// journal writes these records as the effect itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prepared {
-    /// As in [`Applied`]; for a created item the domain chooses the id.
+    /// As in [`Applied`]; for a created item the domain chooses the id. If
+    /// another writer takes that id before the append, the journal refuses
+    /// the batch with [`crate::journal::JournalError::IdTaken`] and the
+    /// engine prepares the whole batch again, once.
     pub target: Option<String>,
     /// The target's state before, after the earlier steps of the batch.
     pub before: Option<Value>,
+    /// The target's state after this step (`None` if it is gone). The engine
+    /// records it in the staged view under the target (and the step's
+    /// handle), as it does for [`Check::WouldApply`]'s `after`, so later
+    /// steps of the batch see it.
+    pub after: Option<Value>,
     /// The version it will have once written, if the domain knows it now.
     /// `None` when the store mints it inside the append; the journal then
     /// returns it in [`crate::journal::AtomicResult`].
@@ -167,6 +185,16 @@ pub struct Vocabulary {
     pub kinds: Vec<String>,
 }
 
+/// What [`Domain::validate_batch`] found in the whole list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BatchCheck {
+    /// Problems that refuse the plan, with their step locations.
+    pub problems: Vec<Problem>,
+    /// Host-written warnings that only exist once the whole list is known
+    /// (a likely duplicate between two creates, say).
+    pub warnings: Vec<String>,
+}
+
 /// The host's side of the engine.
 pub trait Domain {
     /// The vocabulary served.
@@ -180,9 +208,9 @@ pub trait Domain {
     fn validate(&self, ctx: &Ctx<'_>, index: usize, step: &Step, staged: &dyn Staged) -> Check;
 
     /// Checks the whole list once every step passed. Default: nothing.
-    fn validate_batch(&self, ctx: &Ctx<'_>, steps: &[Step], staged: &dyn Staged) -> Vec<Problem> {
+    fn validate_batch(&self, ctx: &Ctx<'_>, steps: &[Step], staged: &dyn Staged) -> BatchCheck {
         let _ = (ctx, steps, staged);
-        Vec::new()
+        BatchCheck::default()
     }
 
     /// Whether the step only tightens (stop, off, cancel, restore). Such a
@@ -190,8 +218,15 @@ pub trait Domain {
     fn only_tightens(&self, step: &Step) -> bool;
 
     /// Applies one step (ordered journal mode). Called after the intent is
-    /// written and the step's reads and fence were checked again.
-    fn apply(&mut self, ctx: &Ctx<'_>, step: &Resolved) -> Result<Applied, Problem>;
+    /// written and the step's reads and fence were checked again. Default:
+    /// refused, for domains that only run with an atomic journal.
+    fn apply(&mut self, ctx: &Ctx<'_>, step: &Resolved) -> Result<Applied, Problem> {
+        let _ = ctx;
+        Err(not_supported(
+            step.index,
+            "this domain runs with an atomic journal only",
+        ))
+    }
 
     /// Prepares one step's effect without applying it (atomic journal mode).
     /// `staged` holds the prepared effects of the earlier steps, so a batch
@@ -205,20 +240,36 @@ pub trait Domain {
         staged: &dyn Staged,
     ) -> Result<Prepared, Problem> {
         let _ = (ctx, staged);
-        Err(Problem {
-            step: Some(step.index),
-            at: String::new(),
-            code: "not_supported".into(),
-            fix: "this domain runs with an ordered journal only".into(),
-        })
+        Err(not_supported(
+            step.index,
+            "this domain runs with an ordered journal only",
+        ))
     }
 
-    /// The step that would undo `step`, given the target's state before it.
-    /// Default: none. The engine builds a reverse plan from these, which then
-    /// goes through plan and commit like any other.
-    fn inverse(&self, step: &Step, before: Option<&Value>) -> Option<Step> {
-        let _ = (step, before);
+    /// The step that would undo `step`, given the target's state before it
+    /// and the version `step` left behind (from the receipt, including a
+    /// version the store minted in the append). The domain sets `if_version`
+    /// on the reverse step from `after_version`. Default: none. The engine
+    /// builds a reverse plan from these, which then goes through plan and
+    /// commit like any other.
+    fn inverse(
+        &self,
+        step: &Step,
+        before: Option<&Value>,
+        after_version: Option<&Version>,
+    ) -> Option<Step> {
+        let _ = (step, before, after_version);
         None
+    }
+}
+
+fn not_supported(index: usize, why: &str) -> Problem {
+    Problem {
+        step: Some(index),
+        at: String::new(),
+        code: "not_supported".into(),
+        message: why.into(),
+        fix: "use a journal in the mode this domain supports".into(),
     }
 }
 
@@ -254,6 +305,7 @@ mod tests {
         s.record("$e1", Some(serde_json::json!({"title": "Epic"})));
         s.record("T-9", None);
         assert!(s.has_handle("$e1"));
+        assert_eq!(s.targets(), vec!["$e1".to_string(), "T-9".to_string()]);
         assert!(!s.has_handle("T-9"));
         assert!(matches!(s.state("$e1"), StagedState::Present(_)));
         assert_eq!(s.state("T-9"), StagedState::Gone);

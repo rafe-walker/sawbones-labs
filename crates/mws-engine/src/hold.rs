@@ -24,7 +24,10 @@ pub struct Hold {
     pub id: String,
     /// What is held.
     pub target: String,
-    /// Who holds it (scope: agent and session).
+    /// Who holds it (scope: agent and session). `holder.assurance` is only
+    /// reliable on the value [`HoldStore::acquire`] returned: a persistent
+    /// store may not keep it, so the engine never decides anything on a
+    /// stored hold's assurance.
     pub holder: Principal,
     /// Its fence.
     pub fence: Fence,
@@ -49,6 +52,10 @@ pub enum HoldRefusal {
     BadTtl,
     /// No such hold, or not the caller's.
     NoSuchHold,
+    /// The target does not exist or cannot be held.
+    NoSuchTarget,
+    /// The hold store could not be read or written.
+    Unavailable(String),
 }
 
 /// Where holds live.

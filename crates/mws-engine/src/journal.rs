@@ -159,6 +159,22 @@ pub enum JournalError {
     },
     /// The call does not fit this journal's mode.
     WrongMode,
+    /// The outcome is not known: the append was handed to the store and the
+    /// store failed before it could say whether it is durable. Never retried
+    /// automatically; after a restart the caller settles it by looking up the
+    /// idempotency key.
+    Unknown(String),
+    /// The batch is refused as malformed (an effect record the journal
+    /// cannot parse or apply: a host bug, not an outage). Nothing was
+    /// written.
+    Invalid(String),
+    /// A to-be-created id the domain chose in `prepare` was taken by another
+    /// writer before the append. Nothing was written; the engine prepares
+    /// the batch again, once.
+    IdTaken {
+        /// The id that was taken.
+        target: String,
+    },
 }
 
 /// A hash-chained, single-writer journal.
@@ -185,6 +201,8 @@ pub trait Journal {
 
     /// Up to `limit` records from `from` on, in order, to rebuild the
     /// idempotency index after a restart. The caller pages by asking again
-    /// from the last sequence plus one; an empty result is the end.
+    /// from the last sequence plus one; an empty result is the end. Sequence
+    /// numbers rise but need not be contiguous or start at 1 (a ledger may
+    /// share its numbering with other records).
     fn records(&self, from: Seq, limit: usize) -> Result<Vec<Record>, JournalError>;
 }

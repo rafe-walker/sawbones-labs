@@ -32,6 +32,7 @@
 //! so that other projects can pin a commit or tag with a git dependency.
 
 pub mod config;
+pub mod conformance;
 pub mod domain;
 pub mod hold;
 pub mod journal;
