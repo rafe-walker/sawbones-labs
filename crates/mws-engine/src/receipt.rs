@@ -342,6 +342,10 @@ pub struct ReceiptInput {
     /// Batch-local handles and the real ids they became (handle to id);
     /// written under `handles` when not empty.
     pub handles: BTreeMap<String, String>,
+    /// Who wrote it: written as `principal` with the agent and the session
+    /// (the session is recorded even though idempotency keys are scoped to
+    /// the agent alone).
+    pub principal: crate::principal::Principal,
     /// A host extension, written as a sibling of `mws` at the top level
     /// (S.A.W. passes `("saw", {...})`). The key must not be `mws`.
     pub ext: Option<(String, Value)>,
@@ -518,6 +522,7 @@ impl Receipt {
         if !i.handles.is_empty() {
             mws.insert("handles".into(), json!(i.handles));
         }
+        mws.insert("principal".into(), json!(i.principal));
         let mut out = Map::new();
         out.insert("mws".into(), Value::Object(mws));
         if let Some((key, value)) = &i.ext {
@@ -683,6 +688,11 @@ mod tests {
                 sha256: "5d1c".into(),
             }),
             handles: BTreeMap::new(),
+            principal: crate::principal::Principal {
+                agent: "claude-main".into(),
+                session: "s1".into(),
+                assurance: crate::principal::Assurance::SelfAsserted,
+            },
             ext: None,
         }
     }
@@ -916,6 +926,7 @@ mod tests {
         assert_eq!(j["mws"]["items"][1]["before"]["status"], "open");
         assert_eq!(j["mws"]["items"][1]["version"], "7");
         assert_eq!(j["mws"]["handles"]["$e1"], "T-100");
+        assert_eq!(j["mws"]["principal"]["session"], "s1");
         assert_eq!(j["mws"]["values"][0]["to"], "done");
         assert_eq!(j["mws"]["changed"][0], "/items/T-100");
     }
