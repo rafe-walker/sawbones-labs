@@ -4459,7 +4459,12 @@
                       "timeout_out_of_range",
                       "bad_decimal",
                       "unknown_source",
-                      "cursor_not_built"
+                      "cursor_not_built",
+                      "invalid_band",
+                      "no_such_node",
+                      "source_not_on_node",
+                      "band_reaches_noise",
+                      "not_permitted"
                     ],
                     "type": "string"
                   },
@@ -4495,7 +4500,12 @@
                       "timeout_within_cap",
                       "value_is_decimal_string",
                       "source_is_waitable",
-                      "cursor_is_built"
+                      "cursor_is_built",
+                      "band_has_two_sides",
+                      "target_is_a_node",
+                      "source_is_the_nodes",
+                      "band_clears_noise_floor",
+                      "meter_on_measuring_function"
                     ],
                     "type": "string"
                   },
@@ -4531,7 +4541,12 @@
                       "timeout_outside_cap",
                       "value_not_decimal_string",
                       "source_not_waitable",
-                      "cursor_not_in_build"
+                      "cursor_not_in_build",
+                      "band_has_no_two_sides",
+                      "target_not_a_node",
+                      "source_not_the_nodes",
+                      "band_reaches_noise_floor",
+                      "stimulus_function_possible"
                     ],
                     "type": "string"
                   },
