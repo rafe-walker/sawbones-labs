@@ -5957,7 +5957,6 @@ mod tests {
                         .collect(),
                 }
             }
-            // `at` is the position after `n` repeats.
             fn rep(
                 atom: &Atom,
                 (lo, hi): (usize, usize),
@@ -6005,7 +6004,9 @@ mod tests {
                 "{at}: {value} is not in {allowed:?}"
             );
         }
-        if let Some(min) = schema["minimum"].as_i64() {
+        // A nullable integer (`["integer", "null"]`) may be null: the
+        // minimum applies to numbers only.
+        if let (Some(min), true) = (schema["minimum"].as_i64(), value.is_number()) {
             let n = value
                 .as_i64()
                 .unwrap_or_else(|| panic!("{at}: {value} is not an integer"));
@@ -6013,8 +6014,8 @@ mod tests {
         }
         if types.contains(&"integer") && value.is_number() {
             assert!(
-                value.as_i64().is_some_and(|n| n >= 0),
-                "{at}: {value} is not a non-negative integer"
+                value.as_i64().is_some() || value.as_u64().is_some(),
+                "{at}: {value} is not an integer"
             );
         }
         if let (Some(pattern), Some(text)) = (schema["pattern"].as_str(), value.as_str()) {
