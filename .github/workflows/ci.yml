@@ -473,11 +473,29 @@ jobs:
           retention-days: 30
 
   install-to-working:
-    name: "install to working (aarch64, real systemd unit, MCP session)"
+    name: "install to working (aarch64, real systemd unit, MCP session): ${{ matrix.leg }}"
     needs: [changes, arm64]
     if: ${{ needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    # The legs run in parallel, each on its own clean runner (#565). Most of the
+    # old single job's 23 minutes was the three-doors checks waiting on real
+    # timers and on saw-ctl's whole-machine tripwire manifest, so those checks
+    # are split across legs. Together the legs run exactly the same checks.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: install and MCP session
+            args: --no-doors
+          - leg: doors 1, 2, saw-ctl, boot unit
+            args: --doors=aa_check_login_limits,aa_check_ssh_limits,aa_check_device_filter,aa_check_side_doors,aa_check_saw_ctl,aa_check_boot_unit
+          - leg: door 3 root window
+            args: --doors=aa_check_root_window_refusals,aa_check_root_window
+          - leg: door 3 one-minute timer
+            args: --doors=aa_check_window_timer
+          - leg: door 3 stuck command
+            args: --doors=aa_check_lock_hold
     # Slow: skipped on draft pull requests; runs when the PR is ready and on main.
     # The free arm64 runner: the brain's CPU family. It is a stand-in for the
     # brain, not the brain: see the limits in the summary.
@@ -502,11 +520,16 @@ jobs:
       - name: Install it as the runbook says, start the real unit, connect, restart, break it, clean up
         env:
           INSTALL_SUMMARY: ${{ runner.temp }}/install-to-working.md
-        run: ci/install_to_working.sh "$RUNNER_TEMP/bins/saw-bench"
+          LEG_ARGS: ${{ matrix.args }}
+        run: ci/install_to_working.sh "$LEG_ARGS" "$RUNNER_TEMP/bins/saw-bench"
       - name: Summary
         if: ${{ !cancelled() }}
+        env:
+          LEG: ${{ matrix.leg }}
         run: |
           {
+            echo "## Leg: $LEG"
+            echo
             echo "## Install to working: the sudo commands of \`deploy/brain/README.md\` steps 4 and 6, run as written"
             echo
             echo "The job follows \`deploy/brain/README.md\` (the bring-up runbook points to its step 6 for the service install). It runs only the README's \`sudo\` lines; it does not run \`./arrival-checks.sh\`."

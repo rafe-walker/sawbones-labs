@@ -406,6 +406,24 @@ def regression_565_reuse_cannot_skip_arm64_or_the_install_test():
     assert any("`if:" in e for e in check_text("x.yml", text))
 
 
+def regression_568_install_legs_run_every_door_check_exactly_once():
+    root = Path(__file__).resolve().parent.parent
+    doc = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
+    legs = doc["jobs"]["install-to-working"]["strategy"]["matrix"]["include"]
+    args = [leg["args"] for leg in legs]
+    assert args.count("--no-doors") == 1, "exactly one leg runs steps 0 to 7"
+    got = []
+    for a in args:
+        if a != "--no-doors":
+            assert a.startswith("--doors="), a
+            got += a[len("--doors="):].split(",")
+    src = (root / "ci/agent_access_checks.sh").read_text()
+    m = re.search(r'local step all="([^"]+)"', src)
+    assert m, "aa_all lists its checks in `all`"
+    assert sorted(got) == sorted(m.group(1).split()), (sorted(got), sorted(m.group(1).split()))
+    assert len(got) == len(set(got)), "a door check is in two legs"
+
+
 NEXTEST = "[profile.ci]\nretries = 0\nfail-fast = false\n"
 
 
@@ -437,7 +455,7 @@ def regression_482_the_real_nextest_config_has_no_retries():
 
 
 def self_test():
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith(("regression_463_", "regression_484_", "regression_483_", "regression_482_", "regression_565_"))]
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith(("regression_463_", "regression_484_", "regression_483_", "regression_482_", "regression_565_", "regression_568_"))]
     for name, func in tests:
         func()
         print(f"ok {name}")

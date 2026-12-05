@@ -1194,8 +1194,9 @@ SH
     local boot_marker0 boot_t0
     boot_marker0=$(S sed -n 's/^closed_unix=//p' "$SAW_RESIGN_MARKER" 2>/dev/null)
     boot_t0=$(S date +%s)
-    # simulate a stale window left by a crash or a reboot, as root, and start the unit
-    S bash -c "mkdir -p /run/sawbones && printf 'closes_unix=1700000000\nrequest=%s\n' $(printf 'd%.0s' $(seq 1 64)) >$SAW_FLAG && printf '# stale\nsawagent ALL=(ALL:ALL) NOPASSWD: ALL\n' >$SAW_WINDOW_SUDOERS && chmod 0440 $SAW_WINDOW_SUDOERS"
+    # simulate a stale window left by a crash or a reboot, as root, and start the unit. The rule's directory is made here
+    # (saw-ctl makes it at the first maint-open, 0700 root): this section can run on a machine that never opened a window (#568).
+    S bash -c "mkdir -p /run/sawbones && install -d -m 0700 -o root -g root $(dirname "$SAW_WINDOW_SUDOERS") && printf 'closes_unix=1700000000\nrequest=%s\n' $(printf 'd%.0s' $(seq 1 64)) >$SAW_FLAG && printf '# stale\nsawagent ALL=(ALL:ALL) NOPASSWD: ALL\n' >$SAW_WINDOW_SUDOERS && chmod 0440 $SAW_WINDOW_SUDOERS"
     aa_t "control: a stale window is in place (rule and flag)" "" aa_window_is_open
     aa_t "control: with the stale rule in place the agent has root (so the unit has something to remove)" "" aa_root_works
     S systemctl restart saw-maint-boot.service # a restart runs the unit again, as a (soft) reboot does
@@ -1314,9 +1315,15 @@ aa_all() {
     aa_install_kit || { aa_finish; return 1; }
     AA_UID=$(id -u "$SAW_AGENT_USER")
     aa_budget_start
-    local step
-    for step in aa_check_login_limits aa_check_ssh_limits aa_check_device_filter aa_check_side_doors aa_check_saw_ctl \
-        aa_check_root_window_refusals aa_check_root_window aa_check_window_timer aa_check_lock_hold aa_check_boot_unit; do
+    local step all="aa_check_login_limits aa_check_ssh_limits aa_check_device_filter aa_check_side_doors aa_check_saw_ctl aa_check_root_window_refusals aa_check_root_window aa_check_window_timer aa_check_lock_hold aa_check_boot_unit"
+    # AA_STEPS (#565): a space-separated subset, so the checks can run as parallel jobs. Empty means all. An unknown name fails.
+    if [ -n "${AA_STEPS:-}" ]; then
+        for step in $AA_STEPS; do
+            case " $all " in *" $step "*) ;; *) aa_fail "AA_STEPS names an unknown check: $step"; aa_finish; return 1 ;; esac
+        done
+    fi
+    for step in $all; do
+        [ -z "${AA_STEPS:-}" ] || case " $AA_STEPS " in *" $step "*) ;; *) continue ;; esac
         "$step"
         if [ "$AA_ABORT" = 1 ]; then
             aa_info "stopped in $step: the time budget is spent; the job's cleanup removes the kit"
