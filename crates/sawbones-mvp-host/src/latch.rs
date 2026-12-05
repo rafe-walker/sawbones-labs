@@ -113,15 +113,25 @@ impl Latch for HostLatch {
     }
 
     fn latch_line(&self) -> String {
-        let by = match self.tripped {
-            Tripped::HostStart => "host start".to_owned(),
-            Tripped::Carried => {
-                "outside content read before the daemon's last restart (carried over)".to_owned()
-            }
-            Tripped::Input { origin, turn } => format!("{} in turn {turn}", origin_name(origin)),
+        // `turn` is the turn of the most recent trip: a later outside text
+        // overwrites it, so the line says "most recently" (#559).
+        let (by, why) = match self.tripped {
+            Tripped::HostStart => (
+                "at host start".to_owned(),
+                "every latch starts tripped, so an action added later inherits a tripped latch, and no outside text has reached you since; ",
+            ),
+            Tripped::Carried => (
+                "by outside content read before the daemon's last restart (carried over)"
+                    .to_owned(),
+                "",
+            ),
+            Tripped::Input { origin, turn } => (
+                format!("by {}, most recently in turn {turn}", origin_name(origin)),
+                "",
+            ),
         };
         format!(
-            "latch: tripped by {by}; the bench MVP has no actions, so nothing waits on it, and nothing here clears it"
+            "latch: tripped {by}; {why}the bench MVP has no actions, so nothing waits on it, and nothing here clears it"
         )
     }
 
@@ -428,11 +438,35 @@ impl PrincipalLatches {
 mod tests {
     use super::*;
 
+    /// #559: the turn in the line is that of the latest trip (a later outside
+    /// text overwrites it), so the line says "last"; the host-start line says
+    /// why the latch starts tripped.
+    #[test]
+    fn regression_559_the_latch_line_says_last_tripped_and_explains_host_start() {
+        let mut l = HostLatch::new();
+        let line = l.latch_line();
+        assert!(
+            line.starts_with("latch: tripped at host start; every latch starts tripped"),
+            "{line}"
+        );
+        assert!(line.contains("nothing here clears it"), "{line}");
+        l.begin_turn();
+        l.taint(Origin::Device);
+        l.end_turn();
+        l.begin_turn();
+        l.taint(Origin::Device);
+        let line = l.latch_line();
+        assert!(
+            line.starts_with("latch: tripped by device input, most recently in turn 2;"),
+            "{line}"
+        );
+    }
+
     #[test]
     fn starts_tripped_and_names_the_turn_that_tripped_it() {
         let mut l = HostLatch::new();
         assert_eq!(l.tripped(), Tripped::HostStart);
-        assert!(l.latch_line().starts_with("latch: tripped by host start;"));
+        assert!(l.latch_line().starts_with("latch: tripped at host start;"));
         assert_eq!(l.begin_turn(), 1);
         assert_eq!(l.open_turn(), Some(1));
         l.end_turn();
@@ -447,7 +481,7 @@ mod tests {
         );
         assert!(l
             .latch_line()
-            .starts_with("latch: tripped by device input in turn 2;"));
+            .starts_with("latch: tripped by device input, most recently in turn 2;"));
         l.end_turn();
         assert_eq!(l.open_turn(), None);
         // A later turn without outside content leaves the record as it was.

@@ -48,6 +48,12 @@ fn wait_for(what: &str, mut done: impl FnMut() -> Result<(), String>) {
 /// readings of both must reach the measured tier. Before the fix every check
 /// came back "not comparable" because the tick's `now` was older than the
 /// readings it served.
+/// The measured tier as the text half writes it: `measured` from signed
+/// configuration, `measured-unsigned` from unsigned (#555).
+fn is_measured(tier: &str) -> bool {
+    tier == "measured" || tier == "measured-unsigned"
+}
+
 #[test]
 fn regression_346_two_agreeing_instruments_earn_measured_on_the_real_clock() {
     let mut r = Rig::start(200);
@@ -89,7 +95,7 @@ fn regression_346_two_agreeing_instruments_earn_measured_on_the_real_clock() {
         let p = r.read("usbpower");
         let (a, b) = (m.line("meter/primary"), p.line("usbpower/vbus"));
         match (a, b) {
-            (Some(a), Some(b)) if a.tier == "measured" && b.tier == "measured" => Ok(()),
+            (Some(a), Some(b)) if is_measured(&a.tier) && is_measured(&b.tier) => Ok(()),
             (a, b) => Err(format!("meter {a:?}, usbpower {b:?}")),
         }
     });
@@ -107,21 +113,21 @@ fn regression_346_a_silent_partner_stops_the_measured_tier_on_the_real_clock() {
     }
     let tier = |r: &mut Rig| r.read("usbpower").line("usbpower/vbus").map(|l| l.tier);
     wait_for("measured before the fault", || match tier(&mut r) {
-        Some(t) if t == "measured" => Ok(()),
+        Some(t) if is_measured(&t) => Ok(()),
         t => Err(format!("{t:?}")),
     });
     r.inject("meter silence");
     wait_for("the measured tier to end", || match tier(&mut r) {
-        Some(t) if t != "measured" => Ok(()),
+        Some(t) if !is_measured(&t) => Ok(()),
         t => Err(format!("still {t:?}")),
     });
     // And it stays ended while the meter says nothing.
     std::thread::sleep(Duration::from_millis(1500));
-    assert_ne!(tier(&mut r).as_deref(), Some("measured"));
+    assert!(!tier(&mut r).is_some_and(|t| is_measured(&t)));
     r.inject("meter resume");
     r.wait_serving("meter");
     wait_for("measured again", || match tier(&mut r) {
-        Some(t) if t == "measured" => Ok(()),
+        Some(t) if is_measured(&t) => Ok(()),
         t => Err(format!("{t:?}")),
     });
     r.assert_alive();

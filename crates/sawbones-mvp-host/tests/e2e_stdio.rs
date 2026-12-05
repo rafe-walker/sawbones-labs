@@ -111,7 +111,11 @@ fn stop_child(child: &mut Child, grace: Duration) {
 
 /// The host lines come before the latch line, and every fence is whole.
 fn well_formed(text: &str) {
-    let latch = text.find("latch: tripped by").expect("a latch line");
+    let latch = ["latch: tripped "]
+        .iter()
+        .filter_map(|p| text.find(p))
+        .min()
+        .expect("a latch line");
     if let Some(fence) = text.find(FENCE_OPEN) {
         assert!(fence > latch, "outside text comes after the latch line");
     }
@@ -190,14 +194,14 @@ fn initialize_list_and_call_every_tool_over_stdio() {
     );
     // `inventory` is host-written fields only: no device text, no trip.
     assert!(!inv.contains("gave serial:"), "{inv}");
-    assert!(inv.contains("latch: tripped by host start"), "{inv}");
+    assert!(inv.contains("latch: tripped at host start"), "{inv}");
 
     let (usb, err) = c.call("inventory", json!({ "kind": "usb" }));
     assert!(!err, "{usb}");
     well_formed(&usb);
     assert!(usb.contains("usb/1-1.3 5fc9:0063"), "{usb}");
     assert!(!usb.contains("SyntheticLab"), "{usb}");
-    assert!(usb.contains("latch: tripped by host start"), "{usb}");
+    assert!(usb.contains("latch: tripped at host start"), "{usb}");
 
     // `describe` is where the device's own words are read, and it trips.
     let (words, err) = c.call("describe", json!({ "item_id": "usb/1-1.3" }));
@@ -211,7 +215,7 @@ fn initialize_list_and_call_every_tool_over_stdio() {
     well_formed(&read);
     assert!(read.contains("handle rd-1"), "{read}");
     assert!(
-        read.contains("meter/primary volt_dc = 5.0123 V (measured)"),
+        read.contains("meter/primary volt_dc = 5.0123 V (measured-unsigned)"),
         "{read}"
     );
     let (read, _) = c.call("read", json!({ "instrument": "dht" }));
@@ -439,7 +443,7 @@ fn the_accelerometer_tap_and_network_check_are_served_and_the_tap_text_never_is(
 }
 
 fn well_formed_if_latched(text: &str) {
-    if text.contains("latch: tripped by") {
+    if text.contains("latch: tripped ") {
         well_formed(text);
     }
 }
