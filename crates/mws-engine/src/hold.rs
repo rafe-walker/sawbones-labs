@@ -24,7 +24,10 @@ pub struct Hold {
     pub id: String,
     /// What is held.
     pub target: String,
-    /// Who holds it (scope: agent and session).
+    /// Who holds it (scope: agent and session). `holder.assurance` is only
+    /// reliable on the value [`HoldStore::acquire`] returned: a persistent
+    /// store may not keep it, so the engine never decides anything on a
+    /// stored hold's assurance.
     pub holder: Principal,
     /// Its fence.
     pub fence: Fence,
@@ -49,9 +52,19 @@ pub enum HoldRefusal {
     BadTtl,
     /// No such hold, or not the caller's.
     NoSuchHold,
+    /// The target does not exist or cannot be held.
+    NoSuchTarget,
+    /// The hold store could not be read or written.
+    Unavailable(String),
 }
 
 /// Where holds live.
+///
+/// A store may share its storage with locks of its own that are not engine
+/// holds (FlynnOS's interim claims). Those may still block an engine write
+/// (through [`HoldStore::check`]), but the engine never takes, renews,
+/// releases or lists them: any future listing of holds returns engine holds
+/// only.
 pub trait HoldStore {
     /// Takes `target` for `ttl_ms`, or renews the caller's own hold on it
     /// (same fence).

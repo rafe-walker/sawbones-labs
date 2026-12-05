@@ -10,6 +10,7 @@
 //!   on the journal record and the receipt.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 /// How sure the host is of a principal's identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -45,6 +46,41 @@ impl Principal {
     #[must_use]
     pub fn idempotency_scope(&self) -> &str {
         &self.agent
+    }
+}
+
+/// Where a request's [`Principal`] comes from. The host implements this per
+/// transport: S.A.W. maps its socket peer to a configured agent name
+/// ([`Assurance::Authenticated`]); [`SelfAsserted`] reads it from the request.
+pub trait PrincipalSource {
+    /// The principal for one request, given the transport's identity of the
+    /// connection (if any) and the request's `_meta`. `None` refuses the
+    /// request.
+    fn principal(&self, connection: Option<&str>, meta: &Map<String, Value>) -> Option<Principal>;
+}
+
+/// The `_meta` key a self-asserted principal is read from:
+/// `{"agent": "...", "session": "..."}`.
+pub const PRINCIPAL_META_KEY: &str = "io.mws/principal";
+
+/// Takes the agent and session the caller states in `_meta`, unchecked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SelfAsserted;
+
+impl PrincipalSource for SelfAsserted {
+    fn principal(&self, _connection: Option<&str>, meta: &Map<String, Value>) -> Option<Principal> {
+        let p = meta.get(PRINCIPAL_META_KEY)?.as_object()?;
+        let field = |k: &str| {
+            p.get(k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && s.len() <= 128)
+                .map(str::to_owned)
+        };
+        Some(Principal {
+            agent: field("agent")?,
+            session: field("session")?,
+            assurance: Assurance::SelfAsserted,
+        })
     }
 }
 
