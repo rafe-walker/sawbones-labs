@@ -460,7 +460,6 @@ mod tests {
             line.starts_with("latch: tripped by device input, most recently in turn 2;"),
             "{line}"
         );
-        assert!(!line.starts_with("latch: tripped by"), "{line}");
     }
 
     #[test]
