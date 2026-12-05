@@ -229,17 +229,22 @@ pub trait Domain {
     }
 
     /// Prepares one step's effect without applying it (atomic journal mode).
-    /// `staged` holds the prepared effects of the earlier steps, so a batch
-    /// that touches one item twice sees its own first write (and its
-    /// `before` values are right for undo). Default: refused, for domains
-    /// that only run in ordered mode.
+    ///
+    /// The engine calls it for steps 0, 1, 2, ... of one batch, in order,
+    /// once each. `earlier` is what it returned for the earlier steps of the
+    /// same batch (`earlier.len() == step.index`), and `staged` holds their
+    /// `after` states, so a batch that touches one item twice sees its own
+    /// first write (and its `before` values are right for undo) with no
+    /// hidden state in the domain. Default: refused, for domains that only
+    /// run in ordered mode.
     fn prepare(
         &self,
         ctx: &Ctx<'_>,
         step: &Resolved,
+        earlier: &[Prepared],
         staged: &dyn Staged,
     ) -> Result<Prepared, Problem> {
-        let _ = (ctx, staged);
+        let _ = (ctx, earlier, staged);
         Err(not_supported(
             step.index,
             "this domain runs with an ordered journal only",

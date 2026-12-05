@@ -190,6 +190,15 @@ pub trait Journal {
 
     /// Atomic mode: checks `batch.expect` and appends intent, effects and
     /// outcome as one unit, or nothing. Default: [`JournalError::WrongMode`].
+    ///
+    /// The version and fence compare in [`Expect`] is the engine's minimum.
+    /// A plan's validation can depend on state it never names as a read (a
+    /// cycle check walks the edges of other items), and another writer can
+    /// change that state without moving any version the plan read. So a
+    /// journal may also refuse with [`JournalError::Conflict`] on any
+    /// invariant of its own store it can check under the same lock as the
+    /// append (FlynnOS re-checks acyclicity of the effect records against the
+    /// live edges), and should.
     fn commit_atomic(&mut self, batch: &AtomicBatch) -> Result<AtomicResult, JournalError> {
         let _ = batch;
         Err(JournalError::WrongMode)

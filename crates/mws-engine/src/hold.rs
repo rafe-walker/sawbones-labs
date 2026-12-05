@@ -59,6 +59,12 @@ pub enum HoldRefusal {
 }
 
 /// Where holds live.
+///
+/// A store may share its storage with locks of its own that are not engine
+/// holds (FlynnOS's interim claims). Those may still block an engine write
+/// (through [`HoldStore::check`]), but the engine never takes, renews,
+/// releases or lists them: any future listing of holds returns engine holds
+/// only.
 pub trait HoldStore {
     /// Takes `target` for `ttl_ms`, or renews the caller's own hold on it
     /// (same fence).
