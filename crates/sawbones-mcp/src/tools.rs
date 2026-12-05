@@ -97,8 +97,8 @@ pub const TOOLS: [ToolDef; 5] = [
     ToolDef {
         name: "bench_status",
         class: ToolClass::Read,
-        title: "Bench status",
-        description: "One status line for the simulated bench: modules by state, rails, fault, the taint latch and stored handles. Written by the host from its own state; it returns no module content. Call it first.",
+        title: "S.A.W. status",
+        description: "One status line for the simulated S.A.W.: modules by state, rails, fault, the taint latch and stored handles. Written by the host from its own state; it returns no module content. Call it first.",
         schema: no_args_schema,
         run: bench_status,
     },

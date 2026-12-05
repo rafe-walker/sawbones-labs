@@ -129,7 +129,7 @@ Tests build fake sysfs trees in the system temporary directory (synthetic values
 
 ## To verify on the real device
 
-Each is an arrival-day check (copied into `docs/bench-mvp-bringup.md`).
+Each is an arrival-day check (copied into `docs/saw-mvp-bringup.md`).
 
 - SHT45: the hwmon `name` is exactly `sht4x`; `temp1_input` and `humidity1_input` read plausible values; pull-ups on SDA and SCL.
 - DS18B20: the directory name form `28-<12 lowercase hex>`; `temperature` exists (else `w1_slave` is used); the exact `w1_slave` first-line separator; the 4.7 kohm pull-up; whether `name` equals the directory name.

@@ -25,7 +25,7 @@ pub fn statement(req: &Request, counter: Counter) -> Vec<u8> {
     s.push_str(DOMAIN);
     s.push('\n');
     s.push_str(&format!("kind: {}\n", req.kind.wire_name()));
-    s.push_str(&format!("bench: {}\n", req.bench_id));
+    s.push_str(&format!("unit: {}\n", req.unit_id));
     s.push_str(&format!("request: {}\n", req.request_id));
     s.push_str(&format!("digest: {}\n", hex(&req.digest)));
     s.push_str(&format!(

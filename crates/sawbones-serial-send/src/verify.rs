@@ -1158,7 +1158,7 @@ mod protection_tests {
 
     /// Canned `/proc/self/status` text (the lines that matter, among
     /// others).
-    const STATUS: &str = concat!("Name:\tsaw-bench\nUmask:\t0022\nState:\tS (sleeping)\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nFDSize:\t64\nGroups:\t2000 3000 \nCapI", "nh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\n");
+    const STATUS: &str = concat!("Name:\tsawd\nUmask:\t0022\nState:\tS (sleeping)\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nFDSize:\t64\nGroups:\t2000 3000 \nCapI", "nh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\n");
 
     /// R4-1: the status parser reads the ids, groups and capability sets.
     #[test]

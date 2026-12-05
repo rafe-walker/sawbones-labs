@@ -31,7 +31,7 @@
 //! - `source_id` is `<instrument_id>/<channel>`, built with
 //!   `sawbones_instrument::vocab::source_id`; quantity and unit names come
 //!   from `vocab::{quantity, unit}` (`temp`, `humidity_relative`, `accel`;
-//!   `°C`, `%`, `m/s^2`). See `docs/bench-mvp-conventions.md`.
+//!   `°C`, `%`, `m/s^2`). See `docs/saw-mvp-conventions.md`.
 //! - Constructors are `new(id, endpoint, dir, clock)`. `endpoint` is the
 //!   operator's label; it is the only place text goes in the identity's
 //!   endpoint and in provenance `broker`, so a directory path that holds a

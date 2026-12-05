@@ -1,6 +1,6 @@
 //! The host's taint latch (S.C.R.U.B. for the bench MVP).
 //!
-//! [`HostLatch`] is one latch. `saw-bench daemon` keeps one per principal in
+//! [`HostLatch`] is one latch. `sawd daemon` keeps one per principal in
 //! [`PrincipalLatches`]: outside text returned on any connection of a
 //! principal trips that principal's latch for every connection it has, now
 //! and later, and no other principal's (owner's decision 9, design section
@@ -142,7 +142,7 @@ impl Latch for HostLatch {
 /// The file in the state directory that remembers which principals have
 /// read outside content.
 pub const LATCH_FILE: &str = "latch-state";
-const LATCH_HEADER: &str = "saw-bench latch-state v1";
+const LATCH_HEADER: &str = "sawd latch-state v1";
 const LATCH_FILE_MAX: u64 = 4096;
 
 const fn origin_token(o: Origin) -> &'static str {
@@ -494,7 +494,7 @@ mod tests {
         }
         assert_eq!(l.write_failures, 0);
         let text = std::fs::read_to_string(dir.join(LATCH_FILE)).unwrap();
-        assert_eq!(text, "saw-bench latch-state v1\na device\n");
+        assert_eq!(text, "sawd latch-state v1\na device\n");
         let again = PrincipalLatches::new(["a", "b"], read_record(&dir, uid()), Some(dir.clone()));
         assert_eq!(again.get("a").unwrap().tripped(), Tripped::Carried);
         assert!(again.get("a").unwrap().latch_line().starts_with(
@@ -511,9 +511,9 @@ mod tests {
         let f = dir.join(LATCH_FILE);
         for bad in [
             "garbage\n",
-            "saw-bench latch-state v1\na nonsense\n",
-            "saw-bench latch-state v1\nbad name device\n",
-            "saw-bench latch-state v1\nnoseparator\n",
+            "sawd latch-state v1\na nonsense\n",
+            "sawd latch-state v1\nbad name device\n",
+            "sawd latch-state v1\nnoseparator\n",
             "",
         ] {
             std::fs::write(&f, bad).unwrap();
@@ -522,7 +522,7 @@ mod tests {
             assert_eq!(read_record(&dir, uid()), Remembered::Unreadable, "{bad:?}");
         }
         // Loose permissions, a link, a directory and a wrong owner.
-        std::fs::write(&f, "saw-bench latch-state v1\n").unwrap();
+        std::fs::write(&f, "sawd latch-state v1\n").unwrap();
         std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
         assert_eq!(read_record(&dir, uid()), Remembered::Unreadable);
         std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();

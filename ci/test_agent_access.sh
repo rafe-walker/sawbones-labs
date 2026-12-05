@@ -275,8 +275,8 @@ reset_state() {
     chmod 0600 "$FAKE/etc/sawbones/agent.pub"
     printf 'ssh-ed25519 AAAAFAKE someone@x\n' >"$FAKE/home/someone/.ssh/authorized_keys"
     printf 'cdc_acm 1 0 - Live 0x0\nusbcore 2 1 - Live 0x0\n' >"$FAKE/proc/modules"
-    printf 'fake saw-bench binary\n' >"$FAKE/usr/local/bin/saw-bench"
-    chmod 0755 "$FAKE/usr/local/bin/saw-bench"
+    printf 'fake sawd binary\n' >"$FAKE/usr/local/bin/sawd"
+    chmod 0755 "$FAKE/usr/local/bin/sawd"
     printf '#!/bin/sh\n' >"$FAKE/usr/local/sbin/saw-ctl"
     chmod 0755 "$FAKE/usr/local/sbin/saw-ctl"
     make_fakes
@@ -373,7 +373,7 @@ check_sh "saw-access.env agrees with saw-ctl and setup (every path)" "$KIT" <<'S
     . "$1/saw-access.env"
     for pair in "SAW_AGENT_USER:AGENT_USER" "SAW_FLAG:FLAG_FILE" "SAW_WINDOW_SUDOERS:WINDOW_DROPIN" "SAW_ALLOWED_SIGNERS:ALLOWED_SIGNERS" \
         "SAW_ACCEPTED_BUILD:ACCEPTED_FILE" "SAW_MAINT_DIR:MAINT_DIR" "SAW_NAMESPACE:NAMESPACE" "SAW_SIGNER_IDENTITY:SIGNER_IDENTITY" \
-        "SAW_RESIGN_MARKER:RESIGN_MARKER" "SAW_TRIPWIRE_CHANGES:CHANGES_FILE" "SAW_CTL:SAW_CTL_PATH" "SAW_BENCH_BIN:SAW_BENCH_BIN" \
+        "SAW_RESIGN_MARKER:RESIGN_MARKER" "SAW_TRIPWIRE_CHANGES:CHANGES_FILE" "SAW_CTL:SAW_CTL_PATH" "SAWD_BIN:SAWD_BIN" \
         "SAW_REQUEST_VALID_SECONDS:VALID_SECONDS" "SAW_CLOSE_TIMER:CLOSE_TIMER" "SAW_CLOSE_SERVICE:CLOSE_SERVICE" "SAW_SERVICE:SERVICE_UNIT" "SAW_WINDOW_RUN_DIR:WINDOW_RUN_DIR" \
         "SAW_AGENT_KEY_STORE:KEY_STORE" "SAW_AGENT_KEYS_RUN_DIR:KEY_PUB_DIR" "SAW_AGENT_KEYS_PUBLISHED:KEY_PUB_FILE" "SAW_WINDOW_MARKER_DIR:MARKER_DIR" "SAW_WINDOW_MARKER:MARKER_FILE" \
         "SAW_UNLOCK_NAMESPACE:UNLOCK_NAMESPACE" "SAW_UNLOCK_IDENTITY:UNLOCK_IDENTITY" "SAW_UNLOCK_SIGNERS:UNLOCK_SIGNERS" "SAW_SSHD_RECORD:SSHD_RECORD"; do
@@ -434,7 +434,7 @@ check "no arguments at all refused" refused
 
 reset_state
 run_ctl status
-check "control: status runs the fixed command" logged '^systemctl --no-pager --plain --full -n 20 status saw-bench.service$'
+check "control: status runs the fixed command" logged '^systemctl --no-pager --plain --full -n 20 status sawd.service$'
 check "control: status output is passed on" test "$RC" -eq 0 -a "$OUT" = "fake status output"
 check "status: pager variables are set (no pager can start)" logged 'ENV SYSTEMD_PAGER=\[\] PAGER=\[cat\] SYSTEMD_LESS=\[\]'
 : >"$LOG"
@@ -442,17 +442,17 @@ PAGER=evil SYSTEMD_PAGER=evil SYSTEMD_LESS=evil run_ctl status
 check "status: a hostile PAGER in the caller's environment is overridden" logged 'ENV SYSTEMD_PAGER=\[\] PAGER=\[cat\] SYSTEMD_LESS=\[\]'
 : >"$LOG"
 run_ctl logs
-check "control: logs defaults to 100 lines of the bench unit only" logged '^journalctl --no-pager -u saw-bench.service -n 100 -o short-iso$'
+check "control: logs defaults to 100 lines of the bench unit only" logged '^journalctl --no-pager -u sawd.service -n 100 -o short-iso$'
 : >"$LOG"
 run_ctl logs 500
-check "control: logs 500 is accepted" logged '^journalctl --no-pager -u saw-bench.service -n 500 -o short-iso$'
+check "control: logs 500 is accepted" logged '^journalctl --no-pager -u sawd.service -n 500 -o short-iso$'
 : >"$LOG"
 run_ctl logs 1
-check "control: logs 1 is accepted" logged '^journalctl --no-pager -u saw-bench.service -n 1 -o short-iso$'
+check "control: logs 1 is accepted" logged '^journalctl --no-pager -u sawd.service -n 1 -o short-iso$'
 check "logs: no pager variable leaks (journalctl)" logged 'ENV SYSTEMD_PAGER=\[\] PAGER=\[cat\]'
 : >"$LOG"
 run_ctl restart
-check "control: restart restarts the bench unit and nothing else" test "$(grep -c '^systemctl' "$LOG")" -eq 1 && logged '^systemctl restart saw-bench.service$'
+check "control: restart restarts the bench unit and nothing else" test "$(grep -c '^systemctl' "$LOG")" -eq 1 && logged '^systemctl restart sawd.service$'
 printf '%s\n' "echo BASH_ENV-RAN >>\"\$FAKE_CTL/bashenv\"" >"$WORK/evil.sh"
 BASH_ENV="$WORK/evil.sh" "$CTL" status >/dev/null 2>&1 || true
 check "saw-ctl does not read BASH_ENV (bash -p)" test ! -e "$CTLDIR/bashenv"
@@ -776,7 +776,7 @@ check_sh "the re-sign marker exists, root-owned, mode 0600" "$M" "$MYUID" <<'SH'
 [ -f "$1" ] && [ "$(stat -c "%a %u" "$1")" = "600 $2" ]
 SH
 check "the marker says the configuration needs the owner's signature again" grep -qxF 'needs_owner_signature=configuration' "$M"
-check "the marker holds the saw-bench hash at closing" grep -qxF "saw_bench_sha256=$(sha256sum <"$FAKE/usr/local/bin/saw-bench" | cut -d' ' -f1)" "$M"
+check "the marker holds the sawd hash at closing" grep -qxF "sawd_sha256=$(sha256sum <"$FAKE/usr/local/bin/sawd" | cut -d' ' -f1)" "$M"
 check "with no accepted-build file it says so" grep -qxF 'last_accepted_sha256=no accepted build recorded' "$M"
 check "the build match is unknown then" grep -qxF 'build_matches_accepted=unknown' "$M"
 C="$FAKE/var/lib/sawbones-maint/changes"
@@ -806,20 +806,20 @@ check "control: and its changes file is empty" test ! -s "$FAKE/var/lib/sawbones
 
 # accepted build match
 reset_state
-printf '%s  saw-bench\n' "$(sha256sum <"$FAKE/usr/local/bin/saw-bench" | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_saw_bench.sha256"
+printf '%s  sawd\n' "$(sha256sum <"$FAKE/usr/local/bin/sawd" | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_sawd.sha256"
 open_window 5
 run_ctl maint-close
-check_sh "with the accepted hash equal, the marker says yes and shows both hashes" "$FAKE/var/lib/sawbones-maint/needs-owner-signature" "$(sha256sum <"$FAKE/usr/local/bin/saw-bench" | cut -d' ' -f1)" <<'SH'
+check_sh "with the accepted hash equal, the marker says yes and shows both hashes" "$FAKE/var/lib/sawbones-maint/needs-owner-signature" "$(sha256sum <"$FAKE/usr/local/bin/sawd" | cut -d' ' -f1)" <<'SH'
 grep -qx build_matches_accepted=yes "$1" && [ "$(grep -c "$2" "$1")" -eq 2 ]
 SH
 reset_state
-printf '%s  saw-bench\n' "$(printf 'x' | sha256sum | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_saw_bench.sha256"
+printf '%s  sawd\n' "$(printf 'x' | sha256sum | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_sawd.sha256"
 open_window 5
 run_ctl maint-close
 check "with another accepted hash, the marker says no" grep -qx build_matches_accepted=no "$FAKE/var/lib/sawbones-maint/needs-owner-signature"
 reset_state
-printf '%s  saw-bench\n' "$(sha256sum <"$FAKE/usr/local/bin/saw-bench" | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_saw_bench.sha256"
-chmod 0666 "$FAKE/etc/sawbones/accepted_saw_bench.sha256"
+printf '%s  sawd\n' "$(sha256sum <"$FAKE/usr/local/bin/sawd" | cut -d' ' -f1)" >"$FAKE/etc/sawbones/accepted_sawd.sha256"
+chmod 0666 "$FAKE/etc/sawbones/accepted_sawd.sha256"
 open_window 5
 run_ctl maint-close
 check "an accepted-build file writable by others is not believed" grep -qx 'last_accepted_sha256=no accepted build recorded' "$FAKE/var/lib/sawbones-maint/needs-owner-signature"
@@ -2110,7 +2110,7 @@ tripwire_case "regression_328_sshd_binary_hash: sshd-session swapped for a file 
 tripwire_case "regression_328_pam_module_hash: a PAM module swapped for a file of the same size and time" 'file.*security/pam_unix.so' $'mkdir -p "$1/usr/lib/x86_64-linux-gnu/security"; printf aaaa >"$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"' $'touch -r "$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so" "$1/ref.p"; printf bbbb >"$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"; touch -r "$1/ref.p" "$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"'
 tripwire_case "regression_328_pam_config_hash: a file under /etc/security" 'etc/security/access.conf' $'mkdir -p "$1/etc/security"; echo a >"$1/etc/security/access.conf"' $'echo b >>"$1/etc/security/access.conf"'
 # ---- round 9: the programs the kit and the bench run must be reachable only by root --------------------------
-# (the runner showed the agent could write /usr/local/bin, where saw-bench lives)
+# (the runner showed the agent could write /usr/local/bin, where sawd lives)
 prog_door() { # prog_door NAME PATH MODE-WHEN-BAD MODE-GOOD [PRE-SNIPPET: run with $1 = the scratch root, after the first sweep]
     reset_state
     run_ctl maint-sweep
@@ -2128,9 +2128,9 @@ prog_door() { # prog_door NAME PATH MODE-WHEN-BAD MODE-GOOD [PRE-SNIPPET: run wi
     run_ctl agent-unlock
     check "regression_328_program_dirs_root_only: $1: ...and works once it is root-only again" test "$([ "$RC" -eq 0 ] && key_published && echo y)" = y
 }
-prog_door "a world-writable /usr/local/bin (saw-bench lives there)" "$FAKE/usr/local/bin" 0777 0755
+prog_door "a world-writable /usr/local/bin (sawd lives there)" "$FAKE/usr/local/bin" 0777 0755
 prog_door "a group-writable /usr/local/sbin (saw-ctl lives there)" "$FAKE/usr/local/sbin" 0775 0755
-prog_door "a group-writable saw-bench" "$FAKE/usr/local/bin/saw-bench" 0775 0755
+prog_door "a group-writable sawd" "$FAKE/usr/local/bin/sawd" 0775 0755
 prog_door "a writable directory above a tool saw-ctl runs" "$FAKE/usr/bin" 0777 0755
 prog_door "a world-writable /usr/local/lib (libraries every root program loads)" "$FAKE/usr/local/lib" 0777 0755 $'mkdir -p "$1/usr/local/lib"'
 prog_door "a group-writable directory named in /etc/ld.so.conf.d" "$FAKE/opt/libs" 0775 0755 $'mkdir -p "$1/opt/libs" "$1/etc/ld.so.conf.d"; echo "$1/opt/libs" >"$1/etc/ld.so.conf.d/x.conf"'
@@ -2193,7 +2193,7 @@ for f in cmd_open cmd_close cmd_sweep cmd_agent_unlock cmd_sshd_record cmd_unloc
     awk -v f="$f" '$0 ~ "^" f "\\(\\)" {on=1; next} on && /take_lock|IFS= read/ {exit 1} on && /trap .. HUP PIPE/ {ok = 1; exit} END {exit ok ? 0 : 1}' "$1" || { echo "$f"; exit 1; }
 done
 SH
-# R364-44 (round 11, from the first real runs): /run/sawbones belongs to saw-bench.service (RuntimeDirectory=sawbones), so it is
+# R364-44 (round 11, from the first real runs): /run/sawbones belongs to sawd.service (RuntimeDirectory=sawbones), so it is
 # the bench user's, not root's. The kit refused it ("a directory this command relies on is not trusted") and left half a window.
 # The cases with another owner need root to give the fake directory that owner (and saw-ctl, run as that
 # root, to write the flag in a directory it does not own). The deploy-scripts job runs this file twice: as
@@ -2318,10 +2318,10 @@ grep -qx "WantedBy=sysinit.target" "$1" && grep -qx "Type=oneshot" "$1"
 SH
 SU="$KIT/saw-maint-sweep.service"
 check_sh "R364-20 the unit SSH waits for runs TWO commands and no more: usermod --expiredate 1 on the agent only, tolerated when it fails ('-'), then rm -rf of fixed paths (no saw-ctl, no lock, no signature, no hashing)" "$BU" <<'SH'
-[ "$(grep -c "^ExecStart=" "$1")" -eq 2 ] && [ "$(grep -c "^Exec" "$1")" -eq 2 ] && grep -qx "RemainAfterExit=yes" "$1" && [ "$(grep -m1 "^Exec" "$1")" = "ExecStart=-/usr/sbin/usermod --expiredate 1 sawagent" ] && grep -qx "ExecStart=/usr/bin/rm -rf -- /run/saw-agent-keys /run/saw-grant /run/sawbones/sudoers.d /run/sawbones/maintenance /etc/sudoers.d/zz-sawbones-maint-window" "$1" && ! grep -vE "^#" "$1" | grep -qE "saw-ctl|ssh-keygen|flock|Condition|Timeout"
+[ "$(grep -c "^ExecStart=" "$1")" -eq 2 ] && [ "$(grep -c "^Exec" "$1")" -eq 2 ] && grep -qx "RemainAfterExit=yes" "$1" && [ "$(grep -m1 "^Exec" "$1")" = "ExecStart=-/usr/sbin/usermod --expiredate 1 sawagent" ] && grep -qx "ExecStart=/usr/bin/rm -rf -- /run/saw-agent-keys /run/saw-grant /run/sawbones/maintenance /etc/sudoers.d/zz-sawbones-maint-window" "$1" && ! grep -vE "^#" "$1" | grep -qE "saw-ctl|ssh-keygen|flock|Condition|Timeout"
 SH
 check_sh "R364-15 the boot unit removes the grant directory, the flag and both older rule locations" "$BU" <<'SH'
-for p in /run/saw-agent-keys /run/saw-grant /run/sawbones/maintenance /run/sawbones/sudoers.d /etc/sudoers.d/zz-sawbones-maint-window; do grep -q "^ExecStart=.* $p\( \|$\)" "$1" || exit 1; done
+for p in /run/saw-agent-keys /run/saw-grant /run/sawbones/maintenance /etc/sudoers.d/zz-sawbones-maint-window; do grep -q "^ExecStart=.* $p\( \|$\)" "$1" || exit 1; done
 SH
 check_sh "R364-20 the sweep unit runs maint-sweep (finish an interrupted close, or lift the boot lock) and is wanted by multi-user.target" "$SU" <<'SH'
 grep -qx "ExecStart=/usr/local/sbin/saw-ctl maint-sweep" "$1" && grep -qx "WantedBy=multi-user.target" "$1" && grep -qx "Type=oneshot" "$1"
@@ -2710,10 +2710,10 @@ SH
 run_setup --dry-run "$WORK/agent.pub"
 check "regression_328_program_dirs_root_only: --dry-run refuses it too" test "$RC" -ne 0
 chmod 0755 "$FAKE/usr/local/bin"
-chmod 0775 "$FAKE/usr/local/bin/saw-bench"
+chmod 0775 "$FAKE/usr/local/bin/sawd"
 run_setup "$WORK/agent.pub"
-check "regression_328_program_dirs_root_only: install refuses a group-writable saw-bench" test "$(grep -q "saw-bench" <<<"$OUT" && [ "$RC" -ne 0 ] && echo y)" = y
-chmod 0755 "$FAKE/usr/local/bin/saw-bench"
+check "regression_328_program_dirs_root_only: install refuses a group-writable sawd" test "$(grep -q "sawd" <<<"$OUT" && [ "$RC" -ne 0 ] && echo y)" = y
+chmod 0755 "$FAKE/usr/local/bin/sawd"
 run_setup "$WORK/agent.pub"
 check "regression_328_program_dirs_root_only control: with root-only program directories the install goes ahead" test "$RC" -eq 0
 setup_world
@@ -3331,6 +3331,83 @@ grep -q '^cgroup_pids()' "$f" &&
 grep -qF 'is still running in %s, which was left alone because it holds the close' "$f" &&
 grep -qF 'hpids=$(cgroup_pids "$CG_ROOT$hcg")' "$f" &&
 ! grep -qF '< <(cgroup_pids' "$f"
+SH
+
+# ---- #479: hardening follow-ups from the final review of #364 ---------------------------------------------------
+
+section "regression_479: saw-ctl, sawbones-agent.sudoers and saw-maint-boot.service hardening"
+
+# 1. the closing-time warning reads the root-only marker, not the bench-owned flag
+reset_state
+open_window 5
+check "regression_479_status_reads_marker: the root-only closing-time file holds the closing time of the open window" grep -q '^closes_unix=[0-9]\{9,12\}$' "$FAKE/var/lib/sawbones-maint/window-closes"
+printf 'closes_unix=1700000000\n' >"$FAKE/var/lib/sawbones-maint/window-closes" # a closing time long past
+printf 'closes_unix=4000000000\nrequest=%s\n' "$ID" >"$FAKE/run/sawbones/maintenance" # the bench user hides the closing time
+run_ctl maint-status
+check "regression_479_status_reads_marker: a flag rewritten by the bench user does not hide PAST ITS CLOSING TIME" grep -q 'PAST ITS CLOSING TIME' <<<"$OUT"
+
+# 2. a flag re-created after the revoke does not make the close fail before the agent's processes are ended
+check_sh "regression_479_close_ignores_flag: window_open looks only at root-only paths, never at the bench-owned flag" "$KIT/saw-ctl" <<'SH'
+body=$(sed -n '/^window_open() {/,/^}/p' "$1")
+[ -n "$body" ] && grep -qF 'WINDOW_DROPIN' <<<"$body" && ! grep -qF 'FLAG_FILE' <<<"$body"
+SH
+if [ "$MYUID" -ne 0 ]; then
+    reset_state
+    sleep 300 &
+    V479=$!
+    echo "$V479" >"$FAKE/sys/fs/cgroup/user.slice/user-4242.slice/cgroup.procs"
+    open_window 5
+    chmod 0555 "$FAKE/run/sawbones" # the flag cannot be removed (the bench user re-creating it has the same effect)
+    run_ctl maint-close
+    chmod 0755 "$FAKE/run/sawbones"
+    sleep 0.2
+    check "regression_479_close_ignores_flag: a flag that survives the revoke does not stop the close before the agent's processes are ended" is_dead "$V479"
+    check "regression_479_close_ignores_flag: ...and the root rule is gone" test ! -e "$FAKE/run/saw-grant/saw-window"
+fi
+
+# 3. a flag the bench user pre-created does not refuse every maint-open
+reset_state
+mkdir -p "$FAKE/run/sawbones"
+printf 'planted by the bench user\n' >"$FAKE/run/sawbones/maintenance"
+new_request 5
+sign "$REQ" "$WORK/owner" sawbones-maintenance
+run_ctl -i "$REQ.sig" maint-open "$ID"
+check "regression_479_preexisting_flag_no_denial: maint-open opens the window although the flag was pre-created" test "$RC" -eq 0
+check "regression_479_preexisting_flag_no_denial: ...and the flag now holds the closing time" grep -q '^closes_unix=' "$FAKE/run/sawbones/maintenance"
+
+# 4. the authorized_keys hash does not descend into, or wait on, user-controlled paths
+reset_state
+rm -f "$FAKE/home/someone/.ssh/authorized_keys"
+mkdir -p "$FAKE/home/someone/.ssh/authorized_keys"
+: >"$FAKE/home/someone/.ssh/authorized_keys/deeper-file-479"
+open_window 5
+check "regression_479_authkeys_hash_bounded: a directory named authorized_keys is not walked by the tripwire" test -f "$FAKE/var/lib/sawbones-maint/manifest-before" -a -z "$(grep 'deeper-file-479' "$FAKE/var/lib/sawbones-maint/manifest-before")"
+check_sh "regression_479_authkeys_hash_bounded: the hash of a home key file runs under a time limit and find does not descend" "$KIT/saw-ctl" <<'SH'
+grep -qF 'fargs=(-maxdepth 0); hcmd=("$P_TIMEOUT" --kill-after=1 10 "$P_SHA256SUM")' "$1" &&
+grep -qF '"${hcmd[@]}" -- "$f"' "$1" &&
+grep -qF 'fh="UNHASHED-$RANDOM$RANDOM-$SECONDS"' "$1" &&
+grep -qF '"$P_FIND" "$p" "${fargs[@]}" -print0' "$1"
+SH
+
+# 5. the undo does not follow a swapped ~/.ssh
+check_sh "regression_479_undo_no_follow: the move of a new authorized_keys re-checks that ~/.ssh and the home are not links right before mv -T" "$KIT/saw-ctl" <<'SH'
+grep -qF '[ ! -L "${p%/*}" ] && [ ! -L "${p%/*/*}" ]' "$1" &&
+grep -qF '"$P_MV" -T -- "$p" "$dest"' "$1" &&
+[ "$(grep -n 'authorized_keys | authorized_keys2) \[ ! -L' "$1" | head -n1 | cut -d: -f1)" -le "$(grep -n '"$P_MV" -T -- "$p" "$dest"' "$1" | head -n1 | cut -d: -f1)" ]
+SH
+
+# 6. the sudoers pattern allows exactly what saw-ctl accepts: 1 to 60
+check_sh "regression_479_sudoers_minutes_1_to_60: the maint-request pattern matches 1 to 60 and nothing else (61 to 99, 0, 00, 05 are not matched)" "$KIT/sawbones-agent.sudoers" <<'SH'
+pat=$(sed -n 's#^sawagent ALL=(root) NOPASSWD: /usr/local/sbin/saw-ctl \^\(maint-request .*\)\$$#^\1$#p' "$1")
+[ -n "$pat" ] || exit 1
+for n in $(seq 1 60); do printf 'maint-request %s\n' "$n" | grep -Eq "$pat" || exit 1; done
+for n in $(seq 61 120) 0 00 05 01 ''; do printf 'maint-request %s\n' "$n" | grep -Eq "$pat" && exit 1; done
+exit 0
+SH
+
+# 7. the boot unit no longer removes the dead /run/sawbones/sudoers.d
+check_sh "regression_479_boot_unit_no_dead_path: saw-maint-boot.service does not mention /run/sawbones/sudoers.d" "$KIT/saw-maint-boot.service" <<'SH'
+! grep -qF '/run/sawbones/sudoers.d' "$1"
 SH
 
 # ---- summary ----------------------------------------------------------------

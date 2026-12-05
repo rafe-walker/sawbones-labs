@@ -1,14 +1,14 @@
 # sawbones-mvp-host (PROVISIONAL)
 
-The bench MVP host, `saw-bench`. One process owns the bench's read-only instruments, polls them, cross-checks them, stamps trust tiers and serves the results over MCP (T.R.I.A.G.E.) on `sawbones-mcp`'s server loop. It switches nothing on the thing under test, and the only bytes it sends on a serial port are the meter's fixed SCPI questions.
+The bench MVP host, `sawd`. One process owns the bench's read-only instruments, polls them, cross-checks them, stamps trust tiers and serves the results over MCP (T.R.I.A.G.E.) on `sawbones-mcp`'s server loop. It switches nothing on the thing under test, and the only bytes it sends on a serial port are the meter's fixed SCPI questions.
 
 **On the brain it runs as a daemon and a front end** (#366, the first piece of phase A of the T.R.I.A.G.E. design):
 
 | Command | What it is | Who runs it |
 | --- | --- | --- |
-| `saw-bench daemon --config FILE --state-dir DIR` | The bench host. It alone opens the instruments and the state directory, opens each port once at start (no tool call opens one), and serves MCP on the Unix socket named in the configuration. It takes each caller from the socket's peer user id and keeps one taint latch per principal. | The service user, under `deploy/brain/saw-bench.service` |
-| `saw-bench front [--socket PATH]` | A relay between stdio and the daemon's socket, in fixed 16 KiB pieces. It reads no configuration, opens no device or state file, parses nothing and is trusted for nothing. It exits 3 with a fixed line on stderr if the daemon closes the connection, 4 if it cannot reach the socket. | The MCP client, once per connection (`ssh brain saw-bench front`) |
-| `saw-bench --sim`, `saw-bench --config FILE [--state-dir DIR] [--headless]` | The **single-process development mode**: one process per connection that opens everything itself, as whoever started it, with no principal and one latch. Kept for the simulated bench and the fake-bench tests. **Not for the brain.** | A developer |
+| `sawd daemon --config FILE --state-dir DIR` | The bench host. It alone opens the instruments and the state directory, opens each port once at start (no tool call opens one), and serves MCP on the Unix socket named in the configuration. It takes each caller from the socket's peer user id and keeps one taint latch per principal. | The service user, under `deploy/brain/sawd.service` |
+| `sawd front [--socket PATH]` | A relay between stdio and the daemon's socket, in fixed 16 KiB pieces. It reads no configuration, opens no device or state file, parses nothing and is trusted for nothing. It exits 3 with a fixed line on stderr if the daemon closes the connection, 4 if it cannot reach the socket. | The MCP client, once per connection (`ssh brain sawd front`) |
+| `sawd --sim`, `sawd --config FILE [--state-dir DIR] [--headless]` | The **single-process development mode**: one process per connection that opens everything itself, as whoever started it, with no principal and one latch. Kept for the simulated bench and the fake-bench tests. **Not for the brain.** | A developer |
 
 The daemon is Linux only (the caller's user id is read with `SO_PEERCRED`). Its design, bounds and what it refuses are in the module documentation of `daemon.rs`; the files on the brain and their owners are in `deploy/brain/README.md`.
 
@@ -18,7 +18,7 @@ Two more sections in the same file (the single-process modes ignore them):
 
 ```toml
 [daemon]
-socket = "/run/sawbones/saw-bench.sock"   # default
+socket = "/run/sawbones/sawd.sock"   # default
 socket_group = "sawbones-mcp"             # a group name (read from /etc/group once, at start) or a number
 socket_mode = "0660"                      # "0660" (default) or "0600"
 max_connections = 16                      # all principals together, 1 to 64
@@ -35,7 +35,7 @@ uid = 1000            # the Unix user id of the login that connects (id -u LOGIN
 
 A record that cannot be read taints every principal, and the record written in its place keeps a `carried` entry for each of them, so the taint survives any number of restarts; only the owner clears it, by deleting `latch-state` after looking at why it was bad. A daemon that cannot write the record does not send outside text it could not record: the call gets a fixed host-written error (`refused: this reply would carry outside text, and the host could not record that you read it ...`) and `orient` says the record cannot be written. The record is keyed by principal *name*: renaming a principal in the configuration (same user id) gives the new name a fresh latch.
 
-**What a principal is.** The principal is the user id that called `connect()` on the socket, not necessarily the user that is speaking now: a process that connects and then hands the open connection to another process (descriptor passing, `fork`, `exec`) lends its identity to it, and the daemon cannot tell. That is a stated limit, and it is the principal's own act. The daemon never receives or sends descriptors. Root, the daemon's own user id and `nobody` (65534, what `PrivateUsers=` would turn every peer into) are refused as principals; `saw-bench daemon --allow-own-uid` lets the daemon's own user be one; it is compiled only into debug builds (`debug_assertions`: tests and development), so the installed release `saw-bench` rejects it as an unknown argument, and `ci/check_systemd_unit.sh` also refuses any unit that could pass it (the switch in any spelling, any `Environment=`, a `$`, `%` or backslash in `ExecStart=`, or an `ExecStart=` that is not `/usr/local/bin/saw-bench` itself).
+**What a principal is.** The principal is the user id that called `connect()` on the socket, not necessarily the user that is speaking now: a process that connects and then hands the open connection to another process (descriptor passing, `fork`, `exec`) lends its identity to it, and the daemon cannot tell. That is a stated limit, and it is the principal's own act. The daemon never receives or sends descriptors. Root, the daemon's own user id and `nobody` (65534, what `PrivateUsers=` would turn every peer into) are refused as principals; `sawd daemon --allow-own-uid` lets the daemon's own user be one; it is compiled only into debug builds (`debug_assertions`: tests and development), so the installed release `sawd` rejects it as an unknown argument, and `ci/check_systemd_unit.sh` also refuses any unit that could pass it (the switch in any spelling, any `Environment=`, a `$`, `%` or backslash in `ExecStart=`, or an `ExecStart=` that is not `/usr/local/bin/sawd` itself).
 
 **The state directory** (`/var/lib/sawbones`: the outbox, serial captures, the latch record) holds outside text. The unit's `Group=` is the socket's group (`sawbones-mcp`, so no `chown` is needed), which means systemd gives the state directory to that group too. The daemon therefore refuses to start, and stops, when the directory or anything in it has any group or other permission bit, is not its own, is a link or carries an ACL: the directory is checked before every call and tick, the whole tree every 30 s. The install job runs `find /var/lib/sawbones -perm /077` and requires no output. One daemon at a time holds `<state-dir>/daemon.lock` (an exclusive `flock`); a second is refused, and so is the single-process development mode (`--state-dir`), which also makes only private files. A socket path inside the state directory is refused.
 
@@ -95,7 +95,7 @@ The tool list, the `initialize` result and one result of each tool on the simula
 
 **Tiers.** A lone instrument's value is `unverified`. A reading that belongs to a configured pair is held until its pairs are checked (or the pair's skew passes), then released: `measured` only if at least one of its pairs agreed (same quantity and unit, within tolerance, skew and maximum age, through `corroborate_fresh`) and no disagreement touches it or any reading it agreed with. A disagreement is shown as a result.
 
-**Identity and health.** Each instrument's identity is pinned at its first identify. The host follows each reader's own health: it withholds an instrument only when its health is `Faulted` or `Absent` or a poll returned `IdentityChanged` (one link error or a partial poll does not). A withheld instrument's reader is replaced, and the fresh one must identify as the pinned instrument before it serves again; its last values stay visible, marked stale. A swapped or reflashed meter stays withheld; check it and restart `saw-bench` to accept a new one.
+**Identity and health.** Each instrument's identity is pinned at its first identify. The host follows each reader's own health: it withholds an instrument only when its health is `Faulted` or `Absent` or a poll returned `IdentityChanged` (one link error or a partial poll does not). A withheld instrument's reader is replaced, and the fresh one must identify as the pinned instrument before it serves again; its last values stay visible, marked stale. A swapped or reflashed meter stays withheld; check it and restart `sawd` to accept a new one.
 
 **Outbox.** With `--state-dir` (and always in `--sim`, in a temporary directory) every reading goes through the change filter (send on change, plus the configured heartbeat) into the `saw-obs/1` export outbox under `<state-dir>/outbox`, with the node id kept in the state directory. A failed write is counted and shown in `orient`; it never stops readings being served.
 
@@ -103,7 +103,7 @@ The tool list, the `initialize` result and one result of each tool on the simula
 
 ## Which readers the host serves, and which are libraries only
 
-| Reader | Kind in the file | Served by `saw-bench` |
+| Reader | Kind in the file | Served by `sawd` |
 | --- | --- | --- |
 | OWON XDM1241 meter | `xdm1241` | yes (the one reader that sends: fixed SCPI questions) |
 | POWER-Z KM003C | `km003c` | yes |
@@ -136,7 +136,7 @@ max_bytes = 1048576               # 1 to 67108864, default 1 MiB
 
 It needs `--state-dir`: files go to `<state-dir>/captures/<id>-<n>.jsonl` (directory mode 0700, files created new with mode 0600; a state directory inside a git work tree is refused). `inventory` shows a host-written capture state for each tap, and `orient` counts them: *capturing*; *nothing heard yet* (port open, no byte yet: an unplugged pair, a silent device and a wrong port look the same); *STOPPED* at its byte, time or read cap, or after a fault; or *REFUSED*. A tap that is not plainly capturing has health `Degraded`, not `Ok`. A tap that has stopped gives one final answer (`capturing` 0, no `quiet_reads`) and then none, so its readings keep their old times and the `read` ages grow. A fault or a hang-up drops the reader and starts a new file when it reopens; at most 64 per tap per run. Channels (quantity `count`, no unit, except `capturing`, a flag): `bytes`, `chunks`, `frames_crc_ok`, `quiet_reads`, `unframed_runs`, `file_bytes`, `last_byte_unix_s` (absent until a byte is heard), `capturing`.
 
-**Checks before the port is opened, and refusals.** The file cap, the git-work-tree check and the capture-directory checks run before the port is opened, so a refused tap never opens it. A `captures/` entry that is a symlink or not a directory, is not owned by the user `saw-bench` runs as (checked where `/proc/self` can be read, that is Linux), or is writable by group or others is refused; a state directory that cannot be resolved or looked at counts as inside a git work tree. A refused tap is withheld as *REFUSED* and **is not retried until `saw-bench` restarts** (change the configuration or the directory, then restart).
+**Checks before the port is opened, and refusals.** The file cap, the git-work-tree check and the capture-directory checks run before the port is opened, so a refused tap never opens it. A `captures/` entry that is a symlink or not a directory, is not owned by the user `sawd` runs as (checked where `/proc/self` can be read, that is Linux), or is writable by group or others is refused; a state directory that cannot be resolved or looked at counts as inside a git work tree. A refused tap is withheld as *REFUSED* and **is not retried until `sawd` restarts** (change the configuration or the directory, then restart).
 
 **One port, one instrument.** The file is refused if two serial instruments (`xdm1241`, `ld2410`, `serial_tap`) name the same device: the same path text, the same resolved path (a `/dev/serial/by-id` name and `/dev/ttyUSB0`), or the same character-device number. So the inverter and battery lines cannot get a second, read-write reader by a configuration mistake. The host has no configuration for serial sending (`sawbones-serial-send` is a library, not wired), so there is no send configuration to check here. The check is made when the file is loaded; it is not repeated when a port is reopened after a replug. **An alias is caught by device number only if the device is plugged in when the configuration loads.** If the device is absent at that moment, the path cannot be resolved and the host cannot read its device number, so only identical path text is caught: a `/dev/serial/by-id` name for a port that another instrument names by `/dev/ttyUSB0` would pass the check. Name each port the same way in every entry, and load the file with the devices plugged in.
 
@@ -148,7 +148,7 @@ It needs `--state-dir`: files go to `<state-dir>/captures/<id>-<n>.jsonl` (direc
 
 ### Network checks
 
-`netcheck` reads link state under `/sys/class/net` and runs `ethtool -S <interface>` (the only command the host's runner will start; any other command line is refused before it reaches a process, and only `ethtool` has a path). Only the `Instrument` side of the library is handed to the host, so `cable_test`, `iperf` and an active `wifi_survey` cannot be called, and the file has no key that could ask. Driver-chosen counter names are outside text, so none becomes a channel: the host serves the two link readings and the standard kernel counters from a compiled list (`readers::NET_CHANNELS`: packets, bytes, errors, drops, CRC, frame, FIFO and similar), under compiled names, and drops every other counter the driver prints. The number dropped so far is the channel `counters_dropped`; it adds up over polls (each poll adds the counters dropped in that poll, and the total only goes back to zero when the reader is reopened or `saw-bench` restarts), so it grows by the same amount every poll on a driver that prints extra counters. Read it as how many were left out in total, not how many differ now. Readings still go through `read`'s latch-tripping lines like any device value.
+`netcheck` reads link state under `/sys/class/net` and runs `ethtool -S <interface>` (the only command the host's runner will start; any other command line is refused before it reaches a process, and only `ethtool` has a path). Only the `Instrument` side of the library is handed to the host, so `cable_test`, `iperf` and an active `wifi_survey` cannot be called, and the file has no key that could ask. Driver-chosen counter names are outside text, so none becomes a channel: the host serves the two link readings and the standard kernel counters from a compiled list (`readers::NET_CHANNELS`: packets, bytes, errors, drops, CRC, frame, FIFO and similar), under compiled names, and drops every other counter the driver prints. The number dropped so far is the channel `counters_dropped`; it adds up over polls (each poll adds the counters dropped in that poll, and the total only goes back to zero when the reader is reopened or `sawd` restarts), so it grows by the same amount every poll on a driver that prints extra counters. Read it as how many were left out in total, not how many differ now. Readings still go through `read`'s latch-tripping lines like any device value.
 
 ```toml
 [[instrument]]
@@ -160,13 +160,13 @@ net_root = "/sys/class/net"       # optional
 
 ## Running it in sim mode from Claude Code on a Mac
 
-This is the single-process development mode (see the command table): one process per connection, no daemon, no principal, one latch. On the brain, use `saw-bench front` against the daemon instead.
+This is the single-process development mode (see the command table): one process per connection, no daemon, no principal, one latch. On the brain, use `sawd front` against the daemon instead.
 
 The simulated bench needs no hardware: the real readers run against a simulated meter, a simulated radar link, a simulated solar-line tap (synthetic Modbus RTU frames, one with a bad checksum, plus a text marker that must never appear in a reply), a network check over a fake interface and fake `/sys` and `/proc` trees in a temporary directory (removed on exit).
 
 ```sh
 cargo install --locked --path crates/sawbones-mvp-host
-claude mcp add --transport stdio saw-bench -- saw-bench --sim
+claude mcp add --transport stdio sawd -- sawd --sim
 ```
 
 Or, for one project, in `.mcp.json`:
@@ -174,7 +174,7 @@ Or, for one project, in `.mcp.json`:
 ```json
 {
   "mcpServers": {
-    "saw-bench": { "type": "stdio", "command": "saw-bench", "args": ["--sim"] }
+    "sawd": { "type": "stdio", "command": "sawd", "args": ["--sim"] }
   }
 }
 ```
@@ -185,13 +185,13 @@ Simulated time moves one poll period per tool call. The read tools change nothin
 {
   "permissions": {
     "allow": [
-      "mcp__saw-bench__orient",
-      "mcp__saw-bench__inventory",
-      "mcp__saw-bench__read",
-      "mcp__saw-bench__crosscheck",
-      "mcp__saw-bench__energy",
-      "mcp__saw-bench__joints",
-      "mcp__saw-bench__session_query"
+      "mcp__sawd__orient",
+      "mcp__sawd__inventory",
+      "mcp__sawd__read",
+      "mcp__sawd__crosscheck",
+      "mcp__sawd__energy",
+      "mcp__sawd__joints",
+      "mcp__sawd__session_query"
     ]
   }
 }
@@ -201,29 +201,29 @@ On a Mac, serial ports are not supported (`sawbones-serial` is Linux only); sim 
 
 ## Running it on the brain
 
-Build on the brain (or cross-build for aarch64) and install to `/usr/local/bin/saw-bench`. Write the configuration to `/etc/sawbones/saw-bench.toml` (see the format below). From Claude Code on the Mac, run it over SSH as a stdio server:
+Build on the brain (or cross-build for aarch64) and install to `/usr/local/bin/sawd`. Write the configuration to `/etc/sawbones/saw.toml` (see the format below). From Claude Code on the Mac, run it over SSH as a stdio server:
 
 ```sh
-claude mcp add --transport stdio saw-bench -- ssh brain saw-bench front
+claude mcp add --transport stdio sawd -- ssh brain sawd front
 ```
 
-`saw-bench front` is the relay to the daemon's socket (see the table at the top). The login that runs it needs no instrument group, only the socket's group (`sawbones-mcp`), and must be a `[[principal]]` in the configuration. SSH is still the authentication to the brain; the principal (who the daemon thinks is asking) is the login's Unix user.
+`sawd front` is the relay to the daemon's socket (see the table at the top). The login that runs it needs no instrument group, only the socket's group (`sawbones-mcp`), and must be a `[[principal]]` in the configuration. SSH is still the authentication to the brain; the principal (who the daemon thinks is asking) is the login's Unix user.
 
-`deploy/brain/saw-bench.service` runs `saw-bench daemon`: the poll loop, the export outbox in `/var/lib/sawbones` and MCP on `/run/sawbones/saw-bench.sock`.
+`deploy/brain/sawd.service` runs `sawd daemon`: the poll loop, the export outbox in `/var/lib/sawbones` and MCP on `/run/sawbones/sawd.sock`.
 
 ## Configuration
 
 TOML, strict: an unknown key, a key that does not fit the instrument's kind, a duplicate id or an out-of-range value is an error. No secrets: endpoints are device paths.
 
 ```toml
-bench_id = "bench-1"      # optional: this bench's name in the signed text; the daemon's --bench-id must equal it
+unit_id = "bench-1"      # optional: this bench's name in the signed text; the daemon's --unit-id must equal it
 config_serial = 1         # optional, default 0: raise it with every signed change; the daemon refuses a lower one than it accepted before
 
 [host]
 poll_ms = 1000            # default poll period, 50 to 3600000
 history = 64              # readings kept per channel, 1 to 1024
 allow_stimulus = false    # decision #311
-bench_max_volts = "12"    # volt readings above this are counted as exceptions
+max_volts = "12"    # volt readings above this are counted as exceptions
 usb_sys_root = "/sys"
 time_source = "real_time_clock"   # unknown (default), real_time_clock, network_time, gnss
 heartbeat_s = 60          # outbox heartbeat for unchanged values, 0 to 86400
@@ -302,19 +302,19 @@ A `serial_tap` is always `never` (leave `mark` out; `ask` on a tap is refused) a
 **Signing the configuration** (design section 3: configuration is yours only if you signed it; decision 13: one key per kind of approval). The signature covers a canonical text of the parsed configuration, so comments, spacing and the order of keys, instruments and pairs do not matter, and every field that changes behaviour does. Its SHA-256 is the digest `orient` shows.
 
 ```text
-saw-bench config canonical /etc/sawbones/saw-bench.toml > saw-bench.toml.canonical
-saw-bench config diff /etc/sawbones/saw-bench.toml --state-dir /var/lib/sawbones     # what changed since the last signed one
-ssh-keygen -Y sign -n sawbones-config -f <your config key> saw-bench.toml.canonical   # writes saw-bench.toml.canonical.sig
-mv saw-bench.toml.canonical.sig /etc/sawbones/saw-bench.toml.sig                      # the signature sits next to the file as <config path>.sig
+sawd config canonical /etc/sawbones/saw.toml > saw.toml.canonical
+sawd config diff /etc/sawbones/saw.toml --state-dir /var/lib/sawbones     # what changed since the last signed one
+ssh-keygen -Y sign -n sawbones-config -f <your config key> saw.toml.canonical   # writes saw.toml.canonical.sig
+mv saw.toml.canonical.sig /etc/sawbones/saw.toml.sig                      # the signature sits next to the file as <config path>.sig
 ```
 
 The signature file is a detached, armoured OpenSSH signature over exactly the bytes `config canonical` prints, in the namespace `sawbones-config`. Review the difference (`config diff`) before you sign: it shows lines removed (`- `) and added (`+ `) against the canonical text the daemon last accepted as signed, kept as `config.signed` in the state directory (all lines are new the first time).
 
-**The trust anchor is not in the file it vouches for (#496).** The `[daemon]` table is not signed, so the allowed-signers file is named by the daemon's start arguments, `saw-bench daemon ... --config-allowed-signers PATH` (default `/etc/sawbones/config_allowed_signers`), and a file that still sets `config_allowed_signers` is refused. The file and every directory above it must be owned by root or the daemon's own user and not writable by group or others; otherwise the configuration is `unsigned (allowed_signers_not_owner_only)`. The principals (name and user id, in user-id order) are in the signed text as `daemon principal <name> <uid>` lines; `saw-bench config canonical` adds them when the file has a `[[principal]]` and leaves them out otherwise (the single-process modes have none).
+**The trust anchor is not in the file it vouches for (#496).** The `[daemon]` table is not signed, so the allowed-signers file is named by the daemon's start arguments, `sawd daemon ... --config-allowed-signers PATH` (default `/etc/sawbones/config_allowed_signers`), and a file that still sets `config_allowed_signers` is refused. The file and every directory above it must be owned by root or the daemon's own user and not writable by group or others; otherwise the configuration is `unsigned (allowed_signers_not_owner_only)`. The principals (name and user id, in user-id order) are in the signed text as `daemon principal <name> <uid>` lines; `sawd config canonical` adds them when the file has a `[[principal]]` and leaves them out otherwise (the single-process modes have none).
 
-**One bench, and never an older file (#497).** The canonical text begins `sawbones-config canonical v2`, then `bench_id <id>` (`none` if the file sets none) and `config_serial <n>` (0 if unset). A signature that verifies counts only if the signed `bench_id` equals the daemon's `--bench-id` (else `unsigned (other_bench)`, or `no_bench_id` when either side has none) and the signed `config_serial` is not lower than the highest the daemon accepted before (else `unsigned (serial_rolled_back)`). The highest accepted serial is kept in `config.serial` in the state directory (mode 0600, written atomically) and moves only when a signature is accepted; a record that cannot be read or written is `serial_state_bad`. Raise `config_serial` every time you sign a changed file. Expiry is not here: it belongs with the approval helper (#330).
+**One bench, and never an older file (#497).** The canonical text begins `sawbones-config canonical v3`, then `unit_id <id>` (`none` if the file sets none) and `config_serial <n>` (0 if unset). A signature that verifies counts only if the signed `unit_id` equals the daemon's `--unit-id` (else `unsigned (other_unit)`, or `no_unit_id` when either side has none) and the signed `config_serial` is not lower than the highest the daemon accepted before (else `unsigned (serial_rolled_back)`). The highest accepted serial is kept in `config.serial` in the state directory (mode 0600, written atomically) and moves only when a signature is accepted; a record that cannot be read or written is `serial_state_bad`. Raise `config_serial` every time you sign a changed file. Expiry is not here: it belongs with the approval helper (#330).
 
-Every line of that file must be exactly `owner namespaces="sawbones-config" <key type> <base64 key> [comment]`: the principal `owner`, this one namespace and nothing else. **A key must be listed for this namespace only.** A line for another principal, with no `namespaces`, or listing more than `sawbones-config` (for example a key also used to approve sends or a root window) makes the whole file refused (`allowed_signers_bad`). At start the daemon runs `ssh-keygen -Y verify -n sawbones-config -I owner` (fixed arguments, no shell, a 5-second limit) with the canonical text on standard input. If it verifies, `orient` shows `config: digest <8 hex>, signed (key SHA256:...)` and the accepted text is written to `config.signed`. In every other case the daemon still starts, read-only, and `orient` shows `unsigned (<reason>)` with one of: `no_allowed_signers`, `allowed_signers_not_owner_only`, `allowed_signers_bad`, `no_signature`, `signature_unreadable`, `bad_signature` (wrong namespace, a key not listed, or the file changed after signing), `verifier_failed` (could not run or timed out), `verify_output_unexpected`, `no_bench_id`, `other_bench`, `serial_rolled_back`, `serial_state_bad`, `serial_text_changed` (the same serial as the one already accepted, over a different text: raise the serial; #510). The single-process modes (`--sim`, `--config`) are always unsigned (`no_allowed_signers`). No port is sendable either way: there is no send path in this phase.
+Every line of that file must be exactly `owner namespaces="sawbones-config" <key type> <base64 key> [comment]`: the principal `owner`, this one namespace and nothing else. **A key must be listed for this namespace only.** A line for another principal, with no `namespaces`, or listing more than `sawbones-config` (for example a key also used to approve sends or a root window) makes the whole file refused (`allowed_signers_bad`). At start the daemon runs `ssh-keygen -Y verify -n sawbones-config -I owner` (fixed arguments, no shell, a 5-second limit) with the canonical text on standard input. If it verifies, `orient` shows `config: digest <8 hex>, signed (key SHA256:...)` and the accepted text is written to `config.signed`. In every other case the daemon still starts, read-only, and `orient` shows `unsigned (<reason>)` with one of: `no_allowed_signers`, `allowed_signers_not_owner_only`, `allowed_signers_bad`, `no_signature`, `signature_unreadable`, `bad_signature` (wrong namespace, a key not listed, or the file changed after signing), `verifier_failed` (could not run or timed out), `verify_output_unexpected`, `no_unit_id`, `other_unit`, `serial_rolled_back`, `serial_state_bad`, `serial_text_changed` (the same serial as the one already accepted, over a different text: raise the serial; #510). The single-process modes (`--sim`, `--config`) are always unsigned (`no_allowed_signers`). No port is sendable either way: there is no send path in this phase.
 
 Kinds: `xdm1241`, `km003c`, `sht45`, `ds18b20`, `dht22`, `accel`, `ld2410`, `brain`, `pinecil`, `serial_tap`, `netcheck`. Pairs name source ids (`ds18b20-0/probe`, `km003c/vbus`), never quantities. `discover` works for `km003c` and `sht45` and needs exactly one match.
 

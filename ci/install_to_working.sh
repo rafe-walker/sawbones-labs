@@ -9,10 +9,10 @@
 #   - the service is active and stays active; its journal; its sandbox
 #     (no capabilities, no new privileges, a seccomp filter, nothing writable
 #     outside the state directory);
-#   - the way the runbook tells an agent to connect (`saw-bench front`, the
+#   - the way the runbook tells an agent to connect (`sawd front`, the
 #     relay to the daemon's socket, as a login user that is not the service user
 #     and is in no instrument group; the daemon is the service): every tool
-#     called, replies checked by ci/smoke_saw_bench.py's checkers;
+#     called, replies checked by ci/smoke_sawd.py's checkers;
 #   - the daemon's trust boundary, as real users: the login still gets readings
 #     from files only the service user can read; two logins mapped to two
 #     principals are named by the daemon from their user ids and each has its
@@ -34,10 +34,10 @@
 # run anywhere but a GitHub-hosted runner (CI=true, GITHUB_ACTIONS=true,
 # RUNNER_ENVIRONMENT=github-hosted).
 #
-# Usage: ci/install_to_working.sh PATH_TO_SAW_BENCH
-#        ci/install_to_working.sh --kit-only PATH_TO_SAW_BENCH
-#        ci/install_to_working.sh --no-doors PATH_TO_SAW_BENCH
-#        ci/install_to_working.sh --doors=STEP,STEP PATH_TO_SAW_BENCH
+# Usage: ci/install_to_working.sh PATH_TO_SAWD
+#        ci/install_to_working.sh --kit-only PATH_TO_SAWD
+#        ci/install_to_working.sh --no-doors PATH_TO_SAWD
+#        ci/install_to_working.sh --doors=STEP,STEP PATH_TO_SAWD
 #        ci/install_to_working.sh --self-test    (anywhere, no root)
 #
 # --no-doors and --doors=STEPS (#565) split the job so its legs run in parallel on
@@ -68,9 +68,9 @@ README="$ROOT/deploy/brain/README.md"
 # The access-kit checks (#328): functions, sourced. Step 8 runs them.
 # shellcheck source=/dev/null
 . "$ROOT/ci/agent_access_checks.sh"
-FAKE=/opt/saw-bench-ci
-CONFIG=/etc/sawbones/saw-bench.toml
-BIN_PATH=/usr/local/bin/saw-bench
+FAKE=/opt/sawd-ci
+CONFIG=/etc/sawbones/saw.toml
+BIN_PATH=/usr/local/bin/sawd
 STATE=/var/lib/sawbones
 LOGIN_USER=sawlogin
 LOGIN2_USER=sawlogin2
@@ -99,13 +99,13 @@ row() { # row STEP RESULT DETAIL
     printf '| %s | %s | %s |\n' "$1" "$2" "$3" >>"$ROWS"
     printf '   -> %s: %s %s\n' "$1" "$2" "$3"
 }
-journal() { sudo journalctl -u saw-bench --no-pager -n "${1:-80}" 2>&1 || true; }
+journal() { sudo journalctl -u sawd --no-pager -n "${1:-80}" 2>&1 || true; }
 die() {
     echo "install_to_working: FAILED: $*" >&2
     row "FAILED" "fail" "$*"
     exit 1
 }
-prop() { sudo systemctl show -p "$1" --value saw-bench; }
+prop() { sudo systemctl show -p "$1" --value sawd; }
 
 # wait_for SECONDS DESCRIPTION COMMAND...: poll once a second.
 wait_for() {
@@ -117,18 +117,18 @@ wait_for() {
     done
     die "timed out after ${secs} s waiting for $what"
 }
-is_active() { [ "$(sudo systemctl is-active saw-bench)" = active ]; }
+is_active() { [ "$(sudo systemctl is-active sawd)" = active ]; }
 
 # stays_active SECONDS: active now and every second after, with no restart.
 stays_active() {
     local secs=$1 i before after
     before=$(prop NRestarts)
     for ((i = 0; i < secs; i++)); do
-        is_active || die "saw-bench is not active ($(sudo systemctl is-active saw-bench)) ${i} s after it was seen active"
+        is_active || die "sawd is not active ($(sudo systemctl is-active sawd)) ${i} s after it was seen active"
         sleep 1
     done
     after=$(prop NRestarts)
-    [ "$before" = "$after" ] || die "saw-bench restarted by itself (NRestarts $before -> $after)"
+    [ "$before" = "$after" ] || die "sawd restarted by itself (NRestarts $before -> $after)"
 }
 
 cleanup() {
@@ -142,11 +142,11 @@ cleanup() {
         sudo "$AA_KIT/setup-agent-access.sh" --remove >/dev/null 2>&1 || echo "note: setup-agent-access.sh --remove did not finish; removing by hand"
     fi
     aa_cleanup
-    sudo systemctl stop saw-bench 2>/dev/null || true
-    sudo systemctl disable saw-bench 2>/dev/null || true
-    sudo systemctl reset-failed saw-bench 2>/dev/null || true
-    sudo rm -f /etc/systemd/system/saw-bench.service "$BIN_PATH" /etc/udev/rules.d/99-sawbones-bench.rules
-    sudo rm -rf /etc/sawbones "$STATE" "$FAKE" /etc/systemd/system/multi-user.target.wants/saw-bench.service
+    sudo systemctl stop sawd 2>/dev/null || true
+    sudo systemctl disable sawd 2>/dev/null || true
+    sudo systemctl reset-failed sawd 2>/dev/null || true
+    sudo rm -f /etc/systemd/system/sawd.service "$BIN_PATH" /etc/udev/rules.d/99-sawbones.rules
+    sudo rm -rf /etc/sawbones "$STATE" "$FAKE" /etc/systemd/system/multi-user.target.wants/sawd.service
     sudo systemctl daemon-reload || true
     sudo udevadm control --reload || true
     for u in $ALL_USERS "$SERVICE_USER"; do
@@ -159,7 +159,7 @@ cleanup() {
     if getent group sawbones-mcp >/dev/null; then sudo groupdel sawbones-mcp || true; fi
     if [ "$INSTALLED_BLUEZ" = 1 ]; then sudo apt-get remove -y bluez >/dev/null 2>&1 || echo "note: could not remove bluez"; fi
     local left=""
-    for p in /etc/systemd/system/saw-bench.service "$BIN_PATH" /etc/udev/rules.d/99-sawbones-bench.rules /etc/sawbones "$STATE" "$FAKE"; do
+    for p in /etc/systemd/system/sawd.service "$BIN_PATH" /etc/udev/rules.d/99-sawbones.rules /etc/sawbones "$STATE" "$FAKE"; do
         if [ -e "$p" ]; then left="$left $p"; fi
     done
     for u in $ALL_USERS "$SERVICE_USER"; do
@@ -181,7 +181,7 @@ finish() {
     if [ "$status" -ne 0 ] && [ "$CLEAN_CHECKED" = 1 ]; then
         echo "---- the first failure: the unit's journal ----" >&2
         journal 120 >&2
-        sudo systemctl status saw-bench --no-pager 2>&1 | head -n 30 >&2 || true
+        sudo systemctl status sawd --no-pager 2>&1 | head -n 30 >&2 || true
     fi
     cleanup || status=1
     if [ -n "${INSTALL_SUMMARY:-}" ]; then
@@ -208,8 +208,8 @@ refuse() {
 # no sudo.
 install_present() {
     local found="" p u
-    for p in /etc/sawbones "$STATE" "$FAKE" "$BIN_PATH" /etc/systemd/system/saw-bench.service \
-        /etc/udev/rules.d/99-sawbones-bench.rules /etc/systemd/system/multi-user.target.wants/saw-bench.service; do
+    for p in /etc/sawbones "$STATE" "$FAKE" "$BIN_PATH" /etc/systemd/system/sawd.service \
+        /etc/udev/rules.d/99-sawbones.rules /etc/systemd/system/multi-user.target.wants/sawd.service; do
         if [ -e "$p" ] || [ -L "$p" ]; then found="$found $p"; fi
     done
     for u in "$SERVICE_USER" $ALL_USERS; do
@@ -284,12 +284,12 @@ self_test() {
     t "the README names the commands the script runs (groupadd)" grep -q '^sudo groupadd --system sawbones$' <<<"$cmds"
     t "the README names the commands the script runs (groupadd mcp)" grep -q '^sudo groupadd --system sawbones-mcp$' <<<"$cmds"
     t "the README names the commands the script runs (usermod)" grep -q "^sudo usermod -aG sawbones-mcp \"\\\$USER\"" <<<"$cmds"
-    t "the README names the commands the script runs (rules)" grep -q '^sudo install -m 0644 99-sawbones-bench.rules /etc/udev/rules.d/$' <<<"$cmds"
+    t "the README names the commands the script runs (rules)" grep -q '^sudo install -m 0644 99-sawbones.rules /etc/udev/rules.d/$' <<<"$cmds"
     t "the README names the commands the script runs (useradd)" grep -q '^sudo useradd --system --no-create-home --shell /usr/sbin/nologin --gid sawbones sawbones$' <<<"$cmds"
-    t "the README names the commands the script runs (binary)" grep -q '^sudo install -m 0755 saw-bench /usr/local/bin/saw-bench$' <<<"$cmds"
-    t "the README names the commands the script runs (config)" grep -q '^sudo install -m 0644 saw-bench.toml /etc/sawbones/saw-bench.toml$' <<<"$cmds"
-    t "the README names the commands the script runs (unit)" grep -q '^sudo install -m 0644 saw-bench.service /etc/systemd/system/$' <<<"$cmds"
-    t "the README names the commands the script runs (enable)" grep -q 'systemctl enable --now saw-bench' <<<"$cmds"
+    t "the README names the commands the script runs (binary)" grep -q '^sudo install -m 0755 sawd /usr/local/bin/sawd$' <<<"$cmds"
+    t "the README names the commands the script runs (config)" grep -q '^sudo install -m 0644 saw.toml /etc/sawbones/saw.toml$' <<<"$cmds"
+    t "the README names the commands the script runs (unit)" grep -q '^sudo install -m 0644 sawd.service /etc/systemd/system/$' <<<"$cmds"
+    t "the README names the commands the script runs (enable)" grep -q 'systemctl enable --now sawd' <<<"$cmds"
 
     # The guard: each refusal, with the other arguments good.
     local good=(true true github-hosted Linux Linux runner yes /w/repo /w/repo "")
@@ -403,7 +403,7 @@ else
     refuse "$reason"
 fi
 [ $# -eq 1 ] || {
-    echo "usage: $0 [--kit-only|--no-doors|--doors=STEP,STEP] PATH_TO_SAW_BENCH | --self-test" >&2
+    echo "usage: $0 [--kit-only|--no-doors|--doors=STEP,STEP] PATH_TO_SAWD | --self-test" >&2
     exit 2
 }
 BIN=$(readlink -f "$1")
@@ -448,21 +448,21 @@ UID3=$(id -u "$LOGIN3_USER")
 sudo install -d -m 0755 -o "$(id -un)" "$FAKE"
 python3 -I "$HELPER" fake-tree "$FAKE"
 mkdir -p "$STAGE"
-cp "$BIN" "$STAGE/saw-bench"
-cp "$ROOT/deploy/brain/saw-bench.service" "$ROOT/deploy/brain/99-sawbones-bench.rules" "$STAGE/"
+cp "$BIN" "$STAGE/sawd"
+cp "$ROOT/deploy/brain/sawd.service" "$ROOT/deploy/brain/99-sawbones.rules" "$STAGE/"
 python3 -I "$HELPER" config "$FAKE" --socket-group sawbones-mcp \
-    --principal "mac-1=$UID1" --principal "mac-2=$UID2" --principal "mac-3=$UID3" >"$STAGE/saw-bench.toml"
-chmod 0755 "$STAGE/saw-bench"
-cat "$STAGE/saw-bench.toml"
+    --principal "mac-1=$UID1" --principal "mac-2=$UID2" --principal "mac-3=$UID3" >"$STAGE/saw.toml"
+chmod 0755 "$STAGE/sawd"
+cat "$STAGE/saw.toml"
 row "fake trees" "pass" "powerz hwmon, SHT45, DS18B20, DHT22, brain health, USB tree, under $FAKE; five logins made ($ALL_USERS), three mapped to principals mac-1, mac-2, mac-3"
 
 # SERIAL FAKES HOOK -------------------------------------------------------------
 # The meter (xdm1241), the radar (ld2410) and the iron (pinecil) are left out of
 # this first version. Another agent is building pty-backed fakes: a binary
-# `saw-fake-bench --dir DIR` that writes DIR/bench.toml. When it exists, start it
+# `sawd-fake --dir DIR` that writes DIR/saw.toml. When it exists, start it
 # HERE (before the README commands run, so the configuration is complete when it
 # is installed), background it, and append the instruments and pairs in
-# DIR/bench.toml to "$STAGE/saw-bench.toml". Add its instrument ids to
+# DIR/saw.toml to "$STAGE/saw.toml". Add its instrument ids to
 # INSTRUMENTS and to EXPECTED_READINGS in ci/install_to_working.py, and add the
 # "vbus" pair of the sim configuration. Kill the fake in cleanup().
 #
@@ -512,8 +512,8 @@ row "README commands" "pass" "${#CMDS[@]} sudo commands run as written (bluez in
 
 # udev: the rules file loads. `udevadm verify` exists from systemd 254.
 if udevadm verify --help >/dev/null 2>&1; then
-    udevadm verify /etc/udev/rules.d/99-sawbones-bench.rules || die "udevadm verify refused the rules file"
-    row "udev rules" "pass" "udevadm verify accepts 99-sawbones-bench.rules"
+    udevadm verify /etc/udev/rules.d/99-sawbones.rules || die "udevadm verify refused the rules file"
+    row "udev rules" "pass" "udevadm verify accepts 99-sawbones.rules"
 else
     row "udev rules" "skipped" "this udevadm has no verify command"
 fi
@@ -521,26 +521,26 @@ fi
 # ---- 3. the service is up ---------------------------------------------------
 
 say "3. the service"
-wait_for 20 "saw-bench to be active" is_active
+wait_for 20 "sawd to be active" is_active
 stays_active 6
 echo "MainPID $(prop MainPID), NRestarts $(prop NRestarts), Result $(prop Result)"
 journal 20
 row "service" "pass" "active and no restart over 6 s"
-{ sudo systemd-analyze security saw-bench --no-pager 2>&1 || true; } >"$WORK/security.txt"
+{ sudo systemd-analyze security sawd --no-pager 2>&1 || true; } >"$WORK/security.txt"
 tail -n 4 "$WORK/security.txt"
-score=$(sed -n 's/.*Overall exposure level for saw-bench.service: \([0-9.]*\) .*/\1/p' "$WORK/security.txt")
+score=$(sed -n 's/.*Overall exposure level for sawd.service: \([0-9.]*\) .*/\1/p' "$WORK/security.txt")
 [ -n "$score" ] || die "systemd-analyze security printed no overall exposure level"
 awk -v s="$score" 'BEGIN { exit !(s + 0 <= 2.0) }' || die "systemd-analyze security exposure $score is above 2.0 (it was 1.5 on the first run)"
 row "unit hardening score" "pass" "systemd-analyze security overall exposure $score (limit 2.0)"
 # What systemd will really run (drop-ins and expansion included) must not carry
 # the daemon's development-only switch.
-if sudo systemctl show -p ExecStart saw-bench | grep -q -- '--allow-own-uid'; then die "the unit as systemd reads it passes --allow-own-uid"; fi
-row "no development switch" "pass" "systemctl show -p ExecStart saw-bench does not carry --allow-own-uid"
+if sudo systemctl show -p ExecStart sawd | grep -q -- '--allow-own-uid'; then die "the unit as systemd reads it passes --allow-own-uid"; fi
+row "no development switch" "pass" "systemctl show -p ExecStart sawd does not carry --allow-own-uid"
 # The installed binary has no such switch at all (it is compiled into debug builds only).
 rc=0
 "$BIN_PATH" daemon --allow-own-uid --config /nonexistent --state-dir /nonexistent >/dev/null 2>&1 || rc=$?
-[ "$rc" = 2 ] || die "the installed saw-bench accepted --allow-own-uid (exit $rc, expected 2: unknown argument)"
-row "no development switch in the binary" "pass" "saw-bench daemon --allow-own-uid exits 2 (usage): the switch is compiled only into debug builds"
+[ "$rc" = 2 ] || die "the installed sawd accepted --allow-own-uid (exit $rc, expected 2: unknown argument)"
+row "no development switch in the binary" "pass" "sawd daemon --allow-own-uid exits 2 (usage): the switch is compiled only into debug builds"
 PID=$(prop MainPID)
 [ "$PID" -gt 0 ] || die "no main process"
 
@@ -609,11 +609,11 @@ if [ -z "$DOOR_STEPS" ]; then # steps 4 to 7 are skipped in a --doors leg (#565)
 # ---- 4. an agent connects the way the runbook says ---------------------------
 
 say "4. MCP clients connect the way the runbook says, through the daemon"
-# crates/sawbones-mvp-host/README.md: claude mcp add ... -- ssh brain saw-bench
+# crates/sawbones-mvp-host/README.md: claude mcp add ... -- ssh brain sawd
 # front. The ssh hop is not made here; the command it runs is, as users that are
 # not the service user and are in no instrument group. The daemon (the unit) is
 # the only process that opens the instruments.
-FRONT=(/usr/local/bin/saw-bench front)
+FRONT=(/usr/local/bin/sawd front)
 as_user() { local u="$1"; shift; sudo -n -u "$u" "$@"; }
 sudo -n -u "$LOGIN_USER" "${FRONT[@]}" --help >/dev/null 2>&1 || true
 
@@ -632,7 +632,7 @@ row "one latch per principal" "pass" "mac-1 tripped, mac-2 stayed as it was; a n
 
 # the full session, as the first login, through the front end.
 python3 -I "$HELPER" session --principal mac-1 sudo -n -u "$LOGIN_USER" "${FRONT[@]}" | tee "$WORK/session.md"
-row "MCP session" "pass" "through saw-bench front as an unprivileged login, in no instrument group: initialize, tools/list and every tool answered (render in all three kinds); replies pass the smoke checkers (live)"
+row "MCP session" "pass" "through sawd front as an unprivileged login, in no instrument group: initialize, tools/list and every tool answered (render in all three kinds); replies pass the smoke checkers (live)"
 is_active || die "the service stopped during the MCP session"
 
 # an unmapped user is refused before any tool; a user outside the group cannot connect.
@@ -654,7 +654,7 @@ row "front end killed" "pass" "the daemon kept serving: another connection and a
 # restarting the daemon: an open front end exits 3 with its fixed line; the
 # latches are carried over, never silently cleared.
 python3 -I "$HELPER" restart-front sudo -n -u "$LOGIN_USER" "${FRONT[@]}"
-wait_for 20 "saw-bench to be active again after the restart check" is_active
+wait_for 20 "sawd to be active again after the restart check" is_active
 stays_active 3
 wait_for 20 "the socket to answer after the restart" python3 -I "$HELPER" latch-line sudo -n -u "$LOGIN3_USER" "${FRONT[@]}"
 l1=$(python3 -I "$HELPER" latch-line sudo -n -u "$LOGIN_USER" "${FRONT[@]}")
@@ -696,8 +696,8 @@ row "state tree private" "pass" "find $STATE -perm /077 prints nothing (positive
 
 say "6a. systemctl restart"
 python3 -I "$HELPER" set-value "$FAKE" climate 26.0 # a change the filter must pass
-sudo systemctl restart saw-bench
-wait_for 20 "saw-bench to be active after restart" is_active
+sudo systemctl restart sawd
+wait_for 20 "sawd to be active after restart" is_active
 sleep 8
 sudo python3 -I "$HELPER" outbox "$STATE" "$SERVICE_USER" --node-sha "$P_node" --after-last "$P_last" --after-count "$P_count" --expect climate/temp=26 | tee "$WORK/ob2"
 Q_count=$(sed -n 's/^count=//p' "$WORK/ob2")
@@ -707,8 +707,8 @@ row "restart" "pass" "back active; the changed climate/temp (26) is in the outbo
 
 say "6b. crash (SIGKILL), Restart=on-failure"
 before_pid=$(prop MainPID)
-sudo systemctl kill --signal=SIGKILL saw-bench
-wait_for 30 "systemd to restart saw-bench after SIGKILL" bash -c "[ \"\$(sudo systemctl show -p NRestarts --value saw-bench)\" -ge 1 ] && [ \"\$(sudo systemctl is-active saw-bench)\" = active ]"
+sudo systemctl kill --signal=SIGKILL sawd
+wait_for 30 "systemd to restart sawd after SIGKILL" bash -c "[ \"\$(sudo systemctl show -p NRestarts --value sawd)\" -ge 1 ] && [ \"\$(sudo systemctl is-active sawd)\" = active ]"
 [ "$(prop MainPID)" != "$before_pid" ] || die "the main process did not change after SIGKILL"
 sleep 8
 sudo python3 -I "$HELPER" outbox "$STATE" "$SERVICE_USER" --node-sha "$P_node" --after-last "$Q_last" --after-count "$Q_count" | tee "$WORK/ob3"
@@ -723,11 +723,11 @@ row "crash" "pass" "restarted by systemd (NRestarts $(prop NRestarts)); outbox c
 fails_to_start() {
     local name=$1 want=$2 mark
     mark=$(date '+%Y-%m-%d %H:%M:%S')
-    sudo systemctl reset-failed saw-bench 2>/dev/null || true
-    sudo systemctl restart saw-bench
+    sudo systemctl reset-failed sawd 2>/dev/null || true
+    sudo systemctl restart sawd
     sleep 8
     local log
-    log=$(sudo journalctl -u saw-bench --since "$mark" --no-pager -o cat 2>&1 || true)
+    log=$(sudo journalctl -u sawd --since "$mark" --no-pager -o cat 2>&1 || true)
     printf '%s\n' "$log" | tail -n 8
     grep -qF -- "$want" <<<"$log" || die "$name: the journal lacks \"$want\""
     [ "$(prop ExecMainStatus)" = 1 ] || die "$name: ExecMainStatus is $(prop ExecMainStatus), expected 1"
@@ -765,23 +765,23 @@ fails_to_start "state tree reachable" "failed its check"
 sudo rm -f "$STATE/stray-capture"
 
 say "7d. the binary is missing: the unit is skipped, quietly"
-sudo systemctl stop saw-bench
-sudo systemctl reset-failed saw-bench 2>/dev/null || true
+sudo systemctl stop sawd
+sudo systemctl reset-failed sawd 2>/dev/null || true
 sudo mv "$BIN_PATH" "$BIN_PATH.away"
 mark=$(date '+%Y-%m-%d %H:%M:%S')
-sudo systemctl start saw-bench || true
+sudo systemctl start sawd || true
 sleep 1
-log=$(sudo journalctl -u saw-bench --since "$mark" --no-pager -o cat 2>&1 || true)
+log=$(sudo journalctl -u sawd --since "$mark" --no-pager -o cat 2>&1 || true)
 printf '%s\n' "$log" | tail -n 4
 grep -qF "ConditionPathExists=$BIN_PATH" <<<"$log" || die "no 'unmet condition' line in the journal for the missing binary"
-[ "$(sudo systemctl is-active saw-bench)" != active ] || die "the unit is active without its binary"
+[ "$(sudo systemctl is-active sawd)" != active ] || die "the unit is active without its binary"
 sudo mv "$BIN_PATH.away" "$BIN_PATH"
 row "negative: binary missing" "pass" "unit skipped (ConditionPathExists), not active, no failure"
 
 say "7e. recovery after the negative checks"
-sudo systemctl reset-failed saw-bench 2>/dev/null || true
-sudo systemctl restart saw-bench
-wait_for 20 "saw-bench to be active again" is_active
+sudo systemctl reset-failed sawd 2>/dev/null || true
+sudo systemctl restart sawd
+wait_for 20 "sawd to be active again" is_active
 stays_active 5
 sleep 5
 sudo python3 -I "$HELPER" outbox "$STATE" "$SERVICE_USER" --node-sha "$P_node" --after-last "$P_last" | tee "$WORK/ob4"
