@@ -51,7 +51,7 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 - **#382:** the `WorldText` guard, and derived `Hash`/`Serialize` leaks.
 - **#383:** corrupt coverage profraw files.
 - **#359:** stays open only to run the agent-boundary check on the real Raspberry Pi OS image.
-- **#479** and **#513:** access-kit and agent-boundary review notes (non-blocking).
+- **#479** and **#513:** fixed and merged (#525). Left over: #527 (split the boundary-check script) and #570 (pin the directory in the undo; behavioural tests for the FIFO and swapped-link cases).
 - **Older:** #341, #343, #344, #349 to #354, #356, #360 and #362.
 
 ## What comes next
