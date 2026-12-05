@@ -16,8 +16,11 @@
 //!   after the intent line and the head mirror are both synced. After any
 //!   failed write the journal refuses every further write until it is opened
 //!   again, so the file never holds a line the host did not see land.
-//!   Every such failure reaches a caller of the [`Journal`] trait as the one
-//!   [`JournalError::Unavailable`] (reported as [`JOURNAL_UNAVAILABLE`], #475).
+//!   A failure before anything is written reaches a caller of the
+//!   [`Journal`] trait as [`JournalError::Unavailable`] (reported as
+//!   [`JOURNAL_UNAVAILABLE`], #475); a failure after the bytes were handed to
+//!   the OS (durability unknown) as [`JournalError::Unknown`]; a key or
+//!   outcome the host got wrong as [`JournalError::Invalid`].
 //! - After a crash, an intent with no outcome is listed by
 //!   [`Journal::unsettled`]. It is never reported as failed and never
 //!   retried here; the host settles it after the restart by appending an
@@ -120,7 +123,9 @@ impl Entry {
 
 /// Why the file journal could not be opened or written. Host-written; no
 /// file content. Through the [`Journal`] trait every one of these is
-/// [`JournalError::Unavailable`].
+/// [`JournalError::Unavailable`], except a write of unknown durability
+/// ([`JournalError::Unknown`]) and a host's bad key or intent
+/// ([`JournalError::Invalid`], nothing written).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FileJournalError {
@@ -235,9 +240,43 @@ impl FileJournalError {
     }
 }
 
+impl FileJournalError {
+    /// Whether this is a failure after bytes were handed to the OS, so the
+    /// entry may or may not be durable.
+    fn is_unknown(&self) -> bool {
+        matches!(
+            self,
+            Self::Io(
+                "append to the journal"
+                    | "sync the journal"
+                    | "index a journal entry"
+                    | "write the head mirror"
+            )
+        )
+    }
+}
+
 impl From<FileJournalError> for JournalError {
+    /// A write whose durability is unknown is [`JournalError::Unknown`]; a
+    /// key or intent the host got wrong (nothing written) is
+    /// [`JournalError::Invalid`]; everything else is
+    /// [`JournalError::Unavailable`].
     fn from(e: FileJournalError) -> Self {
-        JournalError::Unavailable(e.to_string())
+        let msg = e.to_string();
+        if e.is_unknown() {
+            JournalError::Unknown(msg)
+        } else if matches!(
+            e,
+            FileJournalError::TooLong
+                | FileJournalError::NoOpenIntent
+                | FileJournalError::KeyInFlight
+                | FileJournalError::KeyBound
+                | FileJournalError::KeyReused
+        ) {
+            JournalError::Invalid(msg)
+        } else {
+            JournalError::Unavailable(msg)
+        }
     }
 }
 

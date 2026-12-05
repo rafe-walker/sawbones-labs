@@ -293,7 +293,7 @@ fn a_bound_key_cannot_land_a_second_atomic_batch() {
     let retry = batch(&a2, "key-twice-001", expect(&a2, &[], &[("t1", None)]));
     assert!(matches!(
         j.commit_atomic(&retry),
-        Err(JournalError::Unavailable(_))
+        Err(JournalError::Invalid(_))
     ));
     assert_eq!(j.records(1, 10).unwrap().len(), 1);
 }

@@ -194,7 +194,7 @@ fn an_outcome_with_no_open_intent_is_refused_and_does_not_poison() {
     // Through the trait it is a JournalError, never a panic.
     assert!(matches!(
         j.append_outcome(&applied(9)),
-        Err(JournalError::Unavailable(_))
+        Err(JournalError::Invalid(_))
     ));
     // Atomic commits are not this journal's mode.
     let batch = crate::journal::AtomicBatch {
@@ -720,6 +720,19 @@ fn regression_475_a_poisoned_journal_is_one_unavailable_error() {
     assert!(!FileJournalError::NoOpenIntent.is_unavailable());
     assert!(!FileJournalError::TooLong.is_unavailable());
     assert!(FileJournalError::Locked.is_unavailable());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_write_of_unknown_durability_is_unknown_through_the_trait() {
+    let dir = scratch("unknown");
+    let mut j = open(&dir);
+    j.fail_next(FailAt::Sync);
+    assert!(matches!(
+        j.append_intent(&intent("key-unknown", "d1")),
+        Err(JournalError::Unknown(_))
+    ));
+    assert!(j.is_poisoned());
     fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -130,7 +130,7 @@ impl MemoryJournal {
             &intent.request_digest,
         ) {
             KeyStatus::Free => Ok(()),
-            _ => Err(JournalError::Unavailable(
+            _ => Err(JournalError::Invalid(
                 "the idempotency key is not free".to_owned(),
             )),
         }
@@ -204,7 +204,7 @@ impl Journal for MemoryJournal {
         match outcome.intent {
             Some(s) if self.open.contains(&s) => {}
             _ => {
-                return Err(JournalError::Unavailable(
+                return Err(JournalError::Invalid(
                     "there is no unsettled intent at that sequence".to_owned(),
                 ))
             }
