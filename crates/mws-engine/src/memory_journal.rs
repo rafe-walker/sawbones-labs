@@ -225,6 +225,11 @@ impl Journal for MemoryJournal {
         }
         // Every check first; nothing below the checks can fail, so the
         // append is all or nothing.
+        if batch.expect.principal != batch.intent.principal {
+            return Err(JournalError::Invalid(
+                "the fences were checked for a different principal than the intent's".into(),
+            ));
+        }
         self.check_key(&batch.intent)?;
         self.check_fences(batch)?;
         self.check_versions(batch)?;

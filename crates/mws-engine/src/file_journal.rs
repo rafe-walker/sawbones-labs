@@ -91,6 +91,14 @@ pub const JOURNAL_UNAVAILABLE: &str = "journal_unavailable";
 /// more steps with before-values fits.
 pub const MAX_LINE: usize = 4 * 1024 * 1024;
 
+/// Most steps in one intent the journal accepts (the host's own limit,
+/// `EngineConfig::max_steps`, is usually far lower).
+pub const MAX_INTENT_STEPS: usize = 4096;
+
+/// Longest idempotency key, request digest, plan id, agent or session the
+/// journal accepts, in bytes.
+pub const MAX_FIELD: usize = 256;
+
 /// The domain tag hashed in front of every entry.
 const CHAIN_TAG: &[u8] = b"mws/journal/1\0";
 /// The first line of the mirror file.
@@ -166,6 +174,9 @@ pub enum FileJournalError {
     KeyBound,
     /// The key is bound to a different request of the same agent.
     KeyReused,
+    /// The intent is malformed (no steps, too many, or a field empty or too
+    /// long); nothing was written.
+    BadIntent(&'static str),
 }
 
 impl fmt::Display for FileJournalError {
@@ -210,6 +221,7 @@ impl fmt::Display for FileJournalError {
                 f.write_str("the key is already bound to this request, whose outcome is settled")
             }
             Self::KeyReused => f.write_str("the key is already bound to a different request"),
+            Self::BadIntent(why) => write!(f, "the intent is refused: {why}"),
         }
     }
 }
@@ -230,6 +242,7 @@ impl FileJournalError {
                 | Self::KeyInFlight
                 | Self::KeyBound
                 | Self::KeyReused
+                | Self::BadIntent(_)
         )
     }
 
@@ -272,6 +285,7 @@ impl From<FileJournalError> for JournalError {
                 | FileJournalError::KeyInFlight
                 | FileJournalError::KeyBound
                 | FileJournalError::KeyReused
+                | FileJournalError::BadIntent(_)
         ) {
             JournalError::Invalid(msg)
         } else {
@@ -293,6 +307,33 @@ pub struct OpenStats {
 }
 
 /// Tests only: where the next append fails.
+/// Bounds an intent before it is written, so a caller cannot grow the
+/// journal (read whole at open) or the in-memory index without limit.
+fn check_intent(i: &Intent) -> Result<(), FileJournalError> {
+    let field = |s: &str| !s.is_empty() && s.len() <= MAX_FIELD;
+    if i.steps.is_empty() || i.steps.len() > MAX_INTENT_STEPS {
+        return Err(FileJournalError::BadIntent(
+            "it needs between 1 and 4096 steps",
+        ));
+    }
+    if !field(&i.idempotency_key) || !field(&i.request_digest) {
+        return Err(FileJournalError::BadIntent(
+            "the idempotency key and request digest must be 1 to 256 bytes",
+        ));
+    }
+    if !field(&i.principal.agent) || !field(&i.principal.session) {
+        return Err(FileJournalError::BadIntent(
+            "the agent and session must be 1 to 256 bytes",
+        ));
+    }
+    if i.plan_id.as_deref().is_some_and(|p| !field(p)) {
+        return Err(FileJournalError::BadIntent(
+            "a plan id must be 1 to 256 bytes",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FailAt {
@@ -440,6 +481,11 @@ fn open_file(path: &Path, me: u32, write: bool) -> Result<Option<File>, FileJour
 impl FileJournal {
     /// Opens (or creates) the journal under `state_dir`, with the head mirror
     /// at `state_dir/journal-head`. `me` is the host user's uid.
+    ///
+    /// Every ancestor of `state_dir` must be owned by root or by `me` and
+    /// not writable by anyone else: the journal checks `state_dir` and what
+    /// is under it, and opens files by path, so a writable ancestor would let
+    /// another user swap the directory between the check and an open.
     ///
     /// Takes an exclusive, non-blocking lock on the journal file first, so a
     /// second open of the same state directory fails with
@@ -757,6 +803,7 @@ impl FileJournal {
         if self.poisoned {
             return Err(FileJournalError::Poisoned);
         }
+        check_intent(intent)?;
         match self.index.lookup(
             &intent.principal,
             &intent.idempotency_key,

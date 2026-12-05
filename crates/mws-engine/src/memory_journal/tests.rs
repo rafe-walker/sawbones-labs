@@ -297,3 +297,17 @@ fn a_bound_key_cannot_land_a_second_atomic_batch() {
     ));
     assert_eq!(j.records(1, 10).unwrap().len(), 1);
 }
+
+#[test]
+fn fences_checked_for_one_principal_cannot_be_written_for_another() {
+    let mut j = MemoryJournal::atomic();
+    let a = who("a", "s1");
+    let b = who("b", "s1");
+    let mut bad = batch(&a, "k-mixed", expect(&b, &[], &[]));
+    bad.intent.principal = a.clone();
+    assert!(matches!(
+        j.commit_atomic(&bad),
+        Err(JournalError::Invalid(_))
+    ));
+    assert!(j.records(1, 100).unwrap().is_empty());
+}

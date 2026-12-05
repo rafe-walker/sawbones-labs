@@ -71,7 +71,9 @@ pub(crate) fn open_regular(path: &Path, me: u32, write: bool) -> Result<Option<F
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(OpenProblem::Refused),
     };
-    if before.file_type().is_symlink() {
+    // Refuse a link, FIFO or device before opening it: opening a FIFO
+    // without O_NONBLOCK would block for ever.
+    if !before.file_type().is_file() {
         return Err(OpenProblem::Refused);
     }
     let f = OpenOptions::new()

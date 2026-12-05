@@ -753,3 +753,29 @@ fn an_entry_longer_than_the_limit_is_refused_and_nothing_is_written() {
     j.write_intent(&wide).unwrap();
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_malformed_intent_is_refused_and_nothing_is_written() {
+    let dir = scratch("badintent");
+    let mut j = open(&dir);
+    let mut none = intent("key-none", "d1");
+    none.steps.clear();
+    assert!(matches!(
+        j.write_intent(&none),
+        Err(FileJournalError::BadIntent(_))
+    ));
+    let empty_key = intent("", "d1");
+    assert!(matches!(
+        j.write_intent(&empty_key),
+        Err(FileJournalError::BadIntent(_))
+    ));
+    let long_key = intent(&"k".repeat(MAX_FIELD + 1), "d1");
+    assert!(matches!(
+        j.write_intent(&long_key),
+        Err(FileJournalError::BadIntent(_))
+    ));
+    assert!(!FileJournalError::BadIntent("x").is_unavailable());
+    assert!(!j.is_poisoned());
+    assert!(j.is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
