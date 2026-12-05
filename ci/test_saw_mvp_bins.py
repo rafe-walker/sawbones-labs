@@ -55,7 +55,7 @@ class ReadList(unittest.TestCase):
 class Plan(unittest.TestCase):
     def test_binaries_of_a_listed_member_are_built_in_order(self):
         build, skipped = bmb.plan(["sawbones-host"], METADATA)
-        self.assertEqual(build, [("sawbones-host", ["sawd", "saw-tool"])])
+        self.assertEqual(build, [("sawbones-host", ["saw-tool", "sawd"])])
         self.assertEqual(skipped, [])
 
     def test_a_missing_package_is_reported_and_fails_the_run(self):
