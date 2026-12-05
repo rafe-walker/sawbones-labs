@@ -703,7 +703,7 @@ fn regression_489_the_random_start_has_forty_bits_and_every_id_fits_the_pattern(
     assert_eq!(first_after(0, false, RANDOM_START_SLOTS + 3), 3 * span);
     for _ in 0..16 {
         let s = random_start();
-        assert!(s >= span && s % span == 0);
+        assert!(s >= span && s.is_multiple_of(span));
         assert!(s + MAX_PLANS_PER_RUN < 1_000_000_000_000_000_000);
     }
     // The id the largest start makes matches the schema's pattern.
