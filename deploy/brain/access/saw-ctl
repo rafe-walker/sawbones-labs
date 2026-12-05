@@ -902,7 +902,7 @@ SOFT_WHY=""
 # HASH_PATHS and of /etc/sudoers*, /etc/cron*, every user's authorized_keys,
 # and the loaded kernel modules. Any failure fails the whole manifest.
 take_manifest() {
-    local out=$1 tmp m f p home _a cp t0 t1 t2 setid_out cap_out rc
+    local out=$1 tmp m f p home _a cp t0 t1 t2 setid_out cap_out rc fh
     local -a prune=() cap_scan=() mounts=()
     MANIFEST_WHY=""
     load_scan_exclude || { jlog "manifest refused: $SCAN_EXCLUDE_FILE is not a root-owned file holding only the line $SCAN_EXCLUDABLE"; return 1; }
@@ -992,7 +992,10 @@ take_manifest() {
                 elif { [ "$f" = "$SHADOW_FILE" ] || [ "$f" = "$SHADOW_BACKUP" ]; } && [ -f "$f" ]; then
                     printf 'file\t%q\t%s\t%s\n' "$f" "$("$P_STAT" -c '%a %u:%g' -- "$f")" "$(shadow_hash "$f")"
                 elif [ -f "$f" ]; then
-                    printf 'file\t%q\t%s\t%s\n' "$f" "$("$P_STAT" -c '%a %u:%g' -- "$f")" "$("${hcmd[@]}" -- "$f" | "$P_CUT" -d' ' -f1)"
+                    # a hash that failed or timed out is a value that differs every time (never an empty one that matches itself)
+                    fh=$("${hcmd[@]}" -- "$f" 2>/dev/null) && fh=${fh%% *} || fh="UNHASHED-$RANDOM$RANDOM-$SECONDS"
+                    [ -n "$fh" ] || fh="UNHASHED-$RANDOM$RANDOM-$SECONDS"
+                    printf 'file\t%q\t%s\t%s\n' "$f" "$("$P_STAT" -c '%a %u:%g' -- "$f")" "$fh"
                 else
                     printf 'other\t%q\t%s\n' "$f" "$("$P_STAT" -c '%F %a %u:%g' -- "$f")"
                 fi

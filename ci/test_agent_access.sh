@@ -3385,6 +3385,7 @@ check "regression_479_authkeys_hash_bounded: a directory named authorized_keys i
 check_sh "regression_479_authkeys_hash_bounded: the hash of a home key file runs under a time limit and find does not descend" "$KIT/saw-ctl" <<'SH'
 grep -qF 'fargs=(-maxdepth 0); hcmd=("$P_TIMEOUT" --kill-after=1 10 "$P_SHA256SUM")' "$1" &&
 grep -qF '"${hcmd[@]}" -- "$f"' "$1" &&
+grep -qF 'fh="UNHASHED-$RANDOM$RANDOM-$SECONDS"' "$1" &&
 grep -qF '"$P_FIND" "$p" "${fargs[@]}" -print0' "$1"
 SH
 
