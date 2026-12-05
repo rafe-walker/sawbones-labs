@@ -99,6 +99,7 @@
 
 pub mod budget;
 pub mod canonical;
+pub mod capture;
 pub mod changes;
 pub mod chart;
 pub mod config;
@@ -115,6 +116,7 @@ pub mod invoke;
 pub mod jobs;
 pub mod journal;
 pub mod latch;
+pub mod operator;
 pub mod outbox;
 pub mod peer;
 pub mod plan;
