@@ -175,7 +175,7 @@ impl ScpiMeterTable {
     /// Whether `body` is, exactly (case aside), a pure query the table lists.
     pub fn is_pure_query(&self, body: &str) -> bool {
         let up = body.to_ascii_uppercase();
-        self.pure.iter().any(|q| *q == up)
+        self.pure.contains(&up)
     }
 }
 
