@@ -45,6 +45,7 @@ pub const SHAPE: &str = "write-result/0.1";
 /// What the call did, in MWS words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Outcome {
     /// Every step landed and was shown.
     Applied,
@@ -61,6 +62,7 @@ pub enum Outcome {
 /// Whether sending the same call again is safe, and with what.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Repeat {
     /// No: it already happened.
     No,
@@ -75,6 +77,7 @@ pub enum Repeat {
 /// The MWS word for one step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ItemOutcome {
     /// The step landed and was shown.
     Applied,
@@ -97,6 +100,7 @@ impl ItemOutcome {
 /// What the host promises about its own state and records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Guarantee {
     /// Every step lands, or the state equals what it was.
     AllOrNothing,
@@ -118,6 +122,7 @@ impl Guarantee {
 /// outcome table and the key rules add.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Code {
     /// A step landed and was put back (item code).
     RolledBack,
@@ -168,6 +173,7 @@ impl Code {
 
 /// One row of the outcome table.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Situation {
     /// Every step landed and was shown.
     Applied,
@@ -353,6 +359,7 @@ pub struct ReceiptInput {
 
 /// A combination the outcome table does not allow.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReceiptError {
     /// What was wrong, in a sentence.
     Invalid(&'static str),
@@ -409,6 +416,11 @@ impl Receipt {
             Situation::Replay { original, .. } => &**original,
             other => other,
         };
+        if input.items.iter().any(|it| {
+            it.code.is_some_and(|c| c == Code::RolledBack) && it.outcome != ItemOutcome::NotApplied
+        }) {
+            return bad("only a not_applied step can carry the code rolled_back");
+        }
         check_core(core, &input)?;
         if core.may_have_effect() && input.journal.is_none() {
             return bad("a call that may have run a step has a journal entry");
@@ -502,7 +514,8 @@ impl Receipt {
         );
         mws.insert("changed".into(), json!(i.changed));
         mws.insert("items".into(), Value::Array(items));
-        if !i.values.is_empty() {
+        mws.insert("guarantee".into(), json!(i.guarantee));
+        {
             mws.insert(
                 "values".into(),
                 Value::Array(
@@ -592,8 +605,8 @@ fn check_core(core: &Situation, i: &ReceiptInput) -> Result<(), ReceiptError> {
         | Situation::ApprovalDeclined
         | Situation::ApprovalExpired
         | Situation::NotPermitted => {
-            if !all(none_landed) {
-                return bad("before any effect every step is not_applied or not_attempted");
+            if !all(none_landed) || i.items.iter().any(put_back) {
+                return bad("before any effect every step is not_applied or not_attempted, and none was put back");
             }
             if !i.changed.is_empty() || !i.values.is_empty() {
                 return bad("before any effect nothing changed");
@@ -763,6 +776,24 @@ mod tests {
     }
 
     #[test]
+    fn refused_cannot_carry_a_rolled_back_step() {
+        let s = Situation::Refused {
+            conflict: false,
+            code: None,
+        };
+        let mut i = input(s, &[O::NotApplied]);
+        i.items[0] = rolled(0);
+        assert!(Receipt::new(i).is_err());
+    }
+
+    #[test]
+    fn only_not_applied_carries_rolled_back() {
+        let mut i = input(Situation::Applied, &[O::Applied]);
+        i.items[0].code = Some(Code::RolledBack);
+        assert!(Receipt::new(i).is_err());
+    }
+
+    #[test]
     fn awaiting_approval_row() {
         let r = build(input(Situation::AwaitingApproval, &[O::NotAttempted]));
         assert_eq!(words(&r), (Outcome::Accepted, Repeat::SameKey, false));
@@ -927,6 +958,7 @@ mod tests {
         assert_eq!(j["mws"]["items"][1]["version"], "7");
         assert_eq!(j["mws"]["handles"]["$e1"], "T-100");
         assert_eq!(j["mws"]["principal"]["session"], "s1");
+        assert_eq!(j["mws"]["guarantee"], json!(Guarantee::AllOrNothing));
         assert_eq!(j["mws"]["values"][0]["to"], "done");
         assert_eq!(j["mws"]["changed"][0], "/items/T-100");
     }

@@ -4,6 +4,7 @@ The API is **provisional**. Breaking changes are listed here, and announced in a
 
 ## Unreleased
 
+- Minted version tokens hash the tags `mws/version-content/1` and `mws/version/1` (S.A.W.'s were `saw/...`), so S.A.W.'s tokens change value when it switches to the engine; tokens only live within a boot epoch, so nothing stored breaks. The receipt always writes `mws.guarantee` and `mws.values` (empty when nothing moved). Receipt enums are `non_exhaustive` (#538).
 - Added the minted `v:`/`pv:` version helper (`VersionLedger`, `MemoryLedger`, `mint`) and the MCP-free `receipt` module (the write-result/0.1 receipt with `before` values, batch handles and a host extension key) (#538).
 - Added the provisional traits and types: `Domain` (staged view, batch check, ordered `apply` and atomic `prepare`, `only_tightens`, `inverse`), `HostHook`, `Journal` (`Mode::Ordered` and `Mode::Atomic` with `commit_atomic` checking versions and fences inside the append), `HoldStore` with `Fence` and the in-memory `MemoryHolds`, `Principal` (idempotency keys scoped to the agent; plans and holds to agent and session), `Step` (batch-local `$handles`, reserved `for_each`), opaque `Version`, and `EngineConfig` (#538).
 - Created the crate, with no S.A.W. dependencies, checked in CI by `ci/check_mws_standalone.sh` (#538).
