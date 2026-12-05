@@ -411,8 +411,11 @@ pub fn serve_connection(stream: UnixStream, config: &SpawnerConfig, live: &Live)
         return;
     }
     drop(handed);
-    drop(sealed);
+    // `sealed` stays open until the child is gone: the launcher opens it
+    // through /proc/<spawner>/fd/<n> after it starts, and a close before
+    // that would leave it with nothing to run.
     watch(stream, child);
+    drop(sealed);
     drop(cgroup);
 }
 
