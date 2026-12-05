@@ -53,6 +53,9 @@ fn saw_bench() -> &'static Path {
             "sawbones-mvp-host",
             "--bin",
             "saw-bench",
+            // The simulated world and these tests run the meter in process.
+            "--features",
+            "in-process-meter",
         ];
         if profile_dir.file_name().is_some_and(|n| n == "release") {
             args.push("--release");

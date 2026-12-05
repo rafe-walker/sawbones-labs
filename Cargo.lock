@@ -1090,6 +1090,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "saw-driver-owon-xdm"
+version = "0.0.0"
+dependencies = [
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-reading",
+ "sawbones-xdm1241",
+]
+
+[[package]]
 name = "sawbones-approval-helper"
 version = "0.0.0"
 dependencies = [
@@ -1146,15 +1156,18 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "rustix",
+ "saw-driver-owon-xdm",
  "sawbones-driver-protocol",
  "sawbones-driver-sdk",
  "sawbones-instrument",
  "sawbones-reading",
+ "sawbones-xdm1241",
  "seccompiler",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -1269,10 +1282,13 @@ version = "0.0.0"
 dependencies = [
  "rustix",
  "sawbones-brain",
+ "sawbones-driver-host",
+ "sawbones-driver-protocol",
  "sawbones-export",
  "sawbones-instrument",
  "sawbones-ld2410",
  "sawbones-mcp",
+ "sawbones-mvp-host",
  "sawbones-netcheck",
  "sawbones-pinecil",
  "sawbones-policy",

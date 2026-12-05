@@ -60,7 +60,7 @@ jobs:
           cargo --version
       - name: Build saw-bench and saw-fake-bench
         run: |
-          cargo build --locked -p sawbones-mvp-host --bin saw-bench
+          cargo build --locked -p sawbones-mvp-host --features in-process-meter --bin saw-bench
           cargo build --locked -p sawbones-bench-fakes --bin saw-fake-bench
           test -x target/debug/saw-bench
           test -x target/debug/saw-fake-bench

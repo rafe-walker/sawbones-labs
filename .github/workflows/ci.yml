@@ -267,7 +267,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace --locked
       - name: Build saw-bench (debug; the bench-sim job runs it)
-        run: cargo build --locked -p sawbones-mvp-host --bin saw-bench
+        run: cargo build --locked -p sawbones-mvp-host --features in-process-meter --bin saw-bench
       - name: Build saw-fake-bench (debug; the triage-harness job runs it)
         run: cargo build --locked -p sawbones-bench-fakes --bin saw-fake-bench
       - name: Pack the debug binaries
