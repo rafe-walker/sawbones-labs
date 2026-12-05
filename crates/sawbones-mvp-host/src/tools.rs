@@ -2960,7 +2960,9 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         .as_deref()
         .unwrap_or(crate::plan_tool::LOCAL_PRINCIPAL);
     let mut ids = Vocabulary::new();
-    let all_holds = bench.safe_lane().holds().list();
+    // Newest first, as the notes are.
+    let mut all_holds = bench.safe_lane().holds().list();
+    all_holds.reverse();
     let n_holds = all_holds.len();
     let (hold_rows, holds_left) = capped(all_holds, named_cap);
     for h in &hold_rows {
@@ -5866,6 +5868,243 @@ mod tests {
             assert!(saw.get(key).is_some(), "{key} is declared");
             assert!(value["saw"].get(key).is_some(), "{key} is returned");
         }
+        check_value(&schema, value, "structuredContent");
+    }
+
+    /// Whether `s` matches `pattern`, for the shapes this server's schemas
+    /// use: `^...$` around literals, `\\` escapes, `[...]` classes and
+    /// `(a|b)` groups (nested), each with an optional `?`, `*`, `+`, `{m}`
+    /// or `{m,n}`. A small backtracking matcher, so the tests need no regex
+    /// dependency; it fails closed on anything it does not parse.
+    fn matches_pattern(pattern: &str, s: &str) -> bool {
+        enum Atom {
+            Lit(char),
+            Class(Vec<(char, char)>),
+            Group(Vec<Seq>),
+        }
+        type Seq = Vec<(Atom, usize, usize)>;
+        fn parse_seq(p: &[char], i: &mut usize) -> Seq {
+            let mut seq = Seq::new();
+            while *i < p.len() && p[*i] != '|' && p[*i] != ')' {
+                let atom = match p[*i] {
+                    '[' => {
+                        let end = *i + p[*i..].iter().position(|c| *c == ']').unwrap();
+                        let body = &p[*i + 1..end];
+                        let mut ranges = Vec::new();
+                        let mut j = 0;
+                        while j < body.len() {
+                            if j + 2 < body.len() && body[j + 1] == '-' {
+                                ranges.push((body[j], body[j + 2]));
+                                j += 3;
+                            } else {
+                                ranges.push((body[j], body[j]));
+                                j += 1;
+                            }
+                        }
+                        *i = end + 1;
+                        Atom::Class(ranges)
+                    }
+                    '(' => {
+                        *i += 1;
+                        let mut alts = vec![parse_seq(p, i)];
+                        while p.get(*i) == Some(&'|') {
+                            *i += 1;
+                            alts.push(parse_seq(p, i));
+                        }
+                        assert_eq!(p.get(*i), Some(&')'), "unclosed group");
+                        *i += 1;
+                        Atom::Group(alts)
+                    }
+                    '\\' => {
+                        *i += 2;
+                        Atom::Lit(p[*i - 1])
+                    }
+                    c => {
+                        assert!(!"?*+{".contains(c), "a count with nothing before it");
+                        *i += 1;
+                        Atom::Lit(c)
+                    }
+                };
+                let (lo, hi) = match p.get(*i) {
+                    Some('?') => (0, 1),
+                    Some('*') => (0, usize::MAX),
+                    Some('+') => (1, usize::MAX),
+                    Some('{') => {
+                        let end = *i + p[*i..].iter().position(|c| *c == '}').unwrap();
+                        let body: String = p[*i + 1..end].iter().collect();
+                        *i = end;
+                        match body.split_once(',') {
+                            Some((a, b)) => (a.parse().unwrap(), b.parse().unwrap()),
+                            None => (body.parse().unwrap(), body.parse().unwrap()),
+                        }
+                    }
+                    _ => {
+                        seq.push((atom, 1, 1));
+                        continue;
+                    }
+                };
+                *i += 1;
+                seq.push((atom, lo, hi));
+            }
+            seq
+        }
+        // Every length of `rest` that one copy of `atom` can consume.
+        fn one(atom: &Atom, rest: &[char]) -> Vec<usize> {
+            match atom {
+                Atom::Lit(c) => (rest.first() == Some(c)).then_some(1).into_iter().collect(),
+                Atom::Class(r) => rest
+                    .first()
+                    .filter(|c| r.iter().any(|(a, b)| a <= *c && *c <= b))
+                    .map(|_| 1)
+                    .into_iter()
+                    .collect(),
+                Atom::Group(alts) => alts.iter().flat_map(|a| ends(a, rest)).collect(),
+            }
+        }
+        // Every length of `rest` that `seq` can consume.
+        fn ends(seq: &[(Atom, usize, usize)], rest: &[char]) -> Vec<usize> {
+            let Some(((atom, lo, hi), tail)) = seq.split_first() else {
+                return vec![0];
+            };
+            let mut out = Vec::new();
+            // (copies so far, consumed so far)
+            let mut frontier = vec![(0usize, 0usize)];
+            let mut seen = std::collections::BTreeSet::new();
+            while let Some((n, k)) = frontier.pop() {
+                if !seen.insert((n.min(*lo), k)) {
+                    continue;
+                }
+                if n >= *lo {
+                    out.extend(ends(tail, &rest[k..]).into_iter().map(|t| k + t));
+                }
+                if n < *hi {
+                    for w in one(atom, &rest[k..]) {
+                        // A copy that consumes nothing adds nothing.
+                        if w > 0 || n < *lo {
+                            frontier.push((n + 1, k + w));
+                        }
+                    }
+                }
+            }
+            out
+        }
+        let p: Vec<char> = pattern.chars().collect();
+        assert!(
+            p.first() == Some(&'^') && p.last() == Some(&'$'),
+            "{pattern}"
+        );
+        let body = &p[1..p.len() - 1];
+        let mut i = 0;
+        let seq = parse_seq(body, &mut i);
+        assert_eq!(i, body.len(), "{pattern}: not parsed to the end");
+        let chars: Vec<char> = s.chars().collect();
+        ends(&seq, &chars).contains(&chars.len())
+    }
+
+    /// Checks `value` against `schema`: type, `enum`, `minimum`, `pattern`,
+    /// `required`, no unlisted keys, and `items`, recursively.
+    fn check_value(schema: &Value, value: &Value, at: &str) {
+        let types: Vec<&str> = match &schema["type"] {
+            Value::String(t) => vec![t.as_str()],
+            Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        if !types.is_empty() {
+            let ok = types.iter().any(|t| match *t {
+                "null" => value.is_null(),
+                "string" => value.is_string(),
+                "boolean" => value.is_boolean(),
+                "array" => value.is_array(),
+                "object" => value.is_object(),
+                "integer" => value.is_u64() || value.is_i64(),
+                other => panic!("{at}: unchecked type {other}"),
+            });
+            assert!(ok, "{at}: {value} is not of type {types:?}");
+        }
+        if let Some(allowed) = schema["enum"].as_array() {
+            assert!(
+                allowed.contains(value),
+                "{at}: {value} is not in {allowed:?}"
+            );
+        }
+        // A nullable integer (`["integer", "null"]`) may be null: the
+        // minimum applies to numbers only.
+        if let (Some(min), true) = (schema["minimum"].as_i64(), value.is_number()) {
+            let n = value
+                .as_i64()
+                .unwrap_or_else(|| panic!("{at}: {value} is not an integer"));
+            assert!(n >= min, "{at}: {n} is below {min}");
+        }
+        if types.contains(&"integer") && value.is_number() {
+            assert!(
+                value.as_i64().is_some() || value.as_u64().is_some(),
+                "{at}: {value} is not an integer"
+            );
+        }
+        if let (Some(pattern), Some(text)) = (schema["pattern"].as_str(), value.as_str()) {
+            assert!(
+                matches_pattern(pattern, text),
+                "{at}: {text:?} does not match {pattern}"
+            );
+        }
+        if let Some(object) = value.as_object() {
+            let props = schema["properties"].as_object();
+            for key in schema["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                assert!(object.contains_key(key), "{at}: {key} is required");
+            }
+            for (key, v) in object {
+                match props.and_then(|p| p.get(key)) {
+                    Some(sub) => check_value(sub, v, &format!("{at}.{key}")),
+                    None => assert!(
+                        schema["additionalProperties"] != json!(false),
+                        "{at}: {key} is not declared"
+                    ),
+                }
+            }
+        }
+        if let Some(items) = value.as_array() {
+            for (n, v) in items.iter().enumerate() {
+                check_value(&schema["items"], v, &format!("{at}[{n}]"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_pattern_checker_accepts_and_rejects() {
+        assert!(matches_pattern("^hd-[0-9]{1,20}$", "hd-12"));
+        assert!(!matches_pattern("^hd-[0-9]{1,20}$", "hd-"));
+        assert!(!matches_pattern("^hd-[0-9]{1,20}$", "nt-1"));
+        assert!(matches_pattern(
+            "^(instrument|usb)/[A-Za-z0-9_.-]{1,64}$",
+            "usb/a.b"
+        ));
+        assert!(!matches_pattern(
+            "^(instrument|usb)/[A-Za-z0-9_.-]{1,64}$",
+            "x/a"
+        ));
+        assert!(matches_pattern(
+            "^c[0-9]{1,6}\\.[0-9a-f]{16}$",
+            "c12.0123456789abcdef"
+        ));
+        assert!(!matches_pattern(
+            "^c[0-9]{1,6}\\.[0-9a-f]{16}$",
+            "c12x0123456789abcdef"
+        ));
+        // The decimal pattern: `?`, `*`, `+` and nested groups.
+        let dec = "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$";
+        for ok in ["12", "0", "-3", "0.010", "4.75", "-0.5"] {
+            assert!(matches_pattern(dec, ok), "{ok}");
+        }
+        for bad in ["", "-", "012", "1.", ".5", "1.2.3", "+1", "1e3"] {
+            assert!(!matches_pattern(dec, bad), "{bad}");
+        }
+        assert!(matches_pattern("^a+b*$", "aab"));
+        assert!(!matches_pattern("^a+b*$", "b"));
     }
 
     /// #477: a hold is listed with its instrument, holder and id, and the
@@ -6010,5 +6249,144 @@ mod tests {
         assert_eq!(saw_of(&r)["writes"], "read_only");
         assert!(!lines[1].contains("invoke_safe"), "{}", lines[1]);
         conforms_to_orient_schema(&r);
+    }
+
+    /// #544: an intent with no outcome is listed by its `jr-N` handle in the
+    /// `unfinished:` line and in `structuredContent.saw.unfinished`.
+    #[test]
+    fn regression_544_orient_lists_unsettled_intents() {
+        use crate::journal::{
+            Digest32, Guarantee, IdemKey, Intent, LatchState as JLatch, OpKind as JOp,
+            Principal as JPrincipal, Step, TaintOrigin, Target,
+        };
+        let mut bench = journaled("unsettled");
+        let Some(Ok(j)) = bench.journal_mut_for_test() else {
+            panic!("the journal opened")
+        };
+        let tok = j
+            .record_intent(
+                Intent {
+                    key: IdemKey::new("key-0000-aaaa").unwrap(),
+                    principal: JPrincipal::new("agent-1").unwrap(),
+                    plan_digest: Digest32([3; 32]),
+                    guarantee: Guarantee::AllOrNothing,
+                    steps: vec![Step {
+                        op: JOp::new("note.add").unwrap(),
+                        target: Target::new("bench").unwrap(),
+                    }],
+                    latch: JLatch::Tripped {
+                        origin: TaintOrigin::HostStart,
+                    },
+                },
+                UtcNanos::from_unix_nanos(1_000_000_000),
+            )
+            .unwrap();
+        let handle = format!("jr-{}", tok.seq());
+        let r = orient_as(&mut bench, "agent-2", &mut HostLatch::new(), json!({}));
+        let want = format!("unfinished: {handle} without an outcome | live plans: 0\n");
+        assert!(r.text.contains(&want), "{}", r.text);
+        let u = &saw_of(&r)["unfinished"];
+        assert_eq!(u["known"], true);
+        assert_eq!(u["count"], 1);
+        assert_eq!(u["left_out"], 0);
+        assert_eq!(u["handles"], json!([handle]));
+        conforms_to_orient_schema(&r);
+    }
+
+    /// #544: every named list is cut at the concise cap, says how many it
+    /// left out in the existing `(+N more)` words, and counts them in
+    /// `left_out`; holds are newest first, as notes are.
+    #[test]
+    fn regression_544_orient_caps_every_named_list() {
+        let mut bench = journaled("caps");
+        let ids: Vec<String> = bench
+            .host()
+            .slots()
+            .iter()
+            .map(|s| s.id().as_str().to_owned())
+            .collect();
+        let n_holds = NAMED_CONCISE + 1;
+        let n_notes = NAMED_CONCISE + 2;
+        assert!(
+            ids.len() >= n_holds,
+            "the sim bench has {} instruments",
+            ids.len()
+        );
+        for (n, id) in ids.iter().take(n_holds).enumerate() {
+            invoke_as(
+                &mut bench,
+                "agent-1",
+                hold_args(id, &format!("key-hold-{n:04}")),
+            );
+        }
+        for n in 0..n_notes {
+            invoke_as(
+                &mut bench,
+                "agent-1",
+                note_args("x", &format!("key-note-{n:04}")),
+            );
+        }
+        let r = orient_as(&mut bench, "agent-1", &mut HostLatch::new(), json!({}));
+        let holds_line = r.text.lines().find(|l| l.starts_with("holds: ")).unwrap();
+        assert!(holds_line.ends_with(" (+1 more)"), "{holds_line}");
+        assert_eq!(holds_line.matches(" held by ").count(), NAMED_CONCISE);
+        let notes_line = r.text.lines().find(|l| l.starts_with("notes: ")).unwrap();
+        assert!(
+            notes_line.contains(" (+2 more); their words"),
+            "{notes_line}"
+        );
+        assert_eq!(notes_line.matches(" by agent-1 ").count(), NAMED_CONCISE);
+        let h = &saw_of(&r)["holds"];
+        assert_eq!(h["count"], n_holds);
+        assert_eq!(h["left_out"], 1);
+        assert_eq!(h["list"].as_array().unwrap().len(), NAMED_CONCISE);
+        let n = &saw_of(&r)["notes"];
+        assert_eq!(n["count"], n_notes);
+        assert_eq!(n["left_out"], 2);
+        assert_eq!(n["list"].as_array().unwrap().len(), NAMED_CONCISE);
+        // Newest first: the oldest hold is the one left out.
+        assert_eq!(h["list"][0]["id"], format!("hd-{n_holds}"));
+        assert_eq!(h["list"][NAMED_CONCISE - 1]["id"], "hd-2");
+        assert!(
+            holds_line.contains(&format!("(hd-{n_holds}), ")),
+            "{holds_line}"
+        );
+        assert!(!holds_line.contains("(hd-1)"), "{holds_line}");
+        assert_eq!(n["list"][0]["id"], format!("nt-{n_notes}"));
+        conforms_to_orient_schema(&r);
+        // Detailed raises the cap, so nothing is left out of either list.
+        let d = orient_as(
+            &mut bench,
+            "agent-1",
+            &mut HostLatch::new(),
+            json!({ "response_format": "detailed" }),
+        );
+        assert_eq!(saw_of(&d)["holds"]["left_out"], 0);
+        assert_eq!(saw_of(&d)["notes"]["left_out"], 0);
+        conforms_to_orient_schema(&d);
+    }
+
+    /// #544: two holds are listed newest first, in the text and the typed half.
+    #[test]
+    fn regression_544_orient_lists_holds_newest_first() {
+        let mut bench = journaled("holds-order");
+        let ids: Vec<String> = bench
+            .host()
+            .slots()
+            .iter()
+            .take(2)
+            .map(|s| s.id().as_str().to_owned())
+            .collect();
+        invoke_as(&mut bench, "agent-1", hold_args(&ids[0], "key-00000001"));
+        invoke_as(&mut bench, "agent-1", hold_args(&ids[1], "key-00000002"));
+        let r = orient_as(&mut bench, "agent-1", &mut HostLatch::new(), json!({}));
+        let want = format!(
+            "holds: {} held by agent-1 (you) (hd-2), {} held by agent-1 (you) (hd-1)\n",
+            ids[1], ids[0]
+        );
+        assert!(r.text.contains(&want), "{}", r.text);
+        let list = &saw_of(&r)["holds"]["list"];
+        assert_eq!(list[0]["id"], "hd-2");
+        assert_eq!(list[1]["id"], "hd-1");
     }
 }
