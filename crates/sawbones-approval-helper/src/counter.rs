@@ -11,6 +11,12 @@ use std::path::PathBuf;
 pub struct Counter(u64);
 
 impl Counter {
+    /// A counter value taken from an approval on the brain's side.
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
     /// The number.
     #[must_use]
     pub const fn get(self) -> u64 {
@@ -76,10 +82,16 @@ impl FileCounters {
     }
 }
 
-impl CounterStore for FileCounters {
-    fn reserve(&mut self, kind: Kind) -> Result<Counter, CounterError> {
+impl FileCounters {
+    /// Locks the kind's file, reads the last value, and lets `next` choose
+    /// the value to store from it. Stores it atomically and durably.
+    fn update(
+        &self,
+        kind: Kind,
+        next: impl FnOnce(u64) -> Result<u64, CounterError>,
+    ) -> Result<u64, CounterError> {
         use std::io::Write;
-        // One reservation at a time per kind, across processes: two helpers
+        // One update at a time per kind, across processes: two callers
         // must never read the same last value.
         let lock = std::fs::OpenOptions::new()
             .create(true)
@@ -100,10 +112,10 @@ impl CounterStore for FileCounters {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
             Err(e) => return Err(Self::io(&e)),
         };
-        let next = last.checked_add(1).ok_or(CounterError::Exhausted)?;
+        let value = next(last)?;
         let tmp = self.dir.join(format!("{}.counter.tmp", kind.wire_name()));
         let mut file = std::fs::File::create(&tmp).map_err(|e| Self::io(&e))?;
-        file.write_all(format!("{next}\n").as_bytes())
+        file.write_all(format!("{value}\n").as_bytes())
             .map_err(|e| Self::io(&e))?;
         file.sync_all().map_err(|e| Self::io(&e))?;
         drop(file);
@@ -111,6 +123,92 @@ impl CounterStore for FileCounters {
         std::fs::File::open(&self.dir)
             .and_then(|d| d.sync_all())
             .map_err(|e| Self::io(&e))?;
-        Ok(Counter(next))
+        Ok(value)
+    }
+
+    fn set_if_above(&self, kind: Kind, counter: u64) -> Result<(), LedgerError> {
+        let mut refused = false;
+        let result = self.update(kind, |last| {
+            if counter <= last {
+                refused = true;
+                // Stored back unchanged.
+                Ok(last)
+            } else {
+                Ok(counter)
+            }
+        });
+        result?;
+        if refused {
+            Err(LedgerError::NotAbove)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl CounterStore for FileCounters {
+    fn reserve(&mut self, kind: Kind) -> Result<Counter, CounterError> {
+        self.update(kind, |last| {
+            last.checked_add(1).ok_or(CounterError::Exhausted)
+        })
+        .map(Counter)
+    }
+}
+
+/// The brain's side: the highest counter accepted from each kind's key.
+/// A counter is accepted once, and only if it is above the last one
+/// (HWS-APR-5). The value is durable before [`Ledger::accept`] returns, so
+/// a restart cannot reopen an approval that was already acted on.
+pub trait Ledger {
+    /// Records `counter` for `kind` if it is above the last accepted one.
+    ///
+    /// # Errors
+    /// [`LedgerError::NotAbove`] for a replay or an old value (nothing
+    /// changes), or a store failure.
+    fn accept(&mut self, kind: Kind, counter: u64) -> Result<(), LedgerError>;
+}
+
+/// Why a counter was not accepted.
+#[derive(Debug, thiserror::Error)]
+pub enum LedgerError {
+    /// Zero, or not above the last accepted counter.
+    #[error("counter is not above the last accepted one")]
+    NotAbove,
+    /// The stored value is corrupt; never reset.
+    #[error("ledger is corrupt")]
+    Corrupt,
+    /// Reading or writing the store failed.
+    #[error("ledger io: {0}")]
+    Io(String),
+}
+
+impl From<CounterError> for LedgerError {
+    fn from(e: CounterError) -> Self {
+        match e {
+            CounterError::Corrupt => LedgerError::Corrupt,
+            CounterError::Exhausted => LedgerError::NotAbove,
+            CounterError::Io(m) => LedgerError::Io(m),
+        }
+    }
+}
+
+/// A ledger in memory, for tests. Lost on exit.
+#[derive(Debug, Default)]
+pub struct MemoryLedger(HashMap<Kind, u64>);
+
+impl Ledger for MemoryLedger {
+    fn accept(&mut self, kind: Kind, counter: u64) -> Result<(), LedgerError> {
+        let last = self.0.entry(kind).or_insert(0);
+        if counter <= *last {
+            return Err(LedgerError::NotAbove);
+        }
+        *last = counter;
+        Ok(())
+    }
+}
+
+impl Ledger for FileCounters {
+    fn accept(&mut self, kind: Kind, counter: u64) -> Result<(), LedgerError> {
+        self.set_if_above(kind, counter)
     }
 }
