@@ -277,6 +277,9 @@ fn run(
 impl SignatureCheck for SshKeygenCheck {
     fn check(&self, namespace: &str, statement: &[u8], signature: &[u8]) -> Result<(), CheckError> {
         use std::os::unix::fs::OpenOptionsExt;
+        if !self.allowed_signers.is_absolute() {
+            return Err(CheckError::Unavailable);
+        }
         let text =
             std::fs::read_to_string(&self.allowed_signers).map_err(|_| CheckError::Unavailable)?;
         check_allowed_signers(&text, self.key_types)?;
@@ -287,16 +290,25 @@ impl SignatureCheck for SshKeygenCheck {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let sig_path =
             std::env::temp_dir().join(format!("sawbones-approval-{}-{n}.sig", std::process::id()));
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&sig_path)
-            .map_err(|_| CheckError::Unavailable)?;
+        let private = |path: &Path, bytes: &[u8]| -> Result<(), CheckError> {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+                .map_err(|_| CheckError::Unavailable)?;
+            f.write_all(bytes).map_err(|_| CheckError::Unavailable)
+        };
         let _guard = WorkFile(sig_path.clone());
-        f.write_all(signature)
-            .map_err(|_| CheckError::Unavailable)?;
-        drop(f);
+        private(&sig_path, signature)?;
+        // `ssh-keygen` reads a private copy of the text that was just
+        // checked, so the file cannot be swapped between check and use.
+        let signers_path = std::env::temp_dir().join(format!(
+            "sawbones-approval-{}-{n}.signers",
+            std::process::id()
+        ));
+        let _guard2 = WorkFile(signers_path.clone());
+        private(&signers_path, text.as_bytes())?;
         let args: Vec<OsString> = vec![
             "-Y".into(),
             "verify".into(),

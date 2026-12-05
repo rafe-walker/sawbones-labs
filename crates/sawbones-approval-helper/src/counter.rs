@@ -147,9 +147,10 @@ impl FileCounters {
 impl CounterStore for FileCounters {
     fn reserve(&mut self, kind: Kind) -> Result<Counter, CounterError> {
         self.update(kind, |last| {
-            last.checked_add(1).ok_or(CounterError::Exhausted)
-        })
+            last.checked_add(1).map(Some).ok_or(CounterError::Exhausted)
+        })?
         .map(Counter)
+        .ok_or(CounterError::Corrupt)
     }
 }
 
