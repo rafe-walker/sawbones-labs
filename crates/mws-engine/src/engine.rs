@@ -943,6 +943,9 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
     }
 
     /// Every check that can be made before an effect: versions, then holds.
+    // Refusal is large, but it is built once per refused commit and never
+    // crosses the crate boundary.
+    #[allow(clippy::result_large_err)]
     fn precheck(&self, ctx: &Ctx<'_>, plan: &PlanRecord) -> Result<(), Refusal> {
         for (target, want) in plan.reads() {
             let current = self.domain.current_version(&target);
@@ -1329,11 +1332,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
     // -------------------------------------------------------- atomic mode
 
     /// Prepares every step, in order, no-ops included.
-    fn prepare_all(
-        &mut self,
-        ctx: &Ctx<'_>,
-        plan: &PlanRecord,
-    ) -> Result<(Vec<Prepared>, Vec<Resolved>, BTreeMap<String, String>), Problem> {
+    fn prepare_all(&mut self, ctx: &Ctx<'_>, plan: &PlanRecord) -> Result<PreparedBatch, Problem> {
         let mut staged = StagedMap::default();
         let mut handles: BTreeMap<String, String> = BTreeMap::new();
         let mut prepared: Vec<Prepared> = Vec::new();
@@ -1362,6 +1361,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         Ok((prepared, resolved_all, handles))
     }
 
+    #[allow(clippy::result_large_err)] // as for `precheck`
     fn batch_for(
         &self,
         ctx: &Ctx<'_>,
@@ -1638,6 +1638,9 @@ fn write_canonical(h: &mut Sha256, v: &Value) {
         other => h.update(serde_json::to_vec(other).unwrap_or_default()),
     }
 }
+
+/// Each step prepared, each step resolved, and the batch's handles.
+type PreparedBatch = (Vec<Prepared>, Vec<Resolved>, BTreeMap<String, String>);
 
 fn unreachable_receipt(e: &crate::receipt::ReceiptError) -> ! {
     // The minimal refusal (no items, no changes, no journal) is a row of the
