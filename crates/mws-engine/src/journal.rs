@@ -140,8 +140,10 @@ pub enum JournalError {
     /// The journal cannot be read or written; nothing was written. Reported
     /// to the caller as `journal_unavailable`.
     Unavailable(String),
-    /// A checked version changed: refused as `conflict`, with who changed it
-    /// if the store knows.
+    /// A checked version changed (someone else wrote the target since the
+    /// plan read it): refused as `conflict`, with who changed it if the store
+    /// knows. With no `current`, the target is gone or its version unknown.
+    /// Either way the caller plans again from the start.
     Conflict {
         /// The target.
         target: String,
@@ -168,6 +170,20 @@ pub enum JournalError {
     /// cannot parse or apply: a host bug, not an outage). Nothing was
     /// written.
     Invalid(String),
+    /// The journal refused the batch on an invariant of its own store that
+    /// it checked under the append's lock (the batch would close a parent or
+    /// link loop, say). Nothing was written. Not a race: planning the same
+    /// request again gives the same answer, so the caller changes the
+    /// request.
+    Refused {
+        /// The item the refusal is about, if one.
+        target: Option<String>,
+        /// The typed refusal code from the closed vocabulary.
+        code: String,
+        /// What is wrong, store-written ("T-2 would become its own ancestor
+        /// via blocks").
+        message: String,
+    },
     /// A to-be-created id the domain chose in `prepare` was taken by another
     /// writer before the append. Nothing was written; the engine prepares
     /// the batch again, once.
@@ -198,7 +214,9 @@ pub trait Journal {
     /// journal may also refuse with [`JournalError::Conflict`] on any
     /// invariant of its own store it can check under the same lock as the
     /// append (FlynnOS re-checks acyclicity of the effect records against the
-    /// live edges), and should.
+    /// live edges), and should. Such a refusal is [`JournalError::Refused`],
+    /// not `Conflict`, so callers can tell "this would break a rule" from
+    /// "someone else changed this".
     fn commit_atomic(&mut self, batch: &AtomicBatch) -> Result<AtomicResult, JournalError> {
         let _ = batch;
         Err(JournalError::WrongMode)

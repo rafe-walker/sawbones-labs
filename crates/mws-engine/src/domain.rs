@@ -231,7 +231,8 @@ pub trait Domain {
     /// Prepares one step's effect without applying it (atomic journal mode).
     ///
     /// The engine calls it for steps 0, 1, 2, ... of one batch, in order,
-    /// once each. `earlier` is what it returned for the earlier steps of the
+    /// once each, including steps that validated as a no-op (which return
+    /// empty `records`). `earlier` is what it returned for the earlier steps of the
     /// same batch (`earlier.len() == step.index`), and `staged` holds their
     /// `after` states, so a batch that touches one item twice sees its own
     /// first write (and its `before` values are right for undo) with no
