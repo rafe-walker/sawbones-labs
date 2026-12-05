@@ -107,3 +107,166 @@ fn discover_answers_with_the_hosts_own_name_and_instructions() {
         SERVER_NAME
     );
 }
+
+// ---- the benchmark findings (#555 to #562) --------------------------------
+
+fn warmed() -> Bench {
+    use sawbones_reading::UtcNanos;
+    let mut b = Bench::sim_seeded(SimWorld::new().unwrap(), UtcNanos::from_unix_nanos(5)).unwrap();
+    for _ in 0..8 {
+        b.call_tool_result("orient", json!({}));
+    }
+    b
+}
+
+fn saw(r: &sawbones_mcp::ToolResult) -> Value {
+    r.structured.clone().expect("a structured half")["saw"].clone()
+}
+
+fn schema_enum(tool: &str, path: &[&str]) -> Vec<String> {
+    let list = list();
+    let t = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == tool)
+        .unwrap();
+    let mut v = &t["outputSchema"]["properties"]["saw"];
+    for p in path {
+        v = if *p == "[]" {
+            &v["items"]
+        } else {
+            &v["properties"][*p]
+        };
+    }
+    v["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// #555: a value corroborated only by a pair from unsigned configuration is
+/// `measured_unsigned`, not `measured`; a signed configuration earns
+/// `measured`.
+#[test]
+fn regression_555_unsigned_pairs_do_not_earn_the_measured_tier_word() {
+    use sawbones_mvp_host::config_sig::ConfigSigned;
+    let mut b = warmed();
+    let r = b.call_tool_result("read", json!({ "instrument": "meter" }));
+    assert!(!r.is_error, "{}", r.text);
+    let reading = saw(&r)["readings"][0].clone();
+    assert_eq!(reading["tier"], "measured_unsigned", "{reading}");
+    assert_eq!(reading["corroboration"]["pair_config"], "unsigned");
+    assert!(r.text.contains("(measured-unsigned)"), "{}", r.text);
+    assert!(!r.text.contains("(measured)"), "{}", r.text);
+    let words = schema_enum("read", &["readings", "[]", "tier"]);
+    assert!(words.iter().any(|w| w == "measured_unsigned"), "{words:?}");
+    assert!(words.iter().any(|w| w == "measured"), "{words:?}");
+    b.set_config_signed(ConfigSigned::Signed {
+        key: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".to_owned(),
+    });
+    let r = b.call_tool_result("read", json!({ "instrument": "meter" }));
+    assert_eq!(saw(&r)["readings"][0]["tier"], "measured", "{}", r.text);
+    assert!(r.text.contains("(measured)"), "{}", r.text);
+}
+
+/// #556: crosscheck's limits are named like inventory's pairs.
+#[test]
+fn regression_556_crosscheck_names_its_limits_max_skew_and_max_age() {
+    let mut b = warmed();
+    let r = b.call_tool_result("crosscheck", json!({}));
+    let pairs = saw(&r)["pairs"].clone();
+    for p in pairs.as_array().unwrap() {
+        assert!(p["max_skew_ms"].is_u64() && p["max_age_ms"].is_u64(), "{p}");
+        assert!(
+            p.get("skew_ms").is_none() && p.get("age_ms").is_none(),
+            "{p}"
+        );
+    }
+    let list = list();
+    let t = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "crosscheck")
+        .unwrap();
+    let item = &t["outputSchema"]["properties"]["saw"]["properties"]["pairs"]["items"];
+    assert!(item["properties"].get("max_skew_ms").is_some());
+    assert!(item["properties"].get("skew_ms").is_none());
+    let req: Vec<&str> = item["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        req.contains(&"max_skew_ms") && req.contains(&"max_age_ms"),
+        "{req:?}"
+    );
+}
+
+/// #560: read's corroboration words match crosscheck's (`agree`,
+/// `disagree`).
+#[test]
+fn regression_560_read_corroboration_words_match_crosscheck() {
+    let mut b = warmed();
+    let r = b.call_tool_result("read", json!({ "instrument": "meter" }));
+    assert_eq!(saw(&r)["readings"][0]["corroboration"]["status"], "agree");
+    assert!(r.text.contains("corroboration agree"), "{}", r.text);
+    assert!(!r.text.contains("agreed"), "{}", r.text);
+    let words = schema_enum("read", &["readings", "[]", "corroboration", "status"]);
+    assert_eq!(
+        words,
+        [
+            "agree",
+            "disagree",
+            "not_comparable",
+            "waiting",
+            "not_checked",
+            "no_pair"
+        ]
+    );
+    // The disagreeing pair's instrument says `disagree`.
+    let r = b.call_tool_result("read", json!({ "instrument": "dht" }));
+    let dht = saw(&r)["readings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["source"] == "dht/temp")
+        .cloned()
+        .expect("dht/temp");
+    assert_eq!(dht["corroboration"]["status"], "disagree");
+}
+
+/// #562: read says how many readings its handle covers and at which
+/// positions.
+#[test]
+fn regression_562_read_says_what_its_handle_covers() {
+    let mut b = warmed();
+    let r = b.call_tool_result("read", json!({ "instrument": "meter" }));
+    let d = saw(&r);
+    let covers = d["covers"].clone();
+    let readings = covers["readings"].as_u64().unwrap();
+    assert!(readings >= 1, "{covers}");
+    assert_eq!(covers["channels"], 1);
+    assert_eq!(covers["first"], 0);
+    assert_eq!(covers["last"].as_u64().unwrap(), readings - 1);
+    assert!(
+        r.text.contains(&format!(
+            "{readings} reading(s) over 1 channel(s), at positions 0 to {}",
+            readings - 1
+        )),
+        "{}",
+        r.text
+    );
+    // The same count is what the handle's stats show.
+    let handle = d["handle"].as_str().unwrap();
+    let q = b.call_tool_result("session_query", json!({ "handle": handle }));
+    assert!(
+        q.text.contains(&format!("{readings} reading(s)")),
+        "{}",
+        q.text
+    );
+}

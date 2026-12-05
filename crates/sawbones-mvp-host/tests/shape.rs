@@ -1126,7 +1126,11 @@ fn regression_413_orient_text_and_structured_halves_agree() {
         for row in rows {
             let who = row["principal"].as_str().unwrap_or("this connection");
             let you = if row["you"] == true { " (you)" } else { "" };
-            assert!(t.contains(&format!("{who}{you} tripped by ")), "{t}");
+            assert!(
+                t.contains(&format!("{who}{you} tripped "))
+                    || t.contains(&format!("{who}{you} tripped by ")),
+                "{t}"
+            );
         }
         // config:
         let digest = d["config"]["digest"].as_str().unwrap();

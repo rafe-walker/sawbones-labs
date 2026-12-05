@@ -88,7 +88,7 @@ def check_principal(text, name):
         raise Broken(f"orient: it does not name the principal {name}")
 
 
-LATCH = re.compile(r"latch: tripped by ([^;]*);")
+LATCH = re.compile(r"latch: tripped (?:by|at) ([^;]*);")
 
 
 def latch_phrase(text):
@@ -475,8 +475,8 @@ def self_test():
         except Broken:
             continue
         raise AssertionError(f"check_principal accepted {bad_name!r}")
-    assert latch_phrase("x | latch: tripped by host start; the rest") == "host start"
-    assert latch_phrase("latch: tripped by device input in turn 3; y") == "device input in turn 3"
+    assert latch_phrase("x | latch: tripped at host start; the rest") == "host start"
+    assert latch_phrase("latch: tripped by device input, most recently in turn 3; y") == "device input, most recently in turn 3"
     try:
         latch_phrase("no latch here")
     except Broken:
@@ -524,7 +524,7 @@ def self_test():
         "shape": {}, "tool": {}, "latch": {}, "outside_text": {}, "omissions": {}, "version": {},
         "readings": {"items": {"properties": {
             "v": {}, "u": {"enum": [None, "unknown"] + sorted(UNITS)}, "q": {"enum": sorted(QUANTITIES)},
-            "source": {}, "tier": {"enum": ["measured", "operator_attested", "documented", "agent_inferred", "unverified"]},
+            "source": {}, "tier": {"enum": ["measured", "measured_unsigned", "operator_attested", "documented", "agent_inferred", "unverified"]},
         }}},
     }}}}}
     check_shape("read", good_read, schemas)

@@ -698,8 +698,8 @@ fn config_and_pairs(
                     ),
                 ]),
             ),
-            ("skew_ms", n(c.max_skew_ms)),
-            ("age_ms", n(c.max_age_ms)),
+            ("max_skew_ms", n(c.max_skew_ms)),
+            ("max_age_ms", n(c.max_age_ms)),
             ("status", w(status)),
             ("reason", reason.map_or_else(Sterile::null, w)),
         ];
@@ -1105,8 +1105,8 @@ pub fn output() -> Value {
                     json!({ "relative_ppm": s_uint(), "absolute": s_dec_or_null(), "absolute_rounded": { "type": "boolean" } }),
                     &["relative_ppm", "absolute", "absolute_rounded"],
                 ),
-                "skew_ms": s_uint(),
-                "age_ms": s_uint(),
+                "max_skew_ms": s_uint(),
+                "max_age_ms": s_uint(),
                 "status": s_word(&STATUS_WORDS),
                 "reason": json!({ "type": ["string", "null"], "enum": reasons }),
                 "checks": s_object(
@@ -1115,7 +1115,7 @@ pub fn output() -> Value {
                 ),
                 "last_check_at": s_time_or_null(),
             }),
-            &["name", "a", "b", "tolerance", "skew_ms", "age_ms", "status", "reason"],
+            &["name", "a", "b", "tolerance", "max_skew_ms", "max_age_ms", "status", "reason"],
         )),
         "version": s_version(),
         "refusal": s_object(
