@@ -138,8 +138,9 @@ fn outcome_for(intent: Option<Seq>) -> Outcome {
 /// - `take_hold(journal, principal, target, now_ms)` gives `principal` a live
 ///   hold on `target` (lasting well past `now_ms + 10`) and returns its
 ///   fence;
-/// - `reopen(journal)` closes and reopens the journal in place (a
-///   `|j| *j = Open::open(..)`), or does nothing for an in-memory journal.
+/// - `reopen(journal)` closes and reopens the journal in place, releasing
+///   any lock before it opens again (`FileJournal::reopen`), or does nothing
+///   for an in-memory journal.
 ///
 /// Rules: a commit on a stale version is `Conflict`; on a fence held by
 /// another principal, or a presented fence that is not the live hold's, is
@@ -393,7 +394,7 @@ mod tests {
         let me = std::fs::metadata(&dir).unwrap().uid();
         let mut j = FileJournal::open(&dir, me).unwrap();
         let r = super::journal_ordered(&mut j, |j| {
-            *j = FileJournal::open(&dir, me).unwrap();
+            j.reopen(me).unwrap();
         });
         let _ = std::fs::remove_dir_all(&dir);
         r.unwrap();

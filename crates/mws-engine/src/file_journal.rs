@@ -641,6 +641,30 @@ impl FileJournal {
         Ok(j)
     }
 
+    /// Closes and reopens the journal in place, as a restart would: the
+    /// lock is released first, then the file is read and checked again. On
+    /// an error the journal is poisoned and writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`FileJournal::open`] returns.
+    pub fn reopen(&mut self, me: u32) -> Result<(), FileJournalError> {
+        let dir = self.state_dir.clone();
+        let clock = self.clock;
+        let _ = self.file.unlock();
+        match FileJournal::open(&dir, me) {
+            Ok(mut fresh) => {
+                fresh.clock = clock;
+                *self = fresh;
+                Ok(())
+            }
+            Err(e) => {
+                self.poisoned = true;
+                Err(e)
+            }
+        }
+    }
+
     /// Replaces the clock that stamps outcomes (intents carry their own
     /// time), for a host or a test with its own notion of now.
     pub fn set_clock(&mut self, clock: fn() -> u64) {
