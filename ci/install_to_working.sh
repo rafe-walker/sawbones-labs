@@ -36,7 +36,15 @@
 #
 # Usage: ci/install_to_working.sh PATH_TO_SAW_BENCH
 #        ci/install_to_working.sh --kit-only PATH_TO_SAW_BENCH
+#        ci/install_to_working.sh --no-doors PATH_TO_SAW_BENCH
+#        ci/install_to_working.sh --doors=STEP,STEP PATH_TO_SAW_BENCH
 #        ci/install_to_working.sh --self-test    (anywhere, no root)
+#
+# --no-doors and --doors=STEPS (#565) split the job so its legs run in parallel on
+# their own runners: --no-doors is everything except step 8 (the three doors);
+# --doors=aa_check_x,aa_check_y is steps 0 to 3 and then only those door checks
+# of ci/agent_access_checks.sh (steps 4 to 7 are skipped). The legs together run
+# exactly the checks the single job ran; each leg starts from a clean machine.
 #
 # --kit-only (#359): the same hosted-runner guard, steps 0 to 3 (machine, fake
 # trees, the README's commands, the service up), then the three-doors kit is
@@ -266,6 +274,7 @@ self_test() {
     expect_refusal "refuses on a self-hosted runner" "github-hosted" CI=true GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted
     expect_refusal "--kit-only keeps the guard (no CI variable)" "CI=true" HOME=/tmp
     t "the --kit-only flag is documented in the header and handled" grep -q -- '--kit-only' "$0"
+    t "the --no-doors and --doors flags are documented and handled (#565)" bash -c 'grep -q -- "--no-doors)" "$1" && grep -q -- "--doors=?\*)" "$1"' _ "$0"
     kout=$(env -i PATH="$PATH" HOME=/tmp "$ROOT/ci/install_to_working.sh" --kit-only /bin/true 2>&1) && kst=0 || kst=$?
     # shellcheck disable=SC2016 # the body expands in the child
     t "--kit-only off a hosted runner exits 3 and says so" bash -c '[ "$1" = 3 ] && grep -q "refusing to run" <<<"$2"' _ "$kst" "$kout"
@@ -377,10 +386,13 @@ if [ "${1:-}" = "--self-test" ]; then
 fi
 
 KIT_ONLY=0
-if [ "${1:-}" = "--kit-only" ]; then
-    KIT_ONLY=1
-    shift
-fi
+NO_DOORS=0
+DOOR_STEPS=""
+case "${1:-}" in
+    --kit-only) KIT_ONLY=1; shift ;;
+    --no-doors) NO_DOORS=1; shift ;;
+    --doors=?*) DOOR_STEPS=${1#--doors=}; DOOR_STEPS=${DOOR_STEPS//,/ }; shift ;;
+esac
 
 if reason=$(guard_reason "${CI:-}" "${GITHUB_ACTIONS:-}" "${RUNNER_ENVIRONMENT:-}" "${RUNNER_OS:-}" "$(uname -s)" \
     "$(id -un)" "$([ -d /home/runner/work ] && echo yes || echo no)" \
@@ -390,7 +402,7 @@ else
     refuse "$reason"
 fi
 [ $# -eq 1 ] || {
-    echo "usage: $0 [--kit-only] PATH_TO_SAW_BENCH | --self-test" >&2
+    echo "usage: $0 [--kit-only|--no-doors|--doors=STEP,STEP] PATH_TO_SAW_BENCH | --self-test" >&2
     exit 2
 }
 BIN=$(readlink -f "$1")
@@ -591,6 +603,8 @@ if [ "$KIT_ONLY" = 1 ]; then
     exit 0
 fi
 
+if [ -z "$DOOR_STEPS" ]; then # steps 4 to 7 are skipped in a --doors leg (#565)
+
 # ---- 4. an agent connects the way the runbook says ---------------------------
 
 say "4. MCP clients connect the way the runbook says, through the daemon"
@@ -772,12 +786,17 @@ sleep 5
 sudo python3 -I "$HELPER" outbox "$STATE" "$SERVICE_USER" --node-sha "$P_node" --after-last "$P_last" | tee "$WORK/ob4"
 row "recovery" "pass" "service healthy again with its original configuration; outbox intact, same node id"
 
+fi # steps 4 to 7
+
 # ---- 8. the three doors (#328) ----------------------------------------------
 
+if [ "$NO_DOORS" != 1 ]; then # a --no-doors leg leaves step 8 to the --doors legs (#565)
 say "8. the three doors: limited login, device filter, side doors, root window, tripwire"
 # Functions in ci/agent_access_checks.sh; each check prints one ok/FAIL line and a row.
 # A failed check is counted and the whole step fails at the end, so one run shows them all.
-aa_all "$WORK/access" || die "the access-kit checks failed (see the FAIL lines above)"
+# In a --doors leg only the named checks run (AA_STEPS).
+AA_STEPS="$DOOR_STEPS" aa_all "$WORK/access" || die "the access-kit checks failed (see the FAIL lines above)"
 row "access kit" "pass" "$AA_CHECKS checks, none failed. The runner is not the brain: its kernel, systemd, sudo, sshd and polkit are Ubuntu's; no real reboot; no real bench hardware"
+fi
 
 say "done"

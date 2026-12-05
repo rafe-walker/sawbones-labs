@@ -1314,9 +1314,15 @@ aa_all() {
     aa_install_kit || { aa_finish; return 1; }
     AA_UID=$(id -u "$SAW_AGENT_USER")
     aa_budget_start
-    local step
-    for step in aa_check_login_limits aa_check_ssh_limits aa_check_device_filter aa_check_side_doors aa_check_saw_ctl \
-        aa_check_root_window_refusals aa_check_root_window aa_check_window_timer aa_check_lock_hold aa_check_boot_unit; do
+    local step all="aa_check_login_limits aa_check_ssh_limits aa_check_device_filter aa_check_side_doors aa_check_saw_ctl aa_check_root_window_refusals aa_check_root_window aa_check_window_timer aa_check_lock_hold aa_check_boot_unit"
+    # AA_STEPS (#565): a space-separated subset, so the checks can run as parallel jobs. Empty means all. An unknown name fails.
+    if [ -n "${AA_STEPS:-}" ]; then
+        for step in $AA_STEPS; do
+            case " $all " in *" $step "*) ;; *) aa_fail "AA_STEPS names an unknown check: $step"; aa_finish; return 1 ;; esac
+        done
+    fi
+    for step in $all; do
+        [ -z "${AA_STEPS:-}" ] || case " $AA_STEPS " in *" $step "*) ;; *) continue ;; esac
         "$step"
         if [ "$AA_ABORT" = 1 ]; then
             aa_info "stopped in $step: the time budget is spent; the job's cleanup removes the kit"
