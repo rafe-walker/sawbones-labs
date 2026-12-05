@@ -924,6 +924,8 @@ fn tier_counts(readings: &[Reading], signed: bool) -> [u64; 6] {
     c
 }
 
+// `signed` joined the arguments for #555; the others are the explain context.
+#[allow(clippy::too_many_arguments)]
 fn explain_handle(
     host: &Host,
     latch: &mut HostLatch,
