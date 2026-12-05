@@ -5872,110 +5872,133 @@ mod tests {
     }
 
     /// Whether `s` matches `pattern`, for the shapes this server's schemas
-    /// use: `^`, then literals, `[...]` classes and one `(a|b)` group, each
-    /// with an optional `{m}` or `{m,n}` count, then `$`.
+    /// use: `^...$` around literals, `\\` escapes, `[...]` classes and
+    /// `(a|b)` groups (nested), each with an optional `?`, `*`, `+`, `{m}`
+    /// or `{m,n}`. A small backtracking matcher, so the tests need no regex
+    /// dependency; it fails closed on anything it does not parse.
     fn matches_pattern(pattern: &str, s: &str) -> bool {
-        #[derive(Clone)]
         enum Atom {
             Lit(char),
             Class(Vec<(char, char)>),
-            Alt(Vec<String>),
+            Group(Vec<Seq>),
+        }
+        type Seq = Vec<(Atom, usize, usize)>;
+        fn parse_seq(p: &[char], i: &mut usize) -> Seq {
+            let mut seq = Seq::new();
+            while *i < p.len() && p[*i] != '|' && p[*i] != ')' {
+                let atom = match p[*i] {
+                    '[' => {
+                        let end = *i + p[*i..].iter().position(|c| *c == ']').unwrap();
+                        let body = &p[*i + 1..end];
+                        let mut ranges = Vec::new();
+                        let mut j = 0;
+                        while j < body.len() {
+                            if j + 2 < body.len() && body[j + 1] == '-' {
+                                ranges.push((body[j], body[j + 2]));
+                                j += 3;
+                            } else {
+                                ranges.push((body[j], body[j]));
+                                j += 1;
+                            }
+                        }
+                        *i = end + 1;
+                        Atom::Class(ranges)
+                    }
+                    '(' => {
+                        *i += 1;
+                        let mut alts = vec![parse_seq(p, i)];
+                        while p.get(*i) == Some(&'|') {
+                            *i += 1;
+                            alts.push(parse_seq(p, i));
+                        }
+                        assert_eq!(p.get(*i), Some(&')'), "unclosed group");
+                        *i += 1;
+                        Atom::Group(alts)
+                    }
+                    '\\' => {
+                        *i += 2;
+                        Atom::Lit(p[*i - 1])
+                    }
+                    c => {
+                        assert!(!"?*+{".contains(c), "a count with nothing before it");
+                        *i += 1;
+                        Atom::Lit(c)
+                    }
+                };
+                let (lo, hi) = match p.get(*i) {
+                    Some('?') => (0, 1),
+                    Some('*') => (0, usize::MAX),
+                    Some('+') => (1, usize::MAX),
+                    Some('{') => {
+                        let end = *i + p[*i..].iter().position(|c| *c == '}').unwrap();
+                        let body: String = p[*i + 1..end].iter().collect();
+                        *i = end;
+                        match body.split_once(',') {
+                            Some((a, b)) => (a.parse().unwrap(), b.parse().unwrap()),
+                            None => (body.parse().unwrap(), body.parse().unwrap()),
+                        }
+                    }
+                    _ => {
+                        seq.push((atom, 1, 1));
+                        continue;
+                    }
+                };
+                *i += 1;
+                seq.push((atom, lo, hi));
+            }
+            seq
+        }
+        // Every length of `rest` that one copy of `atom` can consume.
+        fn one(atom: &Atom, rest: &[char]) -> Vec<usize> {
+            match atom {
+                Atom::Lit(c) => (rest.first() == Some(c)).then_some(1).into_iter().collect(),
+                Atom::Class(r) => rest
+                    .first()
+                    .filter(|c| r.iter().any(|(a, b)| a <= *c && *c <= b))
+                    .map(|_| 1)
+                    .into_iter()
+                    .collect(),
+                Atom::Group(alts) => alts.iter().flat_map(|a| ends(a, rest)).collect(),
+            }
+        }
+        // Every length of `rest` that `seq` can consume.
+        fn ends(seq: &[(Atom, usize, usize)], rest: &[char]) -> Vec<usize> {
+            let Some(((atom, lo, hi), tail)) = seq.split_first() else {
+                return vec![0];
+            };
+            let mut out = Vec::new();
+            // (copies so far, consumed so far)
+            let mut frontier = vec![(0usize, 0usize)];
+            let mut seen = std::collections::BTreeSet::new();
+            while let Some((n, k)) = frontier.pop() {
+                if !seen.insert((n.min(*lo), k)) {
+                    continue;
+                }
+                if n >= *lo {
+                    out.extend(ends(tail, &rest[k..]).into_iter().map(|t| k + t));
+                }
+                if n < *hi {
+                    for w in one(atom, &rest[k..]) {
+                        // A copy that consumes nothing adds nothing.
+                        if w > 0 || n < *lo {
+                            frontier.push((n + 1, k + w));
+                        }
+                    }
+                }
+            }
+            out
         }
         let p: Vec<char> = pattern.chars().collect();
         assert!(
             p.first() == Some(&'^') && p.last() == Some(&'$'),
             "{pattern}"
         );
-        let p = &p[1..p.len() - 1];
-        let mut atoms: Vec<(Atom, usize, usize)> = Vec::new();
+        let body = &p[1..p.len() - 1];
         let mut i = 0;
-        while i < p.len() {
-            let atom = match p[i] {
-                '[' => {
-                    let end = i + p[i..].iter().position(|c| *c == ']').unwrap();
-                    let body = &p[i + 1..end];
-                    let mut ranges = Vec::new();
-                    let mut j = 0;
-                    while j < body.len() {
-                        if j + 2 < body.len() && body[j + 1] == '-' {
-                            ranges.push((body[j], body[j + 2]));
-                            j += 3;
-                        } else {
-                            ranges.push((body[j], body[j]));
-                            j += 1;
-                        }
-                    }
-                    i = end + 1;
-                    Atom::Class(ranges)
-                }
-                '(' => {
-                    let end = i + p[i..].iter().position(|c| *c == ')').unwrap();
-                    let body: String = p[i + 1..end].iter().collect();
-                    i = end + 1;
-                    Atom::Alt(body.split('|').map(str::to_owned).collect())
-                }
-                '\\' => {
-                    i += 2;
-                    Atom::Lit(p[i - 1])
-                }
-                c => {
-                    i += 1;
-                    Atom::Lit(c)
-                }
-            };
-            let (lo, hi) = if p.get(i) == Some(&'{') {
-                let end = i + p[i..].iter().position(|c| *c == '}').unwrap();
-                let body: String = p[i + 1..end].iter().collect();
-                i = end + 1;
-                match body.split_once(',') {
-                    Some((a, b)) => (a.parse().unwrap(), b.parse().unwrap()),
-                    None => (body.parse().unwrap(), body.parse().unwrap()),
-                }
-            } else {
-                (1, 1)
-            };
-            atoms.push((atom, lo, hi));
-        }
-        // Backtracking match of atoms[k..] against the chars of `rest`.
-        fn go(atoms: &[(Atom, usize, usize)], rest: &[char]) -> bool {
-            let Some(((atom, lo, hi), tail)) = atoms.split_first() else {
-                return rest.is_empty();
-            };
-            fn one(atom: &Atom, rest: &[char]) -> Vec<usize> {
-                match atom {
-                    Atom::Lit(c) => (rest.first() == Some(c)).then_some(1).into_iter().collect(),
-                    Atom::Class(r) => rest
-                        .first()
-                        .filter(|c| r.iter().any(|(a, b)| a <= *c && *c <= b))
-                        .map(|_| 1)
-                        .into_iter()
-                        .collect(),
-                    Atom::Alt(words) => words
-                        .iter()
-                        .filter(|w| rest.iter().collect::<String>().starts_with(w.as_str()))
-                        .map(|w| w.chars().count())
-                        .collect(),
-                }
-            }
-            fn rep(
-                atom: &Atom,
-                (lo, hi): (usize, usize),
-                tail: &[(Atom, usize, usize)],
-                rest: &[char],
-                n: usize,
-            ) -> bool {
-                if n >= lo && go(tail, rest) {
-                    return true;
-                }
-                n < hi
-                    && one(atom, rest)
-                        .into_iter()
-                        .any(|w| rep(atom, (lo, hi), tail, &rest[w..], n + 1))
-            }
-            rep(atom, (*lo, *hi), tail, rest, 0)
-        }
+        let seq = parse_seq(body, &mut i);
+        assert_eq!(i, body.len(), "{pattern}: not parsed to the end");
         let chars: Vec<char> = s.chars().collect();
-        go(&atoms, &chars)
+        ends(&seq, &chars).contains(&chars.len())
     }
 
     /// Checks `value` against `schema`: type, `enum`, `minimum`, `pattern`,
@@ -6072,6 +6095,16 @@ mod tests {
             "^c[0-9]{1,6}\\.[0-9a-f]{16}$",
             "c12x0123456789abcdef"
         ));
+        // The decimal pattern: `?`, `*`, `+` and nested groups.
+        let dec = "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$";
+        for ok in ["12", "0", "-3", "0.010", "4.75", "-0.5"] {
+            assert!(matches_pattern(dec, ok), "{ok}");
+        }
+        for bad in ["", "-", "012", "1.", ".5", "1.2.3", "+1", "1e3"] {
+            assert!(!matches_pattern(dec, bad), "{bad}");
+        }
+        assert!(matches_pattern("^a+b*$", "aab"));
+        assert!(!matches_pattern("^a+b*$", "b"));
     }
 
     /// #477: a hold is listed with its instrument, holder and id, and the
