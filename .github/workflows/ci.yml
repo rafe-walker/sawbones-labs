@@ -10,9 +10,15 @@ on:
   # would run everything a second time.
   push:
     branches: [main]
+  # A pull request runs only the minimum that keeps main sane: `changes`,
+  # `quick`, `build` and `test`, feeding `ci-ok`. Every other job runs on a
+  # push to main, nightly and in the merge queue, and a red run there opens
+  # an issue (main-red.yml), fixed forward (#581).
   pull_request:
-    # ready_for_review runs the slow jobs that drafts skip.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: "5 2 * * *"
+  workflow_dispatch:
   # GitHub's merge queue tests each pull request on top of main and the pull
   # requests ahead of it; the mcp-check annotation guard compares with the
   # merge group's base (#463).
@@ -42,10 +48,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read # reads the draft's run for the same commit (#565)
     outputs:
       code: ${{ steps.classify.outputs.code }}
-      reuse: ${{ steps.reuse.outputs.reuse }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,37 +79,11 @@ jobs:
           case "$code" in true|false) ;; *) code=true ;; esac
           echo "event=$EVENT range=${range:-none} code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
-      - name: Reuse the draft's results when a draft is marked ready (#565)
-        # Marking a draft ready used to cancel the draft's run and rerun every
-        # job. Now, if an earlier run of this workflow on the SAME head commit
-        # finished with conclusion `success` (every job passed or was skipped),
-        # reuse it: only `arm64` and `install-to-working` run, and `ci-ok`
-        # accepts the rest as skipped. Any doubt (no such run, API error, the
-        # draft run still going or cancelled) means reuse=false: run everything.
-        id: reuse
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          reuse=false
-          if [ "$EVENT" = pull_request ] && [ "$ACTION" = ready_for_review ] && [ -n "$HEAD_SHA" ]; then
-            if n="$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
-                -f head_sha="$HEAD_SHA" -f event=pull_request -f status=completed -F per_page=100 \
-                --jq '[.workflow_runs[] | select(.conclusion == "success" and .head_sha == env.HEAD_SHA and (.id | tostring) != env.RUN_ID and .path == ".github/workflows/ci.yml")] | length' 2>/dev/null)"; then
-              [ "${n:-0}" -ge 1 ] 2>/dev/null && reuse=true
-            fi
-          fi
-          echo "event=$EVENT action=$ACTION reuse=$reuse"
-          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
 
   quick:
     name: "quick (fmt, scripts, unit, no compile)"
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true'
     # Pinned to ubuntu-24.04, not ubuntu-latest: the access kit's sudoers file needs classic (C) sudo 1.9.10 or
     # newer, and ubuntu-latest now carries sudo-rs (visudo-rs 0.2.13 refuses "regular expressions are
     # not supported"). ubuntu-24.04 has classic sudo, like the brain's Raspberry Pi OS (sudo 1.9.16).
@@ -200,7 +178,7 @@ jobs:
   sudo-rs-refusal:
     name: installer refuses sudo-rs (capability check only)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # On purpose ubuntu-latest, whose sudo is sudo-rs: the installer's capability check (sudo -V and
     # visudo -V must both report classic sudo 1.9.10 or newer) must refuse here, with its message.
     # Only that check runs: a dry run as an ordinary user, stopping at the first refusal. If the image
@@ -233,7 +211,7 @@ jobs:
   build:
     name: "build (x86: clippy, rustdoc, doc tests, test archive)"
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -291,7 +269,7 @@ jobs:
 
   test:
     name: "test (x86, shard ${{ matrix.part }}/2)"
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -420,7 +398,7 @@ jobs:
   arm64:
     name: "arm64 (clippy, test, brain binaries)"
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -475,7 +453,7 @@ jobs:
   install-to-working:
     name: "install to working (aarch64, real systemd unit, MCP session): ${{ matrix.leg }}"
     needs: [changes, arm64]
-    if: ${{ needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     # The legs run in parallel, each on its own clean runner (#565). Most of the
@@ -496,7 +474,7 @@ jobs:
             args: --doors=aa_check_window_timer
           - leg: door 3 stuck command
             args: --doors=aa_check_lock_hold
-    # Slow: skipped on draft pull requests; runs when the PR is ready and on main.
+    # Slow: not run on pull requests; runs on main, nightly and in the merge queue (#581).
     # The free arm64 runner: the brain's CPU family. It is a stand-in for the
     # brain, not the brain: see the limits in the summary.
     steps:
@@ -543,7 +521,7 @@ jobs:
 
   embedded:
     name: "embedded (no_std firmware, trust root, test keys, wasm plugin)"
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -621,7 +599,7 @@ jobs:
 
   bench-sim:
     name: "sim (sawd --sim smoke, MCP conformance, mcp-check)"
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -899,7 +877,7 @@ jobs:
 
   triage-harness:
     name: "triage harness (benchmark fixtures, proxy and scorer, scripted driver, no model)"
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -944,7 +922,7 @@ jobs:
   deny:
     name: cargo-deny (advisories, licences, bans, sources)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -961,7 +939,7 @@ jobs:
     # The shared MCP write-safety crates must build outside this workspace,
     # with no sawbones-* crate in their graph, so FlynnOS can pin them (#538).
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -977,9 +955,9 @@ jobs:
     name: ci-ok
     # The one gate. Runs even when a needed job failed or was skipped, and
     # passes only if every needed job succeeded. A skipped job counts only for
-    # `install-to-working` on a draft, for every job but `arm64` and
-    # `install-to-working` when a ready PR reuses its draft's passing run
-    # (#565), or for every code job on a docs-only diff (#484).
+    # the heavy jobs on a pull request (they run on main and nightly instead,
+    # #581), or for every code job on a docs-only diff (#484). `quick`, `build`
+    # and `test` are never accepted as skipped on a code change.
     if: always()
     needs: [changes, quick, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, deny]
     runs-on: ubuntu-latest
@@ -988,9 +966,8 @@ jobs:
       - name: Every needed job succeeded (or is a skipped one the gate allows)
         env:
           NEEDS: ${{ toJSON(needs) }}
-          IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
-          REUSE: ${{ needs.changes.outputs.reuse }}
         run: |
           status=0
           for job in $(echo "$NEEDS" | jq -r 'keys[]'); do
@@ -1008,13 +985,12 @@ jobs:
                   echo "$job: skipped (docs-only change)"
                   continue
                 fi
-                if [ "$IS_DRAFT" = true ] && [ "$job" = install-to-working ]; then
-                  echo "$job: skipped (draft pull request)"
-                  continue
-                fi
-                if [ "$REUSE" = true ] && [ "$job" != install-to-working ] && [ "$job" != arm64 ]; then
-                  echo "$job: skipped (passed on this commit while the PR was a draft)"
-                  continue
+                if [ "$EVENT" = pull_request ]; then
+                  case "$job" in
+                    sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
+                      echo "$job: skipped (runs on main and nightly, not on pull requests)"
+                      continue ;;
+                  esac
                 fi
                 echo "::error::$job was skipped"
                 status=1 ;;

@@ -11,7 +11,10 @@ name: Pi OS stand-in brain
 # and runs inside a throwaway VM or container; nothing from it is uploaded or
 # copied into the repository. Pins and hashes are in ci/pi-os-image.env.
 on:
-  pull_request:
+  # Not on pull requests: the PR run is only build, lint and unit tests (#570).
+  # This runs on main and nightly; a red run opens an issue (main-red.yml).
+  push:
+    branches: [main]
     paths:
       - ".github/workflows/pi-os-vm.yml"
       - "ci/pi_os_vm.sh"
@@ -19,6 +22,8 @@ on:
       - "ci/pi_os_egress.sh"
       - "ci/pi-os-image.env"
       - "deploy/brain/**"
+  schedule:
+    - cron: "47 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -81,7 +86,7 @@ jobs:
         # raspi4b boot that fails on a QEMU that has it is a red job), raspi3b
         # when the Pi kernel panics, virt-pi when the initramfs gives up on the
         # root device. nspawn and virt-host may never be recorded as expected-fail.
-        mode: ${{ fromJSON(github.event_name == 'pull_request' && '["nspawn","virt-host"]' || '["raspi4b","raspi3b","virt-pi","virt-host","nspawn"]') }}
+        mode: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["nspawn","virt-host"]' || '["raspi4b","raspi3b","virt-pi","virt-host","nspawn"]') }}
     env:
       PIOS_MODE: ${{ matrix.mode }}
     steps:

@@ -10,7 +10,10 @@ name: Agent boundary
 # Its own workflow, not a job of ci.yml: it runs for a long time and only when the
 # kit, the stand-in or the check itself changes, so it is not part of the ci-ok gate.
 on:
-  pull_request:
+  # Not on pull requests: the PR run is only build, lint and unit tests (#570).
+  # This runs on main and nightly; a red run opens an issue (main-red.yml).
+  push:
+    branches: [main]
     paths:
       - ".github/workflows/agent-boundary.yml"
       - "deploy/brain/**"
@@ -29,6 +32,8 @@ on:
       - "ci/agent-boundary-fixtures/**"
       - "ci/agent_access_checks.sh"
       - "ci/install_to_working.sh"
+  schedule:
+    - cron: "11 5 * * *"
   workflow_dispatch:
 
 permissions:
