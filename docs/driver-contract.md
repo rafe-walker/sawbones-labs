@@ -2,6 +2,8 @@
 
 Status: **draft for the owner's review, 5 December 2026**, with the fixes from its security review (section 10) folded in. Decided by the owner on 5 December: every instrument is a separate program, hot-swappable into a running S.A.W., and the core carries no instrument code (see the row "Instruments are separate driver programs" in [DECISIONS.md](DECISIONS.md)). This document says how. The migration plan is at the end.
 
+For writing a driver as an outside developer, see the [driver author's guide](driver-authors-guide.md).
+
 ## Why
 
 The [project document](project-document.md) has two kinds of instrument: **modules** (a small board with its own sensor and manifest, on USB-C, speaking the module protocol) and **bought devices**, each reached through "one out-of-process driver per family: probe, open, describe, read, invoke, subscribe, health, close" (module standard, layer 4). Its Rust section adds: outside tools run as sandboxed child processes behind one typed driver protocol, and GPL code never links into the Apache-2.0 daemon.
