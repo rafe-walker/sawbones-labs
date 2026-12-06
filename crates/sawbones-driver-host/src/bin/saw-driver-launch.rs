@@ -19,6 +19,32 @@ use std::ffi::OsString;
 use std::os::fd::AsRawFd;
 use std::process::ExitCode;
 
+/// `close_range(2)`: the same number on every architecture (Linux 5.9).
+#[cfg(target_os = "linux")]
+const SYS_CLOSE_RANGE: libc::c_long = 436;
+
+/// Closes every descriptor from 3 up except `keep` (the driver's executable,
+/// which is opened close-on-exec and so goes at the exec). A driver in any
+/// language then starts with only 0, 1 and 2 (#586): the sandbox's report of
+/// leaked descriptors is a backstop, and a Rust driver's stage 2 makes them
+/// inert, but a program in another language is not bound by that.
+///
+/// Returns false if the kernel refused (before 5.9, or a seccomp filter on
+/// the unit): the start goes on, and stage 1 reports what is still open.
+#[cfg(target_os = "linux")]
+fn close_inherited(keep: Option<i32>) -> bool {
+    let close = |first: u32, last: u32| -> bool {
+        // SAFETY: close_range takes three integers and no pointer; it closes
+        // only descriptors of this single-threaded process.
+        let r = unsafe { libc::syscall(SYS_CLOSE_RANGE, first, last, 0u32) };
+        r == 0
+    };
+    match keep.and_then(|k| u32::try_from(k).ok()).filter(|k| *k >= 3) {
+        None => close(3, u32::MAX),
+        Some(k) => (k == 3 || close(3, k - 1)) && close(k + 1, u32::MAX),
+    }
+}
+
 /// Exit code for a launcher failure (EX_SOFTWARE).
 const FAIL: u8 = 70;
 // One code per step, so the spawner's journal (which sees only the exit
@@ -96,6 +122,9 @@ fn main() -> ExitCode {
                 return ExitCode::from(FAIL_CGROUP);
             }
         }
+        if !close_inherited(Some(fd.as_raw_fd())) {
+            eprintln!("saw-driver-launch: close_range was refused; inherited descriptors are only reported");
+        }
         // Listed as root, before the switch: afterwards /proc/self/fd is
         // root's and the driver user cannot read it.
         listed = match sawbones_driver_host::sandbox::extra_descriptors() {
@@ -115,6 +144,11 @@ fn main() -> ExitCode {
     } else {
         None
     };
+    if switch.is_none() && !close_inherited(None) {
+        eprintln!(
+            "saw-driver-launch: close_range was refused; inherited descriptors are only reported"
+        );
+    }
     // Stage 1; without a user switch the executable is opened after it, so
     // it is not among the descriptors it reports.
     match sawbones_driver_host::sandbox::apply_stage1_listed(listed) {
