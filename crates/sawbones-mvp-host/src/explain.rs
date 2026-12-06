@@ -379,7 +379,7 @@ pub const REFUSALS: [Refusal; 41] = [
     },
     Refusal {
         code: "limit_out_of_range",
-        tools: &["plan", "invoke_safe"],
+        tools: &["plan"],
         rule: "a capture argument is outside its bound: rate is from 1 to what the instrument can do in host polling, duration from 1 to 28800 seconds, within_ms and hold_ms at most 60000",
         rule_word: "capture_limit_exceeded",
         passes_when: "choose a rate, duration, within_ms and hold_ms inside those bounds",
@@ -387,7 +387,7 @@ pub const REFUSALS: [Refusal; 41] = [
     },
     Refusal {
         code: "within_too_short",
-        tools: &["plan", "invoke_safe"],
+        tools: &["plan"],
         rule: "a condition's within_ms is below the source's period plus the latency from the instrument to the daemon, so the bench could not act on it in time",
         rule_word: "within_below_period_and_latency",
         passes_when: "raise within_ms to at least the source's period plus 250 ms",
@@ -395,7 +395,7 @@ pub const REFUSALS: [Refusal; 41] = [
     },
     Refusal {
         code: "too_many_conditions",
-        tools: &["plan", "invoke_safe"],
+        tools: &["plan"],
         rule: "a capture carries more than 4 stop_when and mark_when conditions together",
         rule_word: "more_than_four_conditions",
         passes_when: "keep at most 4 conditions in all",
@@ -403,7 +403,7 @@ pub const REFUSALS: [Refusal; 41] = [
     },
     Refusal {
         code: "already_capturing",
-        tools: &["plan", "invoke_safe"],
+        tools: &["plan"],
         rule: "the instrument already has a running capture, and a start never overwrites",
         rule_word: "instrument_has_a_capture",
         passes_when: "stop that job (only its owner can), wait for it to end, or capture another instrument",
@@ -411,7 +411,7 @@ pub const REFUSALS: [Refusal; 41] = [
     },
     Refusal {
         code: "no_such_job",
-        tools: &["plan", "invoke_safe"],
+        tools: &["plan"],
         rule: "the target is not a job of the caller's; another principal's job reads as none, so job ids cannot be probed",
         rule_word: "job_absent_or_not_yours",
         passes_when: "target a job handle of your own (job-N)",
