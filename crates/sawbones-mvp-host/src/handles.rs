@@ -1606,7 +1606,7 @@ mod tests {
     #[test]
     fn regression_451_a_capture_rd_is_the_owners_and_survives_a_restart() {
         let dir = scratch("capture-rd");
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         for _ in 0..6 {
             tick(&mut bench, &world);
         }
@@ -1643,7 +1643,7 @@ mod tests {
         assert!(bench.mint_span_for_test(&none).is_none());
         drop(bench);
         drop(world);
-        let (mut bench, _world) = bench_in(&dir, quick());
+        let (mut bench, _world) = unit_in(&dir, quick());
         let (again, err, png2) = render_as(&mut bench, "p1", args);
         assert!(!err && png2 == png, "{again}");
         let _ = fs::remove_dir_all(&dir);
