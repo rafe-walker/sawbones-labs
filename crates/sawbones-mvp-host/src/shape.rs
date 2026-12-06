@@ -342,6 +342,10 @@ impl Vocab {
         for p in host.pairs() {
             names.add_operator_name(p.config().name.as_str());
         }
+        // The nodes `operator.request` may name (the owner's configuration).
+        for n in &host.config().nodes {
+            names.add_operator_name(n.name.as_str());
+        }
         let mut channels = Vocabulary::fixed(&CHANNELS);
         channels.add_fixed(&crate::readers::NET_CHANNELS);
         Vocab {
