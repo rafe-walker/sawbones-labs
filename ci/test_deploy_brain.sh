@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_deploy_brain.sh: tests for the bench brain kit in deploy/brain/.
+# test_deploy_brain.sh: tests for the S.A.W. brain kit in deploy/brain/.
 #
 # Runs locally and in the `quick` job of .github/workflows/ci.yml. Needs bash, shellcheck,
 # awk and sha256sum. Touches nothing outside a temporary folder: every run of
@@ -253,7 +253,7 @@ check "two arguments print the usage and exit 2" test "$status" = 2
 
 # ---- arrival-checks.sh -------------------------------------------------------
 
-# fake_sys DIR: a populated /sys for the bench brain. Synthetic values only.
+# fake_sys DIR: a populated /sys for the S.A.W. brain. Synthetic values only.
 fake_sys() {
     local s=$1
     mkdir -p "$s/class/hwmon/hwmon0" "$s/class/hwmon/hwmon1" "$s/class/rtc/rtc0" \

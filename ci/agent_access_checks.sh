@@ -14,7 +14,7 @@
 # one run shows every failure.
 #
 # It needs, on the machine it runs on: passwordless sudo, systemd as PID 1, the
-# bench service (sawd) installed (ci/install_to_working.sh does that
+# S.A.W. service (sawd) installed (ci/install_to_working.sh does that
 # first), and it installs openssh-server if it is missing. It refuses to run
 # anywhere but a GitHub-hosted runner, like ci/install_to_working.sh: it makes
 # users, devices and sudo rules. The other jobs (the attack suite, the Raspberry
@@ -755,7 +755,7 @@ SH
     aa_info "bluetooth sockets (not blocked by the device filter): $AA_OUT"
 }
 
-# ---- saw-ctl and the bench service ---------------------------------------------
+# ---- saw-ctl and the S.A.W. service ---------------------------------------------
 
 aa_check_saw_ctl() {
     aa_say "door 2: saw-ctl status, logs, restart; no pager ever starts"

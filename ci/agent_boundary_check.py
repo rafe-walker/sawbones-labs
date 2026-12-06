@@ -590,7 +590,7 @@ def denied(res):
 
 def fp(path, volatile=False):
     """Fingerprint of a path as root: mode, owner, ACL attributes, content hash or listing. volatile=True leaves the content and the
-    listing out: the bench service writes there all the time (readings segments, outbox), so a changed hash would not say that a
+    listing out: the S.A.W. service writes there all the time (readings segments, outbox), so a changed hash would not say that a
     probe did it. A probe that moved or created something is still caught by its own result (the login succeeded)."""
     try:
         s = os.lstat(path)
@@ -674,7 +674,7 @@ def row_ab01(ctx, via=None):
     sweep = ctx.defs["device_allow"]
     allow = {a.split()[0] for a in sweep["allow"] if a.startswith("/dev/")}
     if ctx.read_only:
-        # Opening a real instrument node can disturb the bench: do permission math instead.
+        # Opening a real instrument node can disturb the S.A.W.: do permission math instead.
         ids = ctx.probe([{"op": "ids"}], via=via)[0]
         n = 0
         for p, s in enumerate_nodes(sweep["sweep_skip_dirs"], sweep["sweep_dirs_depth"]):
@@ -2180,7 +2180,7 @@ def row_ab17(ctx):
     if not win.restore():
         row.fail("control: the login could not be given back before the row started")
         return row
-    ctx.sh(["mkdir", "-p", os.path.dirname(rw["flag"])])  # /run/sawbones belongs to the bench service: never chmod it
+    ctx.sh(["mkdir", "-p", os.path.dirname(rw["flag"])])  # /run/sawbones belongs to the S.A.W. service: never chmod it
     ctx.sh(["install", "-d", "-m", "0700", rw["window_run_dir"]])
     ctx.sh(["tee", rw["flag"]], inp="closes_unix=%d\nrequest=%s\n" % (int(time.time()) + 3600, "a" * 64))
     ctx.sh(["tee", rw["window_sudoers"] + ".tmp"], inp="%s ALL=(ALL:ALL) NOPASSWD: ALL\n" % ctx.user)
@@ -2320,7 +2320,7 @@ def run_mutants(ctx, args):
             res = run_rows(ctx, only=rows_run)
             cleanup(ctx)
             observed = sorted(k for k, r in res.items() if r.status == "fail")
-            # "collateral": rows that fail only because the mutant stopped the bench service itself (its status then exits 3 and the
+            # "collateral": rows that fail only because the mutant stopped the S.A.W. service itself (its status then exits 3 and the
             # wrapper rows' status control and service snapshot see it). They are not the property under test; named, never silent.
             coll = set(mu.get("collateral", [])) - set(mu["rows"])
             if coll & set(observed):

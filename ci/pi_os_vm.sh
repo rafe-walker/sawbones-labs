@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pi_os_vm.sh: boot the official Raspberry Pi OS Lite (64-bit) image on a GitHub
-# arm64 runner, as a stand-in for the bench brain (#359).
+# arm64 runner, as a stand-in for the S.A.W. brain (#359).
 #
 # Why: the agent's login kit (#328) and its attack suite must run against
 # something as close to the real Pi as a free runner allows. The runner itself

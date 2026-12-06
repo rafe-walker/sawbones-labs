@@ -1,4 +1,4 @@
-# 99-sawbones.rules: stable names for the bench instruments under /dev/sawbones/.
+# 99-sawbones.rules: stable names for the S.A.W. instruments under /dev/sawbones/.
 #
 # Install on the brain:
 #   sudo groupadd --system sawbones          # once, before the rules

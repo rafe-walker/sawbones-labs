@@ -28,7 +28,7 @@ right, and to test, in Python:
   --self-test               prove the checkers refuse canned bad input (no root needed)
 
 The checkers for the tool replies are the ones in ci/smoke_sawd.py,
-imported, not copied. Only the "(simulated)" mark differs: a configured bench
+imported, not copied. Only the "(simulated)" mark differs: a configured unit
 says "(live)".
 
 Every value in the fake trees is synthetic.
@@ -359,7 +359,7 @@ def run_session(cmd, settle_s=60, principal=None):
         rows.append(("session_query", "ok"))
         smoke.check_plan(call("plan", smoke.PLAN_ARGUMENTS))
         rows.append(("plan", "ok, one note planned; nothing changed"))
-        # #443: explain's structured half on the live bench passes the checker.
+        # #443: explain's structured half on the live unit passes the checker.
         explained = call("explain", {"ref_id": handle.group(1)})
         if handle.group(1) not in explained:
             raise Broken("explain: the handle is not named in its own chain")
@@ -408,7 +408,7 @@ NO_SOCKET = (
     "sawd front: cannot reach the bench daemon's socket (is it running, and is this "
     "user in the socket's group?)"
 )
-# Groups that open instruments, or the bench's own. A login in any of them
+# Groups that open instruments, or the S.A.W.'s own. A login in any of them
 # could reach a device without the daemon.
 INSTRUMENT_GROUPS = {
     "sawbones", "dialout", "plugdev", "bluetooth", "gpio", "i2c", "spi", "uucp", "tty",

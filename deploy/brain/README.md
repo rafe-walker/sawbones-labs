@@ -1,6 +1,6 @@
-# Bench brain kit
+# S.A.W. brain kit
 
-Files for setting up the S.A.W. bench brain: a CM4 (taken from a spare PiKVM V4 Mini) on a Waveshare CM4-IO-BASE-B carrier. The step-by-step runbook is [docs/saw-mvp-bringup.md](../../docs/saw-mvp-bringup.md). Follow that; this page only says what each file is.
+Files for setting up the S.A.W. brain: a CM4 (taken from a spare PiKVM V4 Mini) on a Waveshare CM4-IO-BASE-B carrier. The step-by-step runbook is [docs/saw-mvp-bringup.md](../../docs/saw-mvp-bringup.md). Follow that; this page only says what each file is.
 
 | File | What it is | Where it runs |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ Files for setting up the S.A.W. bench brain: a CM4 (taken from a spare PiKVM V4 
 | `99-sawbones.rules` | udev rules: stable names under `/dev/sawbones/` for the meter, the solar tap and ESP32 boards, and file modes that stop ordinary writes to the solar tap (the wiring rule, receive and ground only, is the real guard). | The brain, `/etc/udev/rules.d/` |
 | `arrival-checks.sh` | Prints the arrival checks as a markdown table with one stable KEY per row (pass, fail, not present, needs a human). The runbook tick-list uses the same keys. Read only, no root, sends nothing to any instrument (its I2C probe is a read probe). | The brain |
 | `saw-driver-spawn.service` | A hardened root unit for the driver spawner (`saw-driver-spawn`, `crates/sawbones-driver-host`, #534). The daemon cannot switch users (it runs with `NoNewPrivileges`), so this service starts each instrument driver as the fixed user `saw-driver` for it, from a sealed executable the daemon hashed, in its own cgroup, and hands back the pipes. Only the daemon's user can connect. Needed before the first real driver (the OWON meter). | The brain |
-| `sawd.service` | A hardened systemd unit for the bench host daemon (`sawd daemon`, `crates/sawbones-mvp-host`): it alone opens the serial devices and the state directory, polls, writes the export outbox and serves MCP on a Unix socket; `busctl` on the system bus for the Pinecil, no `CAP_NET_ADMIN` (cable test and active scan run as a separate, explicitly started step), no IP traffic. A client does not run it: it runs `sawd front`, a relay to the socket. | The brain |
+| `sawd.service` | A hardened systemd unit for the S.A.W. host daemon (`sawd daemon`, `crates/sawbones-mvp-host`): it alone opens the serial devices and the state directory, polls, writes the export outbox and serves MCP on a Unix socket; `busctl` on the system bus for the Pinecil, no `CAP_NET_ADMIN` (cable test and active scan run as a separate, explicitly started step), no IP traffic. A client does not run it: it runs `sawd front`, a relay to the socket. | The brain |
 
 ## Order of use
 
@@ -29,7 +29,7 @@ Files for setting up the S.A.W. bench brain: a CM4 (taken from a spare PiKVM V4 
    ./arrival-checks.sh
    ```
 5. Fill in the meter's port in the rules file (the steps are in the file), reload, and run `arrival-checks.sh` again.
-6. Install the bench host service, once the `sawd` binary and your `saw.toml` (format: [the host crate's README](../../crates/sawbones-mvp-host/README.md)) are in this folder. Build the binary on the brain with `cargo build --release --locked -p sawbones-mvp-host --bin sawd` (a debug build accepts the development-only `--allow-own-uid` switch and must not be installed), or take the aarch64 build from CI. `bluez` is only needed if `getent group bluetooth` prints nothing: the unit adds that group and refuses to start without it. Your `saw.toml` needs a `[[principal]]` for each login that will connect, with that login's user id (`id -u LOGIN`), and the `[daemon]` section naming the socket's group (`socket_group = "sawbones-mcp"`): the daemon decides who is asking from that user id and nothing else, and refuses to start with no principal.
+6. Install the S.A.W. host service, once the `sawd` binary and your `saw.toml` (format: [the host crate's README](../../crates/sawbones-mvp-host/README.md)) are in this folder. Build the binary on the brain with `cargo build --release --locked -p sawbones-mvp-host --bin sawd` (a debug build accepts the development-only `--allow-own-uid` switch and must not be installed), or take the aarch64 build from CI. `bluez` is only needed if `getent group bluetooth` prints nothing: the unit adds that group and refuses to start without it. Your `saw.toml` needs a `[[principal]]` for each login that will connect, with that login's user id (`id -u LOGIN`), and the `[daemon]` section naming the socket's group (`socket_group = "sawbones-mcp"`): the daemon decides who is asking from that user id and nothing else, and refuses to start with no principal.
    ```sh
    sudo useradd --system --no-create-home --shell /usr/sbin/nologin --gid sawbones sawbones
    sudo apt-get install -y bluez   # only if the bluetooth group is missing
@@ -64,7 +64,7 @@ Build both binaries with `cargo build --release --locked -p sawbones-driver-host
 
 The spawner also checks each caller's user id, accepts only a sealed memory file as the executable, and refuses to start if the driver user is root or the daemon's user. These lines are not part of "Order of use" above, so `ci/install_to_working.sh` does not run them. **Not yet proved on the real Pi:** the cgroup delegation (`Delegate=`, `DelegateSubgroup=`), the user switch and the capability list; the unit's own header says what CI does and does not prove.
 
-## How an MCP client reaches the bench
+## How an MCP client reaches the S.A.W.
 
 The daemon is the only process that opens an instrument or the state directory. The agent's client never runs it. It runs the front end, once per connection, as the login:
 

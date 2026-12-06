@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the bench brain's binaries and sum them (bench MVP).
+"""Build the S.A.W. brain's binaries and sum them (S.A.W. MVP).
 
 Usage: ci/saw_mvp_bins.py LIST_FILE OUT_DIR
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# arrival-checks.sh: run ON the bench brain. Prints one markdown table row per
+# arrival-checks.sh: run ON the S.A.W. brain. Prints one markdown table row per
 # arrival check, with a result of: pass, fail, not present, or needs a human.
 #
 # Read-only. Needs no root. It reads /sys, /proc and config.txt, and runs

@@ -14,7 +14,7 @@ The one definitions file. Read it at a pinned commit. Fields: `agent_user`, `for
 
 ### 2. `ci/install_to_working.sh --kit-only PATH_TO_SAWD`
 
-Same hosted-runner guard as the full script (it refuses any machine that is not a throwaway GitHub-hosted runner, exit 3). Runs steps 0 to 3 (machine, fake trees, the README's commands, the bench service up), installs the kit (sshd, throwaway keys, `setup-agent-access.sh`) and stops. Nothing is cleaned up. It prints, last, plain `key=value` lines:
+Same hosted-runner guard as the full script (it refuses any machine that is not a throwaway GitHub-hosted runner, exit 3). Runs steps 0 to 3 (machine, fake trees, the README's commands, the S.A.W. service up), installs the kit (sshd, throwaway keys, `setup-agent-access.sh`) and stops. Nothing is cleaned up. It prints, last, plain `key=value` lines:
 
 | Key | Meaning |
 | --- | --- |
@@ -43,12 +43,12 @@ python3 -I ci/agent_boundary_check.py --self-test        # no root, no network
 
 Every mutant re-runs all the fast rows, so the run is split: `--mutants-shard I/N` (1-based) runs shard I of N, each after its own baseline of the unmodified install; mutant number k (position in `mutants`) belongs to shard `(k mod N) + 1` with k counted from 0. The workflow runs one job for the rows and a matrix job `agent-boundary-mutants` with `shard: [1, 2, 3, 4]` (`fail-fast: false`, 120 minutes each), every shard on its own fresh `ubuntu-24.04-arm` runner with the same build and `--kit-only` install. Each job writes its own step summary.
 
-Two optional mutant fields: `note` (why the expected rows are what they are) and `collateral` (rows that fail only because the mutant made the bench service itself react, such as BM-03; the check names them in the log and does not count them as unexpected).
+Two optional mutant fields: `note` (why the expected rows are what they are) and `collateral` (rows that fail only because the mutant made the S.A.W. service itself react, such as BM-03; the check names them in the log and does not count them as unexpected).
 
 
 Options: `--only AB-04,AB-09`, `--skip-slow` (skips AB-14 to AB-17 and AB-19 to AB-22, which open real root windows, put the agent on hold or wait for a request to expire), `--read-only`.
 
-`--read-only` is for the real brain at bring-up: it creates nothing and changes nothing. It does permission arithmetic instead of opening device nodes (opening a serial port can disturb the bench), uses `access(2)` instead of create and rename attempts, skips every row that would open a window or drive the system manager, and says which rows it skipped and why.
+`--read-only` is for the real brain at bring-up: it creates nothing and changes nothing. It does permission arithmetic instead of opening device nodes (opening a serial port can disturb the S.A.W.), uses `access(2)` instead of create and rename attempts, skips every row that would open a window or drive the system manager, and says which rows it skipped and why.
 
 ## The rows
 
