@@ -27,8 +27,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run. On main a run in
+# progress is never cancelled (a queued one is replaced by a newer one, so the
+# latest push always completes). The nightly run has its own group, so a push
+# to main can never replace it (#581).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -142,6 +146,27 @@ jobs:
         if: ${{ !cancelled() }}
         # Preinstalled on GitHub's Ubuntu images.
         run: shellcheck --version
+      - name: Self-test the sim smoke's checkers against canned bad replies
+        if: ${{ !cancelled() }}
+        run: python3 -I ci/test_smoke_sawd.py
+      - name: Self-test the HTTP bridge against a fake server
+        if: ${{ !cancelled() }}
+        run: python3 -I ci/mcp_conformance_bridge.py --self-test
+
+  deploy-scripts:
+    name: "deploy scripts (prepare-sd, arrival checks, access kit self-tests as root)"
+    # Moved out of `quick` (#581): these two shell test suites took about 9.5 of
+    # quick's 10 minutes. They test deploy/brain's scripts, not the S.A.W. code,
+    # so they run on main, nightly and in the merge queue, not on pull requests.
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    # ubuntu-24.04, not ubuntu-latest, for classic sudo (see `quick`).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Test prepare-sd.sh and arrival-checks.sh (ci/test_deploy_brain.sh)
         if: ${{ !cancelled() }}
         run: |
@@ -168,12 +193,6 @@ jobs:
               grep '^FAIL' "$RUNNER_TEMP/deploy.log" | sed 's/^/- /'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Self-test the sim smoke's checkers against canned bad replies
-        if: ${{ !cancelled() }}
-        run: python3 -I ci/test_smoke_sawd.py
-      - name: Self-test the HTTP bridge against a fake server
-        if: ${{ !cancelled() }}
-        run: python3 -I ci/mcp_conformance_bridge.py --self-test
 
   sudo-rs-refusal:
     name: installer refuses sudo-rs (capability check only)
@@ -209,7 +228,7 @@ jobs:
           fi
 
   build:
-    name: "build (x86: clippy, rustdoc, doc tests, test archive)"
+    name: "build (x86: test archive and binaries)"
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -233,17 +252,8 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Archive the compiled tests (the only test compile on x86)
         run: cargo nextest archive --workspace --locked --archive-file nextest-archive.tar.zst
-      - name: Doc tests
-        # nextest does not run doc tests.
-        run: cargo test --doc --workspace --locked
-      - name: Build docs, failing on any warning
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace --locked
       - name: Build sawd (debug; the bench-sim job runs it)
         run: cargo build --locked -p sawbones-mvp-host --features in-process-meter --bin sawd
       - name: Build sawd-fake (debug; the triage-harness job runs it)
@@ -267,8 +277,41 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  lint:
+    name: "lint (x86: clippy, doc tests, rustdoc)"
+    # Runs beside `build`, not inside it, so a pull request waits for the
+    # slower of the two instead of their sum (#581).
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        # rustup reads rust-toolchain.toml: version, components and profile.
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+          cargo --version
+      # Cache family: x86-lint (clippy and doc builds do not mix with the test archive's); saver (#455).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: x86-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Doc tests
+        # nextest does not run doc tests.
+        run: cargo test --doc --workspace --locked
+      - name: Build docs, failing on any warning
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --workspace --locked
+
   test:
-    name: "test (x86, shard ${{ matrix.part }}/2)"
+    name: "test (x86, ${{ matrix.part }})"
     if: needs.changes.outputs.code == 'true'
     needs: [changes, build]
     runs-on: ubuntu-latest
@@ -278,7 +321,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        # Four nextest shards, a `root` leg for the root-only tests and a `slow`
+        # leg for the one test that takes over a minute, so no leg carries two
+        # long jobs (#581). Without `slow` that test sat in one shard and set
+        # the pace for the whole run.
+        part: [1, 2, 3, 4, root, slow]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -318,45 +365,54 @@ jobs:
           test -x target/debug/sawd
           mkdir -p target/tmp
       - name: Run this shard of the workspace tests from the archive (no compile)
+        if: ${{ matrix.part != 'root' }}
         env:
           PART: ${{ matrix.part }}
           # The fake-bench tests would otherwise run `cargo build` for sawd.
           SAWD_BIN: ${{ github.workspace }}/target/debug/sawd
         run: |
           set -o pipefail
+          slow='test(a_read_session_repeated_changes_nothing_on_the_bench)'
+          if [ "$PART" = slow ]; then
+            filter="$slow"
+            partition=()
+          else
+            filter="not $slow"
+            partition=(--partition "count:${PART}/4")
+          fi
           cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/build/nextest-archive.tar.zst" --workspace-remap . \
-            --partition "count:${PART}/2" 2>&1 | tee "$RUNNER_TEMP/nextest.log"
+            -E "$filter" "${partition[@]}" 2>&1 | tee "$RUNNER_TEMP/nextest.log"
       - name: Summary
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != 'root' }}
         env:
           PART: ${{ matrix.part }}
         run: |
           {
-            echo "## Workspace tests, x86, shard ${PART}/2, as \`$(id -un)\` (uid $(id -u))"
+            echo "## Workspace tests, x86, leg ${PART}, as \`$(id -un)\` (uid $(id -u))"
             echo
             echo '```'
             grep -E '^ *Summary \[|FLAKY|^ *(FAIL|SIGABRT|TIMEOUT) ' "$RUNNER_TEMP/nextest.log" | sort -u || echo "no summary line (see the log)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Unpack the archive for the root-only tests
-        if: ${{ !cancelled() && matrix.part == 2 }}
+        if: ${{ !cancelled() && matrix.part == 'root' }}
         run: |
           mkdir -p "$RUNNER_TEMP/nx"
           zstd -dc "$RUNNER_TEMP/build/nextest-archive.tar.zst" | tar -xf - -C "$RUNNER_TEMP/nx"
       - name: Self-test the judge against canned logs
-        if: ${{ !cancelled() && matrix.part == 2 }}
+        if: ${{ !cancelled() && matrix.part == 'root' }}
         run: ci/run_root_daemon_tests.sh --self-test
       - name: Run the root-only daemon tests as root (from the archive, none skipped)
         # The daemon tests that start front ends as two different users skip
         # themselves unless root (the run above is the runner user, so they
         # skip there). This runs exactly those tests, from the archive's test
         # binary, under sudo, and fails if any is skipped, missing or not passed.
-        if: ${{ !cancelled() && matrix.part == 2 }}
+        if: ${{ !cancelled() && matrix.part == 'root' }}
         run: |
           set -o pipefail
           ci/run_root_daemon_tests.sh --extracted "$RUNNER_TEMP/nx" --sawd "$GITHUB_WORKSPACE/target/debug/sawd" 2>&1 | tee "$RUNNER_TEMP/root-daemon.log"
       - name: Summary of the root-only daemon tests
-        if: ${{ !cancelled() && matrix.part == 2 }}
+        if: ${{ !cancelled() && matrix.part == 'root' }}
         run: |
           {
             echo "## Root-only daemon tests"
@@ -371,7 +427,7 @@ jobs:
         # user) and requires "Permission denied" from every probe made as user
         # id 65534, plus a positive control. Without root and the variable it
         # does nothing and passes, so the log must carry its marker line.
-        if: ${{ !cancelled() && matrix.part == 2 }}
+        if: ${{ !cancelled() && matrix.part == 'root' }}
         run: |
           set -o pipefail
           mapfile -t found < <(find "$RUNNER_TEMP/nx" -type f -perm -u+x -regextype posix-extended -regex '.*/deps/store_agent_uid-[0-9a-f]{16}')
@@ -383,7 +439,7 @@ jobs:
           grep -F 'store_agent_uid: RAN as uid 0 against agent uid 65534' "$RUNNER_TEMP/store-uid.log"
           grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/store-uid.log"
       - name: Summary of the store test
-        if: ${{ !cancelled() && matrix.part == 2 }}
+        if: ${{ !cancelled() && matrix.part == 'root' }}
         run: |
           {
             echo "## Store: an agent user id cannot open it"
@@ -959,7 +1015,7 @@ jobs:
     # #581), or for every code job on a docs-only diff (#484). `quick`, `build`
     # and `test` are never accepted as skipped on a code change.
     if: always()
-    needs: [changes, quick, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, deny]
+    needs: [changes, quick, lint, deploy-scripts, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, deny]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -987,7 +1043,7 @@ jobs:
                 fi
                 if [ "$EVENT" = pull_request ]; then
                   case "$job" in
-                    sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
+                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
                       echo "$job: skipped (runs on main and nightly, not on pull requests)"
                       continue ;;
                   esac

@@ -63,6 +63,7 @@ use serde_json::{Map, Value};
 use sawbones_mcp::sterile::is_design_decimal;
 
 use crate::config::Kind;
+use crate::handles::Fact;
 use crate::host::Host;
 use crate::store::decimal::{cmp_dec, parse as parse_dec};
 use crate::wait::{self, Cmp, Freshness};
@@ -79,6 +80,12 @@ pub const MAX_HOLD_MS: u64 = 60_000;
 pub const MAX_MARKS: usize = 256;
 /// The most sources one capture records.
 pub const MAX_SOURCES: usize = 8;
+/// The most readings a job keeps per source for `render`; the oldest are
+/// dropped first and counted.
+pub const MAX_KEPT_PER_SOURCE: usize = 10_000;
+/// The most readings the whole table keeps. A start that would go past it
+/// drops the oldest ended jobs first.
+pub const MAX_KEPT_TOTAL: usize = 200_000;
 /// The most jobs the table keeps, running and finished. Finished jobs are
 /// dropped oldest first; a running job is never dropped.
 pub const MAX_JOBS: usize = 256;
@@ -704,6 +711,9 @@ pub struct Job {
     pub marks: Vec<Mark>,
     /// Marks left out because the job held [`MAX_MARKS`].
     pub marks_dropped: u64,
+    /// Readings dropped from the front of a source's kept readings.
+    pub kept_dropped: u64,
+    kept: BTreeMap<String, Vec<Fact>>,
     stats: BTreeMap<String, Stats>,
     cond_state: Vec<CondState>,
 }
@@ -725,6 +735,8 @@ impl Job {
             state: State::Running,
             marks: Vec::new(),
             marks_dropped: 0,
+            kept_dropped: 0,
+            kept: BTreeMap::new(),
             stats,
             cond_state,
         }
@@ -740,6 +752,39 @@ impl Job {
     #[must_use]
     pub fn running(&self) -> bool {
         self.state == State::Running
+    }
+
+    /// Keeps a reading for `render` (bounded per source). Only a running job
+    /// keeps; a reading for a source the job does not record is ignored.
+    pub fn keep(&mut self, fact: Fact) {
+        if !self.running() || !self.spec.sources.contains(&fact.source) {
+            return;
+        }
+        let v = self.kept.entry(fact.source.clone()).or_default();
+        if v.len() >= MAX_KEPT_PER_SOURCE {
+            // A tenth at once, so the cost of dropping is spread over many
+            // readings and not paid on each one.
+            let n = MAX_KEPT_PER_SOURCE / 10;
+            v.drain(..n);
+            self.kept_dropped += n as u64;
+        }
+        v.push(fact);
+    }
+
+    /// The kept readings, one list per recorded source, in the order the
+    /// sources were given; a source with none is left out.
+    #[must_use]
+    pub fn kept(&self) -> Vec<&[Fact]> {
+        self.spec
+            .sources
+            .iter()
+            .filter_map(|s| self.kept.get(s).map(Vec::as_slice))
+            .filter(|v| !v.is_empty())
+            .collect()
+    }
+
+    fn kept_len(&self) -> usize {
+        self.kept.values().map(Vec::len).sum()
     }
 
     /// The statistics of one source.
@@ -964,7 +1009,9 @@ impl JobStore {
         if self.jobs.values().filter(|j| j.running()).count() >= MAX_JOBS {
             return Err(StartError::TooManyJobs);
         }
-        while self.jobs.len() >= MAX_JOBS {
+        while self.jobs.len() >= MAX_JOBS
+            || self.jobs.values().map(Job::kept_len).sum::<usize>() > MAX_KEPT_TOTAL
+        {
             let Some(oldest) = self.jobs.values().find(|j| !j.running()).map(|j| j.id) else {
                 break;
             };
@@ -1010,6 +1057,31 @@ impl JobStore {
             .map(|j| (j.id, j.observe(sample)))
             .filter(|(_, e)| !e.is_empty())
             .collect()
+    }
+
+    /// Keeps a reading in one running job.
+    pub fn keep_job(&mut self, id: u64, fact: Fact) {
+        // The table-wide bound holds for running jobs too: past it, the
+        // kept readings of the oldest ended job go first, and then the new
+        // reading is not kept (and is counted).
+        let total = |t: &Self| t.jobs.values().map(Job::kept_len).sum::<usize>();
+        if total(self) >= MAX_KEPT_TOTAL {
+            if let Some(old) = self
+                .jobs
+                .values_mut()
+                .find(|j| !j.running() && j.kept_len() > 0)
+            {
+                old.kept.clear();
+            }
+        }
+        let full = total(self) >= MAX_KEPT_TOTAL;
+        if let Some(j) = self.jobs.get_mut(&id) {
+            if full {
+                j.kept_dropped += 1;
+            } else {
+                j.keep(fact);
+            }
+        }
     }
 
     /// Pushes a sample to one running job.
@@ -1115,6 +1187,17 @@ impl Catalog for HostCatalog<'_> {
     }
 }
 
+/// The host's reading of `source` received at `at_ns`, as a [`Fact`].
+fn fact_at(host: &Host, source: &str, at_ns: i64) -> Option<Fact> {
+    let (instrument, _) = source.split_once('/')?;
+    let ch = host.slot(instrument)?.channels().get(source)?;
+    ch.history()
+        .iter()
+        .rev()
+        .find(|r| r.received_at().as_unix_nanos() == at_ns)
+        .map(Fact::of)
+}
+
 /// Where each running job has read up to: the receive time of the last
 /// reading it was given, per job and source.
 #[derive(Debug, Default)]
@@ -1161,6 +1244,11 @@ pub fn pump(host: &Host, jobs: &mut JobStore, cursors: &mut Cursors) -> Vec<(u64
                 if s.value.is_some() {
                     let c = cursors.0.entry(key.clone()).or_insert(s.at_ns);
                     *c = (*c).max(s.at_ns);
+                }
+                if s.value.is_some() {
+                    if let Some(f) = fact_at(host, &source, s.at_ns) {
+                        jobs.keep_job(id, f);
+                    }
                 }
                 for (jid, ev) in jobs.observe_job(id, &s) {
                     match out.iter_mut().find(|(i, _)| *i == jid) {
@@ -1346,6 +1434,37 @@ mod tests {
         assert_eq!(spec.conds[0].role, Role::Stop);
         assert_eq!(spec.conds[1].role, Role::Mark);
         assert_eq!(spec.conds[1].hold_ms, 0);
+    }
+
+    #[test]
+    fn the_kept_readings_are_bounded_per_source_and_in_the_table() {
+        let fact = |t: i64| Fact {
+            source: "pwr1/ibus".into(),
+            quantity: "current".into(),
+            unit: None,
+            value: sawbones_reading::DecimalValue::parse("1.0").unwrap(),
+            trust: sawbones_reading::Trust::Measured,
+            received_at: sawbones_reading::UtcNanos::from_unix_nanos(t),
+        };
+        let mut j = job();
+        for t in 0..(MAX_KEPT_PER_SOURCE as i64 + 5) {
+            j.keep(fact(t));
+        }
+        assert!(j.kept()[0].len() <= MAX_KEPT_PER_SOURCE);
+        assert!(j.kept_dropped >= 1);
+        // The newest reading is always kept.
+        let last = j.kept()[0].last().unwrap().received_at.as_unix_nanos();
+        assert_eq!(last, MAX_KEPT_PER_SOURCE as i64 + 4);
+        // A reading for a source the job does not record is ignored.
+        let mut other = fact(0);
+        other.source = "pwr1/vbus".into();
+        let before = j.kept()[0].len();
+        j.keep(other);
+        assert_eq!(j.kept()[0].len(), before);
+        // After the end nothing is kept.
+        j.end(Ended::Stopped, 1);
+        j.keep(fact(99));
+        assert_eq!(j.kept()[0].len(), before);
     }
 
     #[test]

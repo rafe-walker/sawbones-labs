@@ -47,8 +47,8 @@ BASE_SHA_EXPR = "github.event.merge_group.base_sha"
 CODE_ONLY = "needs.changes.outputs.code == 'true'"
 # The heavy jobs run on main, nightly and in the merge queue, not on pull requests (#581).
 HEAVY_ONLY = "needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'"
-LIGHT_JOBS = {"quick", "build", "test"}
-HEAVY_JOBS = {"sudo-rs-refusal", "arm64", "install-to-working", "embedded", "bench-sim", "triage-harness", "mws-standalone", "deny"}
+LIGHT_JOBS = {"quick", "lint", "build", "test"}
+HEAVY_JOBS = {"deploy-scripts", "sudo-rs-refusal", "arm64", "install-to-working", "embedded", "bench-sim", "triage-harness", "mws-standalone", "deny"}
 # The only job-level `if:` expressions allowed, by job id. A job not listed
 # here may have none. Anything new or changed fails (#483).
 ALLOWED_IF = {
@@ -88,7 +88,7 @@ GATE_STEPS_YAML = """\
                 fi
                 if [ "$EVENT" = pull_request ]; then
                   case "$job" in
-                    sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
+                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
                       echo "$job: skipped (runs on main and nightly, not on pull requests)"
                       continue ;;
                   esac
@@ -354,8 +354,8 @@ def regression_483_gate_script_is_pinned():
     assert not [e for e in check_text("x.yml", real) if "pinned" in e]
     # Every way to widen the skip list changes the script, so every one fails.
     for old, new in (
-        ("                    sudo-rs-refusal|", "                    build|sudo-rs-refusal|"),
-        ("                    sudo-rs-refusal|", "                    quick|test|sudo-rs-refusal|"),
+        ("                    deploy-scripts|sudo-rs-refusal|", "                    build|deploy-scripts|sudo-rs-refusal|"),
+        ("                    deploy-scripts|sudo-rs-refusal|", "                    quick|test|deploy-scripts|sudo-rs-refusal|"),
         ('[ "$EVENT" = pull_request ]', '[ "$EVENT" != push ]'),
         ('            case "$result" in', '            [ "$job" = build ] && continue\n            case "$result" in'),
         ("if [ \"$CODE\" = false ]; then", "if [ \"$CODE\" != true ]; then"),
@@ -372,7 +372,7 @@ def regression_581_pull_requests_run_only_build_lint_and_unit_tests():
     real = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
     doc = yaml.safe_load(real)
     # The jobs a PR runs are exactly these, and none of them may skip on a code change.
-    assert LIGHT_JOBS == {"quick", "build", "test"}
+    assert LIGHT_JOBS == {"quick", "lint", "build", "test"}
     for job in LIGHT_JOBS:
         assert ALLOWED_IF[job] == CODE_ONLY
     # Every other job (except changes and the gate) is heavy, never runs on a pull request, and the gate lists it.

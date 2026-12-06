@@ -552,6 +552,60 @@ fn object_word(k: OpKind) -> &'static str {
     }
 }
 
+/// The reply for an intent whose steps all came to nothing (a step refused,
+/// or the started marker could not be journaled). Nothing was changed. When
+/// the `not_applied` outcome reached the journal the key is free; when it did
+/// not (the journal is poisoned) the intent is still open, so the key is in
+/// flight until the journal is opened again (#519).
+fn settled_refusal(
+    object: ObjectRef,
+    items: Vec<Item>,
+    guarantee: receipt::Guarantee,
+    code: Option<receipt::Code>,
+    sealed: bool,
+    tripped: bool,
+) -> Reply {
+    let code_word = code.map_or("not_applied", receipt::Code::as_str);
+    let fix = if sealed {
+        "a step could not run; nothing was changed"
+    } else {
+        "a step could not run and nothing was changed, but the journal could not record that: \
+         the key is NOT free, it stays in flight until the journal is opened again"
+    };
+    let mut r = refused(
+        Shape {
+            object,
+            items,
+            guarantee,
+        },
+        tripped,
+        code_word,
+        fix,
+        false,
+    );
+    r.line = if sealed {
+        format!("Nothing was changed: the call was refused before any step ran ({code_word}).")
+    } else {
+        format!(
+            "Nothing was changed: the call was refused before any step ran ({code_word}). \
+             The journal could not record the outcome, so the key is NOT free: it is in \
+             flight until the journal is opened again."
+        )
+    };
+    if !sealed {
+        // A retry is not a fresh attempt: the key is bound to an open intent.
+        if let Some(m) = r
+            .receipt
+            .as_mut()
+            .and_then(|v| v.get_mut("mws"))
+            .and_then(Value::as_object_mut)
+        {
+            m.insert("repeat".into(), json!("read_first"));
+        }
+    }
+    r
+}
+
 /// A refusal before any effect: nothing changed, the key stays free.
 fn refused(shape: Shape, tripped: bool, code: &str, fix: &str, conflict: bool) -> Reply {
     let line =
@@ -1034,12 +1088,15 @@ fn execute(
             JOutcome::NotApplied,
             Some(code),
         )
-    } else if first_unrun < n || failing.is_some_and(|f| f + 1 < n) {
-        // Ordered stop: what landed stays, later steps were not attempted.
+    } else if failing.is_some() || first_unrun < n {
+        // Ordered stop: what landed stays and the list stopped, at a failing
+        // step or because a landed step's proof could not be journaled with
+        // steps left. When the failing step is the last one the receipt marks
+        // it not attempted (below), so it still says the list stopped (#519).
         (Situation::Partial, JOutcome::Partial, Some(code))
     } else {
-        // Ordered stop, the last step stopped it: nothing later was left to
-        // mark as not attempted, so the last landed step is the unknown one.
+        // The last landed step's proof could not be journaled: the journal
+        // cannot say it landed, so that step is the unknown one.
         if let Some((i, _)) = landed.last() {
             items[*i].outcome = ItemOutcome::Unknown;
         }
@@ -1320,11 +1377,13 @@ impl SafeLane {
                 ) {
                     Ok(()) => {}
                     Err((code, fix)) => {
+                        // The plan was taken above: it is used up (#519).
+                        let fix = format!("{fix} (the plan is used up: make a new plan)");
                         return refused(
                             Shape::of_plan(&taken.id(), &taken.steps, taken.guarantee),
                             tripped,
                             code,
-                            fix,
+                            &fix,
                             code == "version_conflict",
                         );
                     }
@@ -1515,26 +1574,14 @@ impl SafeLane {
             first.insert(seq, input.clone());
         }
         match input.situation {
-            Situation::Refused { code, .. } => {
-                // The intent had no effect and its outcome released the key.
-                let code_word = code.map_or("not_applied", receipt::Code::as_str);
-                let fix = "a step could not run; nothing was changed";
-                let mut r = refused(
-                    Shape {
-                        object: input.object,
-                        items: input.items,
-                        guarantee: input.guarantee,
-                    },
-                    tripped,
-                    code_word,
-                    fix,
-                    false,
-                );
-                r.line = format!(
-                    "Nothing was changed: the call was refused before any step ran ({code_word})."
-                );
-                r
-            }
+            Situation::Refused { code, .. } => settled_refusal(
+                input.object,
+                input.items,
+                input.guarantee,
+                code,
+                ex.sealed,
+                tripped,
+            ),
             _ => {
                 let mut r = build(input);
                 // What the person is to be asked, written by the host. The
@@ -1641,7 +1688,7 @@ fn revalidate(
     } else {
         Err((
             "version_conflict",
-            "what the plan relied on has changed: read the targets again, then plan again",
+            "what the plan relied on has changed: read the targets again",
         ))
     }
 }
