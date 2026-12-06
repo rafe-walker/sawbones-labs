@@ -311,9 +311,17 @@ fn regression_534_config_family_inventory_and_describe_show_the_kind() {
         assert_eq!(row["kind"], kind, "{id}");
         let d = ask("describe", json!({ "item_id": format!("instrument/{id}") }));
         assert!(!d.is_error, "{id}: {}", d.text);
+        // An instrument whose identity is device text answers with that text
+        // fenced, and its kind then shows in the structured half only.
+        let structured = d
+            .structured
+            .as_ref()
+            .map(Value::to_string)
+            .unwrap_or_default();
         assert!(
-            d.text.contains(&format!("instrument {id} ({kind}),")),
-            "{id}: {}",
+            d.text.contains(&format!("instrument {id} ({kind}),"))
+                || structured.contains(&format!("\"kind\":\"{kind}\"")),
+            "{id}: {} {structured}",
             d.text
         );
     }

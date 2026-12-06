@@ -150,6 +150,7 @@ fn conforms(value: &Value, schema: &Value, at: &str) -> Result<(), String> {
                 }),
             "^c-[0-9a-f]{8}-[0-9]{1,20}$" => sawbones_mcp::sterile::Sterile::cursor(s).is_some(),
             "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" => is_date(s),
+            "^[a-z0-9_.]{1,32}$" => sawbones_driver_protocol::valid_name(s),
             other => return Err(format!("{at}: test has no check for pattern {other}")),
         };
         if !ok {

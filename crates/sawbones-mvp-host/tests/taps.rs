@@ -606,7 +606,9 @@ fn no_configuration_can_ask_for_an_acting_network_check() {
         let text = instrument(&format!("kind = \"{kind}\"\ninterface = \"eth0\""));
         assert_eq!(
             config::parse(&text),
-            Err(config::ConfigError::Shape),
+            Err(config::ConfigError::Invalid(format!(
+                "instrument x: kind {kind} is not built in; a family of a third-party driver needs the driver_* keys"
+            ))),
             "{kind}"
         );
     }
