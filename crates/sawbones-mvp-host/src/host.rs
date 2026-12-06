@@ -594,7 +594,6 @@ pub struct Slot {
     last_current: Option<UtcNanos>,
 }
 
-/// `carried` plus `current`'s counters, with `current`'s state.
 /// The capabilities the first-party driver of a configured kind declares in
 /// its manifest, for a slot that has no driver yet. The one place the host
 /// reads the kind to answer a capability question, so that a check made
@@ -622,6 +621,7 @@ pub fn joint_capability() -> Capability {
     }
 }
 
+/// `carried` plus `current`'s counters, with `current`'s state.
 fn merged_health(carried: &Health, current: Health) -> Health {
     Health {
         ok: carried.ok.saturating_add(current.ok),
@@ -925,6 +925,11 @@ impl Slot {
     /// Drops the reader, keeps its counters and schedules the earliest time
     /// a replacement may be opened.
     fn drop_driver(&mut self, now: UtcNanos) {
+        // Keep what the driver that ran last declared, so a check made while
+        // the slot waits to reopen follows it, not an older list.
+        if let Some(Driver::Facts(f)) = &self.driver {
+            self.caps = f.capabilities().to_vec();
+        }
         self.driver = None;
         self.carried = self.health;
         self.schedule_reopen(now);

@@ -441,13 +441,18 @@ impl Host {
                 Vec::new(),
             );
         };
+        let mut new_caps = None;
         let outcome = match attacher.admit(wanted) {
             Err(why) => Err((SwapFailure::NotAdmitted(why), Widening::default())),
             Ok(to) => match self.slots[i].driver.as_mut() {
                 Some(Driver::Facts(f)) => {
                     let widening = f.swap_widening(&to);
                     match f.swap_driver(to) {
-                        Ok(()) => Ok(widening),
+                        Ok(()) => {
+                            // The new version may declare other capabilities.
+                            new_caps = Some(f.capabilities().to_vec());
+                            Ok(widening)
+                        }
                         Err(why) => Err((why, widening)),
                     }
                 }
@@ -456,6 +461,9 @@ impl Host {
                 _ => Ok(Widening::default()),
             },
         };
+        if let Some(caps) = new_caps {
+            self.slots[i].caps = caps;
+        }
         let result = match outcome {
             Ok(widening) => {
                 let opener = attacher.opener(wanted);
