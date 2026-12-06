@@ -43,7 +43,7 @@ fn main() -> ExitCode {
     let mut daemon_user: Option<String> = None;
     let mut driver_user: Option<String> = None;
     let mut launcher: Option<PathBuf> = None;
-    let mut work_dir = PathBuf::from("/var/empty");
+    let mut work_dir = PathBuf::from("/run/saw-driver-spawn/empty");
     let mut cgroup: Option<String> = None;
     let mut max_children = 16usize;
     let mut same_user = false;
@@ -110,6 +110,11 @@ fn main() -> ExitCode {
     };
     if let Err(why) = config.validate() {
         return fail(&why);
+    }
+    // Every driver starts in this folder: one that is missing makes every
+    // start fail (Debian and Ubuntu have no /var/empty), so say so now.
+    if !config.work_dir.is_dir() {
+        return fail("the work folder (--work-dir) is not a folder");
     }
     // Our own supplementary groups go before any thread starts: every
     // thread, and the launcher it starts, begins with none.

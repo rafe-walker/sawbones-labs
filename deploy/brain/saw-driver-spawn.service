@@ -64,7 +64,7 @@ ConditionPathExists=/usr/local/bin/saw-driver-spawn
 Type=simple
 # --daemon-user is the user of sawd.service; --driver-user is the user the
 # drivers run as (README creates it with its own group and no other).
-ExecStart=/usr/local/bin/saw-driver-spawn --socket /run/saw-driver-spawn/spawn.sock --daemon-user sawbones --driver-user saw-driver --launcher /usr/local/bin/saw-driver-launch --work-dir /var/empty --cgroup-root auto --max-children 16
+ExecStart=/usr/local/bin/saw-driver-spawn --socket /run/saw-driver-spawn/spawn.sock --daemon-user sawbones --driver-user saw-driver --launcher /usr/local/bin/saw-driver-launch --work-dir /run/saw-driver-spawn/empty --cgroup-root auto --max-children 16
 Restart=on-failure
 RestartSec=5s
 
@@ -82,7 +82,9 @@ LimitCORE=0
 
 # The socket's directory: root's, mode 0711, so only a path through it is
 # possible; the socket itself is 0600 and the daemon's user's.
-RuntimeDirectory=saw-driver-spawn
+# The second is the drivers' empty working folder (root's, 0711: a driver
+# can enter it, not list or write it). Debian has no /var/empty.
+RuntimeDirectory=saw-driver-spawn saw-driver-spawn/empty
 RuntimeDirectoryMode=0711
 
 # Privileges
