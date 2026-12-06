@@ -1259,7 +1259,7 @@ mod tests {
             bounded("a\u{1b}[31mb\nc\td\u{7}e\u{0}f", 120),
             "a?[31mb?c?d?e?f"
         );
-        assert_eq!(bounded("caf\u{e9} \u{202e}x", 120), "caf? ?x");
+        assert_eq!(bounded("tab\u{e9} \u{202e}x", 120), "tab? ?x");
         assert_eq!(bounded("abcdef", 3), "abc");
         // Cut at a character boundary, then mapped.
         assert_eq!(bounded("ab\u{e9}", 3), "ab");

@@ -708,7 +708,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn regression_634_the_last_line_is_the_current_processs_and_waits_only_for_its_eof() {
+    fn regression_634_the_last_line_is_from_the_current_process_and_waits_only_for_its_eof() {
         let (ring, stats, limits) = (LogRing::default(), Stats::default(), Limits::default());
         let first = ring.begin();
         ring.push(first, "old process last word", &limits, &stats);
