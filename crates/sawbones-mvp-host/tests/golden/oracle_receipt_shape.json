@@ -1,0 +1,87 @@
+{
+  "applied": {
+    "mws": [
+      "applied_count",
+      "changed",
+      "items",
+      "object",
+      "operation",
+      "outcome",
+      "repeat",
+      "shape"
+    ],
+    "mws.object": [
+      "id",
+      "scope",
+      "type"
+    ],
+    "saw": [
+      "guarantee",
+      "journal",
+      "lane",
+      "latch",
+      "proof",
+      "values"
+    ],
+    "shape": "write-result/0.1"
+  },
+  "applied_journal": {
+    "saw.journal": [
+      "entry",
+      "sha256"
+    ]
+  },
+  "replayed": {
+    "mws": [
+      "applied_count",
+      "changed",
+      "items",
+      "object",
+      "operation",
+      "outcome",
+      "repeat",
+      "replayed",
+      "shape"
+    ],
+    "mws.object": [
+      "id",
+      "scope",
+      "type"
+    ],
+    "saw": [
+      "guarantee",
+      "journal",
+      "lane",
+      "latch",
+      "proof",
+      "values"
+    ],
+    "shape": "write-result/0.1"
+  },
+  "refused": {
+    "mws": [
+      "applied_count",
+      "changed",
+      "code",
+      "items",
+      "object",
+      "operation",
+      "outcome",
+      "repeat",
+      "shape"
+    ],
+    "mws.object": [
+      "id",
+      "scope",
+      "type"
+    ],
+    "saw": [
+      "guarantee",
+      "lane",
+      "latch",
+      "proof",
+      "values"
+    ],
+    "shape": "write-result/0.1"
+  }
+}

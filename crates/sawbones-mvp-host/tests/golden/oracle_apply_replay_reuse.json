@@ -1,0 +1,113 @@
+[
+  {
+    "after": [
+      "records_added",
+      "settings_unchanged"
+    ],
+    "call": "plan_note",
+    "error": false,
+    "guarantee": "all_or_nothing",
+    "lane": "safe",
+    "line": "plan <pl#1> | 1 step | lane: safe | guarantee: all_or_nothing | valid 600 s",
+    "next_call_tool": "invoke_safe",
+    "plan_id": "<pl#1>",
+    "principal": "agent-1",
+    "steps": [
+      {
+        "index": 0,
+        "op": "note.add",
+        "verdict": "would_apply"
+      }
+    ],
+    "valid_s": 600,
+    "view": "plan"
+  },
+  {
+    "applied_count": 1,
+    "call": "commit_plan",
+    "error": false,
+    "guarantee": "all_or_nothing",
+    "items": [
+      {
+        "outcome": "applied",
+        "step": "note.add"
+      }
+    ],
+    "journal_entry": "<jr#1>",
+    "lane": "safe",
+    "line": "Applied: 1 step landed and were shown.",
+    "outcome": "applied",
+    "principal": "agent-1",
+    "repeat": "no",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "applied_count": 1,
+    "call": "replay_same_key",
+    "error": false,
+    "guarantee": "all_or_nothing",
+    "items": [
+      {
+        "outcome": "applied",
+        "step": "note.add"
+      }
+    ],
+    "journal_entry": "<jr#1>",
+    "lane": "safe",
+    "line": "Same key, same request: the original call ran at <time>; no new effect",
+    "outcome": "applied",
+    "principal": "agent-1",
+    "repeat": "no",
+    "replayed": true,
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "applied_count": 0,
+    "call": "same_key_other_request",
+    "code": "idempotency_key_reused",
+    "error": true,
+    "outcome": "not_applied",
+    "principal": "agent-1",
+    "repeat": "yes",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "bound": true,
+    "call": "query_bound",
+    "error": false,
+    "intent": "<jr#1>",
+    "key_released": false,
+    "outcome": {
+      "code": null,
+      "handle": "<jr#2>",
+      "settlement": "live",
+      "word": "applied"
+    },
+    "principal": "agent-1",
+    "settled": true,
+    "view": "key"
+  },
+  {
+    "bound": false,
+    "call": "query_unbound",
+    "error": false,
+    "principal": "agent-1",
+    "view": "key"
+  },
+  {
+    "bound": false,
+    "call": "query_other_principal",
+    "error": false,
+    "principal": "agent-2",
+    "view": "key"
+  }
+]
