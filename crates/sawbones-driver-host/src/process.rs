@@ -73,6 +73,9 @@ pub struct Stats {
     pub restarts: AtomicU64,
     /// Process starts, including the first.
     pub starts: AtomicU64,
+    /// Processes that exited, faulted or missed a deadline (a crash, as the
+    /// journal counts it), and so were killed.
+    pub crashes: AtomicU64,
     /// Log lines kept (driver `log` events and stderr).
     pub log_lines: AtomicU64,
     /// Link read errors on the daemon's side.
@@ -98,6 +101,8 @@ pub struct StatsSnapshot {
     pub restarts: u64,
     /// See [`Stats::starts`].
     pub starts: u64,
+    /// See [`Stats::crashes`].
+    pub crashes: u64,
     /// See [`Stats::log_lines`].
     pub log_lines: u64,
     /// See [`Stats::link_errors`].
@@ -117,6 +122,7 @@ impl Stats {
             protocol_faults: g(&self.protocol_faults),
             restarts: g(&self.restarts),
             starts: g(&self.starts),
+            crashes: g(&self.crashes),
             log_lines: g(&self.log_lines),
             link_errors: g(&self.link_errors),
         }

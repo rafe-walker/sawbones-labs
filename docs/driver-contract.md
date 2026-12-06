@@ -120,6 +120,10 @@ Names (driver, channels, settings) follow `[a-z0-9_.]{1,32}`, versions `[0-9a-z.
 
 No restart of `sawd`, and the MCP connection stays up. A device unplugged and replugged is not a detach: the driver reports `absent` and the existing reopen logic applies.
 
+**How a reload is asked for and what it takes (#534).** `sawd reload --state-dir DIR` (systemd `ExecReload`), run as the daemon's own user, leaves a one-line request in the state directory; the daemon answers in `reload.report` there, and the command prints it and exits 0 only if the reload was applied. There is no signal handler (the workspace forbids `unsafe` and carries no signal crate). A reload does the checks in this order, and a refusal changes nothing: the file is read; the principals must be the ones running; its `config_serial` must be strictly above the running one (a replay is refused, even one with a valid signature); what it changes is planned; the owner's signature is verified exactly as at start; only then is anything touched. A reload applies **only** added, removed and driver-swapped instruments. A change to anything else (the pairs, nodes, limits, time source, bench id, principals, or an instrument's settings beyond its driver) is refused with a "restart needed" reason: that code reads those once at start, and the smallest correct rule is to say so rather than apply half. The `[daemon]` table (socket, connection limits) is not part of the signed text and is read at start only. The shell command for the limited shell (`saw-ctl reload`) is not added here: it needs a change to the protected `ci/agent-boundary.json`.
+
+The daemon runs the reload on its one bench thread, so it never overlaps an `invoke`: a detach waits for the one in flight by construction. The host's instrument list only grows: a detached instrument keeps its place as a tombstone with its last values, so the energy totals, the joint watches and the held readings keyed by place stay valid, and a later attach with the same id takes the place back.
+
 **Journal.** Every attach, detach, version swap and crash is a journal entry with the driver's name, version and hashes. Each reading's provenance names the driver version that produced it.
 
 ## 6. What the agent sees (MCP)
@@ -129,7 +133,7 @@ The tool list does not change when drivers come and go: the design's meta-tools 
 - `inventory` lists every instrument with its driver name and version and a state: `starting`, `serving`, `withheld` (with the existing reasons), `restarting` or `detached`. It carries an `inventory_epoch` that goes up on every attach, detach or swap.
 - `describe` returns the admitted manifest, marked as outside text.
 - `orient` shows the epoch, so an agent knows its picture is current; `wait_for` can wait for the epoch to change.
-- A handle, plan or hold that names a detached instrument is answered with the refusal code `instrument_detached` (to be added to [closed-vocabularies.md](closed-vocabularies.md)). A detach waits for an in-flight `invoke` to finish or reach its deadline.
+- A handle, plan or hold that names a detached instrument is answered with the refusal code `instrument_detached` (in [closed-vocabularies.md](closed-vocabularies.md)). A detach waits for an in-flight `invoke` to finish or reach its deadline.
 
 ## 7. Safety: drivers are untrusted
 

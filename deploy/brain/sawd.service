@@ -69,6 +69,7 @@ Type=simple
 # unit_id is the same, so another bench's signed file does not verify here
 # (#497). Change both together with the file's unit_id.
 ExecStart=/usr/local/bin/sawd daemon --config /etc/sawbones/saw.toml --state-dir /var/lib/sawbones --unit-id bench-1 --config-allowed-signers /etc/sawbones/config_allowed_signers
+ExecReload=/usr/local/bin/sawd reload --state-dir /var/lib/sawbones
 Restart=on-failure
 RestartSec=5s
 

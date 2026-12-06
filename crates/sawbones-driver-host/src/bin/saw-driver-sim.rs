@@ -9,13 +9,16 @@
 //! state-changing write outside any invoke), `bad_observation` (reports a
 //! value outside the declared range) and `no_stage2` (skips the second
 //! seccomp filter) and `lenient` (describes the manifest that lists the
-//! stimulus frame as `instrument_only`).
+//! stimulus frame as `instrument_only`). `--version V` and `--widen` describe the
+//! manifest as another version, with one more frame (hot-swap tests).
 
 use std::io::Write;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use sawbones_driver_host::simkit::{lenient_manifest, SIM_MANIFEST};
+use sawbones_driver_host::simkit::{
+    lenient_manifest, manifest_version, manifest_widened, SIM_MANIFEST,
+};
 use sawbones_driver_sdk::protocol::{write_frame, DriverFrame};
 use sawbones_driver_sdk::{run, Device, Driver, DriverConfig, OpenContext, ProtocolLink};
 use sawbones_instrument::Clock;
@@ -184,6 +187,11 @@ impl Driver for SimDriver {
 
 fn main() -> ExitCode {
     let mut mode = Mode::Normal;
+    // `--version V`: describe the sim manifest as version V; `--widen`: with
+    // one more write frame (hot-swap tests: a build the owner admits as a
+    // newer version of the same driver).
+    let mut version: Option<String> = None;
+    let mut widen = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -191,6 +199,14 @@ fn main() -> ExitCode {
                 print!("{SIM_MANIFEST}");
                 return ExitCode::SUCCESS;
             }
+            "--version" => {
+                version = args.next();
+                if version.is_none() {
+                    eprintln!("saw-driver-sim: --version needs a value");
+                    return ExitCode::from(2);
+                }
+            }
+            "--widen" => widen = true,
             "--mode" => {
                 mode = match args.next().as_deref() {
                     Some("normal") => Mode::Normal,
@@ -219,6 +235,12 @@ fn main() -> ExitCode {
         format!("{SIM_MANIFEST}\n")
     } else if mode == Mode::Lenient {
         lenient_manifest()
+    } else if let Some(v) = &version {
+        if widen {
+            manifest_widened(v)
+        } else {
+            manifest_version(v)
+        }
     } else {
         SIM_MANIFEST.to_owned()
     };

@@ -89,6 +89,36 @@ pub enum RemoteState {
     Closed,
 }
 
+/// What a version swap needs: the new admitted driver, how to start it, and
+/// the write table that goes with it.
+pub struct SwapTo {
+    /// The newly admitted driver (hash checked, sealed copy made).
+    pub driver: Arc<AdmittedDriver>,
+    /// How to start it.
+    pub spawn: SpawnSpec,
+    /// The safety table for its writes.
+    pub write_check: Box<dyn WriteCheck>,
+}
+
+/// Why a version swap did not happen. The old driver is still the one
+/// serving, with its link.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SwapError {
+    /// The instrument was closed.
+    #[error("the instrument is closed")]
+    Closed,
+    /// The new executable is another driver, not another version.
+    #[error("the new driver has another name than the one it replaces")]
+    OtherDriver,
+    /// The new driver did not get through start-up (`hello`, `describe`,
+    /// `probe`, `open`).
+    #[error("the new driver did not start: {0}")]
+    Start(String),
+    /// The new driver opened as another instrument than the pinned one.
+    #[error("the new driver opened as another instrument than the pinned one")]
+    IdentityDiffers,
+}
+
 /// Why a start failed.
 #[derive(Debug)]
 enum StartError {
@@ -319,6 +349,40 @@ fn exchange(
     }
 }
 
+/// Closes a process that has been replaced, with no links: it gets the close
+/// deadline, then is killed. Whatever it asks for meanwhile is refused (it has
+/// no link), so it never shares one with its successor.
+fn retire(
+    mut proc: DriverProcess,
+    driver: &AdmittedDriver,
+    check: &dyn WriteCheck,
+    limits: &Limits,
+    stats: &Stats,
+    id: &Ident,
+) {
+    let mut links = LinkSet::new();
+    let mut pending = VecDeque::new();
+    let mut refusals = 0u32;
+    let mut parts = Parts {
+        links: &mut links,
+        driver,
+        check,
+        stats,
+        pending: &mut pending,
+        refusals: &mut refusals,
+        limits,
+        id,
+    };
+    let _ = exchange(
+        &mut proc,
+        &mut parts,
+        Request::Close {},
+        limits.close_deadline,
+        false,
+    );
+    proc.kill();
+}
+
 /// A driver as an [`Instrument`] and [`Configurable`].
 pub struct RemoteInstrument {
     id: Ident,
@@ -445,6 +509,91 @@ impl RemoteInstrument {
         self.close();
     }
 
+    /// The admitted driver this instrument runs: its name, version and the
+    /// hashes the signed configuration named.
+    pub fn driver(&self) -> &AdmittedDriver {
+        &self.driver
+    }
+
+    /// Swaps in a new version of the same driver, without two processes ever
+    /// sharing the link (`docs/driver-contract.md`, section 5).
+    ///
+    /// The old process stops getting link data and link calls at once (it is
+    /// not served from here on); the new one is started, goes through
+    /// `hello`, `describe`, `probe` and `open` with the one link set, and
+    /// must give the identity pinned at the first open. Only then is the old
+    /// process closed with the close deadline and killed. If the new one
+    /// fails at any step, it is killed and the old one is put back exactly as
+    /// it was: it is given the link again and the error says why.
+    ///
+    /// # Errors
+    ///
+    /// [`SwapError`]; nothing has changed then.
+    pub fn swap(&mut self, to: SwapTo) -> Result<(), SwapError> {
+        if self.closed {
+            return Err(SwapError::Closed);
+        }
+        if to.driver.name != self.driver.name {
+            return Err(SwapError::OtherDriver);
+        }
+        // From here the old process is out of the loop: nothing reads its
+        // frames, and no link data or link call reaches it.
+        let old_proc = self.proc.take();
+        let old_driver = std::mem::replace(&mut self.driver, to.driver);
+        let old_spawn = std::mem::replace(&mut self.spawn, to.spawn);
+        let old_check = std::mem::replace(&mut self.check, to.write_check);
+        let old_pending = std::mem::take(&mut self.pending);
+        let old_refusals = std::mem::take(&mut self.refusals);
+        let old_withheld = self.withheld.take();
+        let old_not_before = self.not_before.take();
+        let old_identity = self.identity.take();
+        let outcome = match self.start() {
+            Ok((proc, identity)) => match &self.pinned {
+                Some(first) if !first.same_instrument(&identity) => {
+                    let mut proc = proc;
+                    proc.kill();
+                    Err(SwapError::IdentityDiffers)
+                }
+                _ => Ok((proc, identity)),
+            },
+            Err(e) => Err(SwapError::Start(e.into_error().to_string())),
+        };
+        match outcome {
+            Ok((proc, identity)) => {
+                if self.pinned.is_none() {
+                    self.pinned = Some(identity.clone());
+                }
+                self.proc = Some(proc);
+                self.identity = Some(identity);
+                self.backoff = self.limits.restart_floor;
+                if let Some(old) = old_proc {
+                    retire(
+                        old,
+                        &old_driver,
+                        old_check.as_ref(),
+                        &self.limits,
+                        &self.stats,
+                        &self.id,
+                    );
+                }
+                Ok(())
+            }
+            Err(e) => {
+                // Put the old one back as it was.
+                self.driver = old_driver;
+                self.spawn = old_spawn;
+                self.check = old_check;
+                self.pending = old_pending;
+                self.refusals = old_refusals;
+                self.withheld = old_withheld;
+                self.not_before = old_not_before;
+                self.identity = old_identity;
+                self.proc = old_proc;
+                Err(e)
+            }
+        }
+    }
+
     /// Asks the driver to stream these channels at most `max_rate_hz` times a
     /// second. The observations are checked against the manifest and arrive
     /// with the next polls.
@@ -531,6 +680,7 @@ impl RemoteInstrument {
     /// A process-level fault: count it, kill the process, schedule the
     /// restart. A driver that earned three refusals stays withheld.
     fn fail(&mut self, e: CallError) -> InstrumentError {
+        Stats::bump(&self.stats.crashes);
         if let Some(mut proc) = self.proc.take() {
             proc.kill();
         }
@@ -769,6 +919,7 @@ impl RemoteInstrument {
         if self.counters.health().state == sawbones_instrument::HealthState::Faulted
             && !self.counters.health().identity_changed
         {
+            Stats::bump(&self.stats.crashes);
             if let Some(mut proc) = self.proc.take() {
                 proc.kill();
             }

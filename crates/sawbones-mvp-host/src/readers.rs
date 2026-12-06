@@ -33,15 +33,15 @@ use sawbones_sysfs_sensors::{Dht22, Ds18b20, KionixAccel, Sht45, SHT4X_DRIVER_NA
 use sawbones_xdm1241::{ChannelStatus, Function, Settings, Xdm1241};
 
 use sawbones_driver_host::{
-    Admission, AdmittedDriver, HostLink, LinkSet, RemoteConfig, RemoteInstrument, ScpiMeterTable,
-    SpawnSpec,
+    widening, Admission, AdmittedDriver, HostLink, LinkSet, RemoteConfig, RemoteInstrument,
+    RemoteState, ScpiMeterTable, SpawnSpec, SwapError, SwapTo, Widening,
 };
 use sawbones_instrument::InstrumentKind;
 
 #[cfg(feature = "in-process-meter")]
 use crate::config::TempUnit;
 use crate::config::{DriverEntry, Endpoint, InstrumentConfig, Kind};
-use crate::host::{Driver, IronReader, MeterReader, Opener};
+use crate::host::{Attacher, Driver, DriverRun, IronReader, MeterReader, Opener, SwapFailure};
 use crate::taps::{self, HostTap, TapSettings};
 
 /// The power meter's bus voltage channel (`<id>/vbus`).
@@ -124,11 +124,102 @@ impl MeterReader for RemoteInstrument {
     fn dial_effect(&self) -> Option<ConfigEffect> {
         RemoteInstrument::dial_effect(self)
     }
+
+    fn driver_run(&self) -> Option<DriverRun> {
+        Some(match self.state() {
+            RemoteState::Starting => DriverRun::Starting,
+            RemoteState::Serving => DriverRun::Serving,
+            RemoteState::Restarting => DriverRun::Restarting,
+            RemoteState::Withheld(_) => DriverRun::Withheld,
+            RemoteState::Closed => DriverRun::Closed,
+        })
+    }
+
+    fn driver_crashes(&self) -> u64 {
+        self.stats().crashes
+    }
+
+    fn swap_widening(&self, to: &SwapTo) -> Widening {
+        widening(&self.driver().manifest, &to.driver.manifest)
+    }
+
+    fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure> {
+        self.swap(to).map_err(|e| match e {
+            SwapError::Closed => SwapFailure::Closed,
+            SwapError::OtherDriver => SwapFailure::OtherDriver,
+            SwapError::Start(why) => SwapFailure::StartFailed(why),
+            SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
+        })
+    }
 }
 
 /// The socket of the root spawner (`saw-driver-spawn`, #534 step 2a). A
 /// constant: the daemon has no direct-spawn mode.
 pub const DRIVER_SPAWNER_SOCKET: &str = "/run/saw-driver-spawn/spawn.sock";
+
+/// Admits the meter driver `entry` names: the executable and the manifest are
+/// read once, hashed against the signed values, the executable is copied into
+/// a sealed memory file, and the safety table is loaded. What it returns is
+/// all a start or a version swap needs. The driver starts through the root
+/// spawner (the daemon has no direct-spawn mode).
+///
+/// # Errors
+///
+/// A host-written reason: a file is missing, a hash is not the signed one, the
+/// manifest is not valid, or the safety table does not load.
+pub fn admit_meter_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
+    let admitted = AdmittedDriver::load(&Admission {
+        name: entry.name.clone(),
+        version: entry.version.clone(),
+        exe_path: entry.exe.clone(),
+        exe_sha256: entry.exe_sha256.clone(),
+        manifest_path: entry.manifest.clone(),
+        manifest_sha256: entry.manifest_sha256.clone(),
+    })
+    .map_err(|e| format!("driver not admitted: {e}"))?;
+    let table = ScpiMeterTable::builtin().map_err(|e| format!("driver safety table: {e}"))?;
+    Ok(SwapTo {
+        driver: Arc::new(admitted),
+        spawn: SpawnSpec {
+            // Unused in spawner mode: the spawner owns the launcher.
+            launcher: PathBuf::from("/nonexistent"),
+            work_dir: PathBuf::from("/"),
+            args: Vec::new(),
+            spawner_socket: Some(PathBuf::from(DRIVER_SPAWNER_SOCKET)),
+        },
+        write_check: Box::new(table),
+    })
+}
+
+/// What the daemon's host reloads with: the real openers, and the meter's
+/// driver admitted through [`admit_meter_driver`].
+pub struct RealAttacher {
+    clock: Arc<dyn Clock>,
+    state_dir: Option<PathBuf>,
+}
+
+impl RealAttacher {
+    /// An attacher on `clock`; `state_dir` is where a serial tap writes its
+    /// capture files.
+    #[must_use]
+    pub fn new(clock: Arc<dyn Clock>, state_dir: Option<PathBuf>) -> Self {
+        RealAttacher { clock, state_dir }
+    }
+}
+
+impl Attacher for RealAttacher {
+    fn opener(&mut self, config: &InstrumentConfig) -> Opener {
+        real_opener_in(config, Arc::clone(&self.clock), self.state_dir.clone())
+    }
+
+    fn admit(&mut self, config: &InstrumentConfig) -> Result<SwapTo, String> {
+        let entry = config
+            .driver
+            .as_ref()
+            .ok_or_else(|| "the instrument names no driver".to_owned())?;
+        admit_meter_driver(entry)
+    }
+}
 
 /// The meter as a driver program: the daemon holds the serial port and passes
 /// bytes; the program is admitted by hash, started by the spawner as its own
@@ -145,33 +236,17 @@ pub fn driver_meter<L: Link + Send + 'static>(
     link: L,
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
-    let admitted = AdmittedDriver::load(&Admission {
-        name: entry.name.clone(),
-        version: entry.version.clone(),
-        exe_path: entry.exe.clone(),
-        exe_sha256: entry.exe_sha256.clone(),
-        manifest_path: entry.manifest.clone(),
-        manifest_sha256: entry.manifest_sha256.clone(),
-    })
-    .map_err(|e| InstrumentError::Io(format!("driver not admitted: {e}")))?;
-    let table = ScpiMeterTable::builtin()
-        .map_err(|e| InstrumentError::Io(format!("driver safety table: {e}")))?;
+    let to = admit_meter_driver(entry).map_err(InstrumentError::Io)?;
     let mut remote = RemoteConfig::new(
         config.id.clone(),
         InstrumentKind::Multimeter,
-        Arc::new(admitted),
-        SpawnSpec {
-            // Unused in spawner mode: the spawner owns the launcher.
-            launcher: PathBuf::from("/nonexistent"),
-            work_dir: PathBuf::from("/"),
-            args: Vec::new(),
-            spawner_socket: Some(PathBuf::from(DRIVER_SPAWNER_SOCKET)),
-        },
+        to.driver,
+        to.spawn,
         LinkSet::new().with("port", HostLink::Serial(Box::new(link))),
     );
     remote.limits.startup_deadline = Duration::from_secs(15);
     remote.limits.request_deadline = Duration::from_secs(10);
-    remote.write_check = Box::new(table);
+    remote.write_check = to.write_check;
     remote.clock = Arc::clone(clock);
     remote
         .settings
