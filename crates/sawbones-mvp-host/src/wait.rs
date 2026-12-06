@@ -713,7 +713,7 @@ fn refused(r: &Refusal) -> Envelope {
 pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelope {
     // The version is the bench's own, the "bench" subject: what the wait
     // watched is the bench, and the ledger is only looked up here.
-    let (token, version) = bench.bench_version();
+    let (token, version) = bench.unit_version();
     // The label of a hand-held source's reading (design 9.8, #549): host-
     // written, one per condition whose newest reading earned one.
     let now = bench.host().now();

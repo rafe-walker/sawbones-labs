@@ -108,11 +108,11 @@ pub enum SetupError {
     /// always rewrite the allowed-signers file. The bench runs as its own
     /// non-root user.
     #[error("the bench process must not run as root or be able to become root")]
-    BenchIsRoot,
+    UnitIsRoot,
     /// The bench process holds a capability (in its inheritable,
     /// permitted, effective or ambient set). Any capability is refused.
     #[error("the bench process must hold no capabilities")]
-    BenchHasCapabilities,
+    UnitHasCapabilities,
     /// The allowed-signers file, or a directory above it, carries a POSIX
     /// access-control list, which can grant write the mode bits do not
     /// show.
@@ -373,10 +373,10 @@ pub(crate) fn signers_protected(
     ancestors: &[NodeFacts],
 ) -> Result<(), SetupError> {
     if p.uids.contains(&0) {
-        return Err(SetupError::BenchIsRoot);
+        return Err(SetupError::UnitIsRoot);
     }
     if p.cap_inheritable | p.cap_permitted | p.cap_effective | p.cap_ambient != 0 {
-        return Err(SetupError::BenchHasCapabilities);
+        return Err(SetupError::UnitHasCapabilities);
     }
     match file.kind {
         NodeKind::File => {}
@@ -843,7 +843,7 @@ mod protection_tests {
 
     const ME: u32 = 1000;
     const MY_GROUP: u32 = 1000;
-    const BENCH_GROUP: u32 = 2000;
+    const UNIT_GROUP: u32 = 2000;
     const OTHER_GROUP: u32 = 3000;
 
     /// A plain unprivileged process: every id `uid`/`gid`, no capability.
@@ -860,7 +860,7 @@ mod protection_tests {
     }
 
     fn me() -> ProcessFacts {
-        plain(ME, MY_GROUP, &[BENCH_GROUP])
+        plain(ME, MY_GROUP, &[UNIT_GROUP])
     }
 
     fn node(uid: u32, gid: u32, mode: u32, kind: NodeKind) -> NodeFacts {
@@ -912,7 +912,7 @@ mod protection_tests {
             (
                 "root-owned 0640, group we read",
                 me(),
-                node(0, BENCH_GROUP, 0o640, NodeKind::File),
+                node(0, UNIT_GROUP, 0o640, NodeKind::File),
                 dirs.to_vec(),
                 Ok(()),
             ),
@@ -935,7 +935,7 @@ mod protection_tests {
                 plain(0, 0, &[]),
                 root_file(),
                 dirs.to_vec(),
-                Err(BenchIsRoot),
+                Err(UnitIsRoot),
             ),
             (
                 "owned by us, 0644",
@@ -954,7 +954,7 @@ mod protection_tests {
             (
                 "group-writable, we are in the group",
                 me(),
-                node(0, BENCH_GROUP, 0o664, NodeKind::File),
+                node(0, UNIT_GROUP, 0o664, NodeKind::File),
                 dirs.to_vec(),
                 Err(AllowedSignersWritable),
             ),
@@ -976,7 +976,7 @@ mod protection_tests {
                 "parent group-writable, we are in it",
                 me(),
                 root_file(),
-                vec![node(0, BENCH_GROUP, 0o775, NodeKind::Dir), root_dir()],
+                vec![node(0, UNIT_GROUP, 0o775, NodeKind::Dir), root_dir()],
                 Err(AllowedSignersWritable),
             ),
             (
@@ -1068,9 +1068,9 @@ mod protection_tests {
             } else {
                 Err(AllowedSignersWritable)
             };
-            let f = node(0, BENCH_GROUP, 0o444 | bit, NodeKind::File);
+            let f = node(0, UNIT_GROUP, 0o444 | bit, NodeKind::File);
             assert_eq!(signers_protected(&me(), &f, &dirs), want, "file {bit:o}");
-            let d = node(0, BENCH_GROUP, 0o555 | bit, NodeKind::Dir);
+            let d = node(0, UNIT_GROUP, 0o555 | bit, NodeKind::Dir);
             assert_eq!(
                 signers_protected(&me(), &root_file(), &[d, root_dir()]),
                 want,
@@ -1090,7 +1090,7 @@ mod protection_tests {
         for i in 0..4 {
             let mut p = me();
             p.uids[i] = 0;
-            assert_eq!(ok(&p), Err(SetupError::BenchIsRoot), "uid slot {i}");
+            assert_eq!(ok(&p), Err(SetupError::UnitIsRoot), "uid slot {i}");
         }
         for set in 0..4 {
             for bit in [0u32, 1, 5, 21, 40, 63] {
@@ -1104,7 +1104,7 @@ mod protection_tests {
                 }
                 assert_eq!(
                     ok(&p),
-                    Err(SetupError::BenchHasCapabilities),
+                    Err(SetupError::UnitHasCapabilities),
                     "set {set} bit {bit}"
                 );
             }
@@ -1191,7 +1191,7 @@ mod protection_tests {
         let owner = fs::metadata(&ours).unwrap().uid();
         // A file we own: refused (as root, for being root).
         let want = if owner == 0 {
-            SetupError::BenchIsRoot
+            SetupError::UnitIsRoot
         } else {
             SetupError::AllowedSignersWritable
         };
@@ -1202,11 +1202,11 @@ mod protection_tests {
         // Through the public constructor, with the process's real facts.
         let real = ProcessFacts::current().unwrap();
         let want = if real.uids.contains(&0) {
-            SetupError::BenchIsRoot
+            SetupError::UnitIsRoot
         } else if real.cap_inheritable | real.cap_permitted | real.cap_effective | real.cap_ambient
             != 0
         {
-            SetupError::BenchHasCapabilities
+            SetupError::UnitHasCapabilities
         } else {
             SetupError::AllowedSignersWritable
         };
@@ -1309,13 +1309,13 @@ mod protection_tests {
         // The same file for root, or for a process with a capability: refused.
         assert_eq!(
             protected_signers_path(system, &plain(0, 0, &[])).unwrap_err(),
-            SetupError::BenchIsRoot
+            SetupError::UnitIsRoot
         );
         let mut capable = plain(4242, 4242, &[]);
         capable.cap_ambient = 1 << 1;
         assert_eq!(
             protected_signers_path(system, &capable).unwrap_err(),
-            SetupError::BenchHasCapabilities
+            SetupError::UnitHasCapabilities
         );
     }
 }

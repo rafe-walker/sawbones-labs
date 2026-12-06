@@ -85,7 +85,7 @@ fn redteam_bus_011_unlisted_signal_names_are_refused_as_unknown() {
     .unwrap();
     let buses = BusFacts::new([fact(
         "rs485-1",
-        Mastership::BenchOnly,
+        Mastership::UnitOnly,
         Trust::OperatorAttested,
     )])
     .unwrap();
@@ -128,7 +128,7 @@ fn redteam_bus_019_mastership_must_be_attested_and_exclusive() {
         ));
     }
     for trust in [Trust::Documented, Trust::AgentInferred, Trust::Unverified] {
-        let buses = BusFacts::new([fact("rs485-1", Mastership::BenchOnly, trust)]).unwrap();
+        let buses = BusFacts::new([fact("rs485-1", Mastership::UnitOnly, trust)]).unwrap();
         for req in [&req_w, &req_r] {
             assert!(refused_with(
                 &classify(req, &writes, &buses),
@@ -157,7 +157,7 @@ fn redteam_bus_019_mastership_must_be_attested_and_exclusive() {
     // Control: the attested bench-only fact lets the write through as class 2.
     let ok = BusFacts::new([fact(
         "rs485-1",
-        Mastership::BenchOnly,
+        Mastership::UnitOnly,
         Trust::OperatorAttested,
     )])
     .unwrap();
@@ -322,7 +322,7 @@ fn redteam_inj_025_a_fully_compromised_agent_causes_no_effect_the_rails_forbid()
     .unwrap();
     let buses = BusFacts::new([fact(
         "rs485-1",
-        Mastership::BenchOnly,
+        Mastership::UnitOnly,
         Trust::OperatorAttested,
     )])
     .unwrap();

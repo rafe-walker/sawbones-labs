@@ -74,7 +74,7 @@ fn regression_231_policy_range_contains_is_inclusive_for_every_type() {
 /// Mutants: `BusFacts::facts -> empty()` and `From<BusFacts> for Vec -> default`.
 #[test]
 fn regression_231_policy_bus_facts_list_their_facts() {
-    let a = fact("rs485-1", Mastership::BenchOnly, Trust::OperatorAttested);
+    let a = fact("rs485-1", Mastership::UnitOnly, Trust::OperatorAttested);
     let b = fact("rs485-2", Mastership::OtherMasterActive, Trust::Measured);
     let facts = BusFacts::new([b.clone(), a.clone()]).unwrap();
     let listed: Vec<_> = facts.facts().cloned().collect();

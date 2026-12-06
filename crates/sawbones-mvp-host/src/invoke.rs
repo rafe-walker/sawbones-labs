@@ -78,8 +78,8 @@ use crate::journal::{
 };
 use crate::operator::{self, OperatorJobs};
 use crate::plan::{
-    BenchView, HoldInfo, LatchStamp, OpRequest, PlanRecord, PlanRefusal, PlannedStep, Planner,
-    StepVerdict, TakeError,
+    HoldInfo, LatchStamp, OpRequest, PlanRecord, PlanRefusal, PlannedStep, Planner, StepVerdict,
+    TakeError, UnitView,
 };
 use crate::receipt::{
     self, Item, ItemOutcome, LatchState as RLatch, ObjectRef, Operation, Proof, ProofVerdict,
@@ -210,7 +210,7 @@ impl NoteLog {
 /// The bench implements it over the host, the version ledger and the caller's
 /// store and latch (the same code `plan` reads them through); it changes
 /// nothing.
-pub trait BenchFacts {
+pub trait UnitFacts {
     /// The caller's latch as the journal records it: clear, or tripped with
     /// the origin of the content that tripped it.
     fn latch_state(&self) -> JLatch;
@@ -250,7 +250,7 @@ pub trait BenchFacts {
 /// The planner's view of the bench: the bench's facts, the lane's holds and
 /// the journal.
 struct View<'a> {
-    facts: &'a dyn BenchFacts,
+    facts: &'a dyn UnitFacts,
     holds: &'a HoldStore,
     captures: &'a CaptureLane,
     journal: &'a Journal,
@@ -260,7 +260,7 @@ struct View<'a> {
 
 impl<'a> View<'a> {
     fn new(
-        facts: &'a dyn BenchFacts,
+        facts: &'a dyn UnitFacts,
         holds: &'a HoldStore,
         captures: &'a CaptureLane,
         journal: &'a Journal,
@@ -279,7 +279,7 @@ impl<'a> View<'a> {
     }
 }
 
-impl BenchView for View<'_> {
+impl UnitView for View<'_> {
     fn latch_clear(&self, _: &Principal) -> bool {
         self.facts.latch_stamp().clear
     }
@@ -687,7 +687,7 @@ pub struct Call<'a> {
     /// The principal, from the daemon's own map.
     pub who: &'a str,
     /// What the bench says now.
-    pub facts: &'a dyn BenchFacts,
+    pub facts: &'a dyn UnitFacts,
     /// Monotonic milliseconds, for plan expiry (the planner's clock).
     pub now_ms: u64,
     /// The host's time, for journal entries.
@@ -763,7 +763,7 @@ struct Ops<'a> {
     jobs: &'a mut OperatorJobs,
     captures: &'a mut CaptureLane,
     ids: &'a mut JobIds,
-    facts: &'a dyn BenchFacts,
+    facts: &'a dyn UnitFacts,
     at: UtcNanos,
 }
 
@@ -808,7 +808,7 @@ fn precheck(
 /// verdict is `verified_self_reported` with the bench as its source, read at
 /// once (age 0). A hold or a note has no decimal value to put in `from` or
 /// `to`.
-fn bench_proof() -> Effect {
+fn unit_proof() -> Effect {
     Effect::Proof {
         verdict: Verdict::VerifiedSelfReported,
         source: Target::new("bench").ok(),
@@ -1003,7 +1003,7 @@ fn execute(
         }
         match run_step(holds, notes, ops, step, who, tripped) {
             Ok(l) => {
-                let wrote = journal.record_effect(&token, i as u32, bench_proof(), at);
+                let wrote = journal.record_effect(&token, i as u32, unit_proof(), at);
                 landed.push((i, l));
                 if wrote.is_err() {
                     code = "journal_unavailable";

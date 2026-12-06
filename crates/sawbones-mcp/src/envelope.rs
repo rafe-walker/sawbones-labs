@@ -345,10 +345,10 @@ pub const fn origin_name(origin: Origin) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::{ModuleSpec, OsRandom, SimBench};
+    use crate::sim::{ModuleSpec, OsRandom, SimUnit};
 
     fn supervisor() -> Supervisor {
-        SimBench::new(
+        SimUnit::new(
             &[ModuleSpec::of(sawbones_sim_modules::ModuleKind::DcMeter)],
             Box::new(OsRandom::open().unwrap()),
             OsRandom::open().unwrap(),

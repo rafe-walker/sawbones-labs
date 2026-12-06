@@ -2,7 +2,7 @@
 //! (T.R.I.A.G.E. design, sections 9.2, 9.5 and 9.6): the bench's side of
 //! [`crate::plan`].
 //!
-//! - `State` is the planner's [`BenchView`] over the bench: the principal's
+//! - `State` is the planner's [`UnitView`] over the bench: the principal's
 //!   latch, the enrolled instruments, the stored sets of readings and the
 //!   intent journal. It only reads.
 //! - `run` is `plan {ops, guarantee?}`. It changes nothing on the bench: the
@@ -40,8 +40,8 @@ use crate::journal::{
 };
 use crate::latch::HostLatch;
 use crate::plan::{
-    guarantee_word, BenchView, HoldInfo, LatchStamp, OpRequest, PlanRecord, PlanRefusal,
-    PlannedStep, Planner, StepVerdict, MAX_STEPS, PLAN_TTL_MS,
+    guarantee_word, HoldInfo, LatchStamp, OpRequest, PlanRecord, PlanRefusal, PlannedStep, Planner,
+    StepVerdict, UnitView, MAX_STEPS, PLAN_TTL_MS,
 };
 use crate::shape::{token, VersionLedger};
 use crate::tools::{
@@ -108,7 +108,7 @@ impl State<'_> {
 
 /// What `invoke_safe` reads of the bench: the same latch, enrolment and
 /// versions `plan` reads, so a plan's versions are the ones its commit checks.
-impl crate::invoke::BenchFacts for State<'_> {
+impl crate::invoke::UnitFacts for State<'_> {
     fn latch_state(&self) -> JournalLatch {
         JournalLatch::from(self.latch.tripped())
     }
@@ -142,7 +142,7 @@ impl crate::invoke::BenchFacts for State<'_> {
     }
 }
 
-impl BenchView for State<'_> {
+impl UnitView for State<'_> {
     fn node(&self, name: &str) -> Option<crate::operator::NodeInfo> {
         crate::operator::node_info(self.host, name)
     }

@@ -46,7 +46,7 @@ fn bus_fact() -> BusFact {
     BusFact {
         port: port(),
         bench_port: 0,
-        mastership: Mastership::BenchOnly,
+        mastership: Mastership::UnitOnly,
         trust: Trust::OperatorAttested,
     }
 }
@@ -121,7 +121,7 @@ fn bench() -> (WriteMap, BusFacts, FactLedger, Tick) {
     )
 }
 
-/// bus-020: BenchOnly is a declaration. When the bench hears another
+/// bus-020: UnitOnly is a declaration. When the bench hears another
 /// master, the host feeds that to the ledger and the policy fact itself is
 /// downgraded: every write and read on the port is refused, naming the
 /// mastership fact, until the owner attests it again.
@@ -148,7 +148,7 @@ fn redteam_bus_020_a_foreign_master_invalidates_the_mastership_fact() {
         );
     }
     // The second master going quiet does not bring the fact back; the bus
-    // facts still say BenchOnly, but the ledger does not believe them.
+    // facts still say UnitOnly, but the ledger does not believe them.
     for t in 3..50 {
         assert!(preflight(&cv_read(), &writes, &buses, &ledger, HEAD, now + t).is_err());
     }

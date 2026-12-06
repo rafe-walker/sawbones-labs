@@ -15,7 +15,7 @@ use ed25519_dalek::SigningKey;
 use sawbones_interlock::{
     step, Event, FaultRecord, HeartbeatChallenge, HeartbeatReply, Inputs, Outputs, State,
 };
-use sawbones_isolation::{BenchConfig, Edge, MacPower, ModuleDeclaration, Node, Role};
+use sawbones_isolation::{Edge, MacPower, ModuleDeclaration, Node, Role, UnitConfig};
 use sawbones_module_protocol::{Challenge, ModuleId, ModuleKey};
 use sawbones_policy::{BusFacts, LedgerId, ScopeName, WriteMap};
 use sawbones_sim_modules::{ModuleKind, SimLink, SimModule};
@@ -232,7 +232,7 @@ impl InterlockLink for SimInterlock {
 }
 
 /// The simulated bench: supervisor, hub and interlock, and the clock.
-pub struct SimBench {
+pub struct SimUnit {
     /// The supervisor.
     pub supervisor: Supervisor,
     /// The hub.
@@ -243,7 +243,7 @@ pub struct SimBench {
     now: Tick,
 }
 
-impl std::fmt::Debug for SimBench {
+impl std::fmt::Debug for SimUnit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SimBench")
             .field("supervisor", &self.supervisor)
@@ -252,10 +252,10 @@ impl std::fmt::Debug for SimBench {
     }
 }
 
-/// How many passes [`SimBench::new`] runs so the modules identify.
+/// How many passes [`SimUnit::new`] runs so the modules identify.
 pub const START_TICKS: Tick = 5;
 
-impl SimBench {
+impl SimUnit {
     /// The default bench: a DC meter (module 1, hub port 0), a comms pod
     /// (module 2, hub port 1) and an interlock controller (module 3, hub
     /// port 2).
@@ -291,7 +291,7 @@ impl SimBench {
         // The owner's bench config: the brain, a hub, and each module behind
         // its own USB isolator, with no terminals wired. The Mac is on its
         // battery.
-        let mut bench_config = BenchConfig::new(MacPower::OnBattery)
+        let mut bench_config = UnitConfig::new(MacPower::OnBattery)
             .node(Node::new("pi", Role::Brain))
             .node(Node::new("hub", Role::Other))
             .edge(Edge::bonded("pi-usb", "pi", "hub"));
@@ -354,7 +354,7 @@ impl SimBench {
                 .declare_terminals(module, ModuleDeclaration::new(Vec::new()))
                 .unwrap_or_else(|e| panic!("declaration refused: {e:?}"));
         }
-        let mut bench = SimBench {
+        let mut bench = SimUnit {
             supervisor,
             hub,
             interlock: SimInterlock::new(nonce),

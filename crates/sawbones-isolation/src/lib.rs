@@ -47,7 +47,7 @@
 //! ```
 //!
 //! [`build_plan`] builds the map of a connection plan from the owner's
-//! [`BenchConfig`] (fixed wiring, the Mac on its charger or on battery), the
+//! [`UnitConfig`] (fixed wiring, the Mac on its charger or on battery), the
 //! terminals each module declares, and the connections proposed. A module's
 //! declaration is a claim: the stricter of it and the config wins, and a
 //! missing declaration refuses the plan.
@@ -68,7 +68,7 @@ pub use map::{
     Role, SwitchId, MAP_SCHEMA,
 };
 pub use plan::{
-    build_plan, BenchConfig, Connection, GroundDomain, MacPower, ModuleDeclaration, ModuleWiring,
-    PlanProblem, PlanRefusal, TerminalClaim, TerminalSpec, BENCH_SCHEMA, MAC, MAC_ON_CHARGER,
-    MAINS_EARTH,
+    build_plan, Connection, GroundDomain, MacPower, ModuleDeclaration, ModuleWiring, PlanProblem,
+    PlanRefusal, TerminalClaim, TerminalSpec, UnitConfig, MAC, MAC_ON_CHARGER, MAINS_EARTH,
+    UNIT_SCHEMA,
 };

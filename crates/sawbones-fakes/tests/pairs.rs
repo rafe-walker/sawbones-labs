@@ -36,7 +36,7 @@ fn wait_for(what: &str, mut done: impl FnMut() -> Result<(), String>) {
         match done() {
             Ok(()) => return,
             Err(why) if Instant::now() > deadline => {
-                panic!("{what}: {why}\n{}", common::bench_binary_note())
+                panic!("{what}: {why}\n{}", common::unit_binary_note())
             }
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }

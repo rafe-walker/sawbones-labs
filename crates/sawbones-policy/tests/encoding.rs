@@ -175,7 +175,7 @@ fn facts_load_from_json_and_reject_duplicates_and_unknown_fields() {
     .unwrap();
     assert_eq!(
         buses.get(&port("p")).unwrap().mastership,
-        Mastership::BenchOnly
+        Mastership::UnitOnly
     );
     let dup = r#"[{"port":"p","bench_port":0,"mastership":"bench_only","trust":"measured"},
                   {"port":"p","bench_port":1,"mastership":"other_master_active","trust":"measured"}]"#;
@@ -198,7 +198,7 @@ fn decisions_serialise_with_their_class_and_need() {
         Trust::Measured,
     )])
     .unwrap();
-    let buses = BusFacts::new([fact("p", Mastership::BenchOnly, Trust::Measured)]).unwrap();
+    let buses = BusFacts::new([fact("p", Mastership::UnitOnly, Trust::Measured)]).unwrap();
     let request = write("p", "limit", WriteValue::U16(1));
     let v = serde_json::to_value(classify(&request, &writes, &buses)).unwrap();
     assert_eq!(v["class"], "class3");

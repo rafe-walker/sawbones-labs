@@ -19,7 +19,7 @@ struct Facts {
     seen: Option<operator::Seen>,
 }
 
-impl BenchFacts for Facts {
+impl UnitFacts for Facts {
     fn latch_state(&self) -> JLatch {
         if self.tripped {
             JLatch::Tripped {

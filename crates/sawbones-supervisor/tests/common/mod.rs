@@ -402,7 +402,7 @@ pub fn bus_fact() -> BusFact {
     BusFact {
         port: bus_port(),
         bench_port: 0,
-        mastership: Mastership::BenchOnly,
+        mastership: Mastership::UnitOnly,
         trust: Trust::OperatorAttested,
     }
 }
@@ -478,9 +478,9 @@ pub fn record_facts(s: &mut Supervisor, class: HazardClass, now: Tick) {
 /// The owner's bench config for the fake bench: the brain, a hub, the
 /// meter and the pod each behind a USB isolator, a pack bus tied to the
 /// pack domain and a truck chassis tied to the chassis domain.
-pub fn bench_config(mac: sawbones_isolation::MacPower) -> sawbones_isolation::BenchConfig {
-    use sawbones_isolation::{BenchConfig, Edge, GroundDomain, Node, Role, TerminalSpec};
-    BenchConfig::new(mac)
+pub fn bench_config(mac: sawbones_isolation::MacPower) -> sawbones_isolation::UnitConfig {
+    use sawbones_isolation::{Edge, GroundDomain, Node, Role, TerminalSpec, UnitConfig};
+    UnitConfig::new(mac)
         .node(Node::new("pi", Role::Brain))
         .node(Node::new("hub", Role::Other))
         .node(Node::new("pack-bus", Role::Other))

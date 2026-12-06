@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use sawbones_interlock::{HeartbeatChallenge, Tick};
-use sawbones_isolation::{BenchConfig, ModuleDeclaration, Report};
+use sawbones_isolation::{ModuleDeclaration, Report, UnitConfig};
 use sawbones_module_protocol::{
     Challenge, HostLink, IdentityClaim, ImageDigest, ModuleId, Request, Response, MAX_FRAME_LEN,
 };
@@ -65,7 +65,7 @@ pub struct Config {
     /// The owner's bench config: fixed wiring, the Mac's power state, and
     /// what each enrolled module's terminals are. Every enrolled module
     /// must be in it, and nothing else may be.
-    pub bench: BenchConfig,
+    pub bench: UnitConfig,
 }
 
 #[derive(Debug)]
@@ -126,7 +126,7 @@ pub struct Supervisor {
     pub(crate) ledger: FactLedger,
     pub(crate) chain_head: ChainHead,
     pub(crate) armed: Option<ArmedPlan>,
-    pub(crate) bench: BenchConfig,
+    pub(crate) bench: UnitConfig,
     /// What each module claims about its terminals. A claim, used at arm
     /// time only for a module that is available.
     pub(crate) declarations: BTreeMap<ModuleId, ModuleDeclaration>,
@@ -160,7 +160,7 @@ pub(crate) fn firmware_label(digest: &ImageDigest) -> ScopeLabel {
 
 /// The bench config names exactly the enrolled modules.
 fn check_bench(
-    bench: &BenchConfig,
+    bench: &UnitConfig,
     enrollments: &BTreeMap<ModuleId, Enrollment>,
 ) -> Result<(), ConfigError> {
     for wiring in &bench.modules {
@@ -365,7 +365,7 @@ impl Supervisor {
     ///
     /// [`ConfigError`] if the config does not match the enrolled modules;
     /// the old config stays.
-    pub fn set_bench(&mut self, bench: BenchConfig) -> Result<(), ConfigError> {
+    pub fn set_bench(&mut self, bench: UnitConfig) -> Result<(), ConfigError> {
         check_bench(&bench, &self.enrollments)?;
         self.bench = bench;
         self.armed = None;

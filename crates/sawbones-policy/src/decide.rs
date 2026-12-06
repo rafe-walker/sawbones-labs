@@ -406,7 +406,7 @@ pub fn classify(request: &EffectRequest, writes: &WriteMap, buses: &BusFacts) ->
             return Decision::refused(RefusalReason::MastershipNotAttested { trust: fact.trust });
         }
         match fact.mastership {
-            Mastership::BenchOnly => {}
+            Mastership::UnitOnly => {}
             Mastership::OtherMasterActive => {
                 return Decision::refused(RefusalReason::OtherMasterActive)
             }

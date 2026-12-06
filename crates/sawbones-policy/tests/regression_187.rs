@@ -29,7 +29,7 @@ fn ranged(trust: Trust, range: Option<ValueRange>) -> WriteMap {
 fn buses() -> BusFacts {
     BusFacts::new([fact(
         "p",
-        sawbones_policy::Mastership::BenchOnly,
+        sawbones_policy::Mastership::UnitOnly,
         Trust::Measured,
     )])
     .unwrap()

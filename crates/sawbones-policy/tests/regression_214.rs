@@ -12,7 +12,7 @@ use sawbones_policy::{
 use sawbones_reading::Trust;
 
 fn buses() -> BusFacts {
-    BusFacts::new([fact("p", Mastership::BenchOnly, Trust::OperatorAttested)]).unwrap()
+    BusFacts::new([fact("p", Mastership::UnitOnly, Trust::OperatorAttested)]).unwrap()
 }
 
 fn map(width: u8, class: HazardClass, range: Option<ValueRange>) -> WriteMap {

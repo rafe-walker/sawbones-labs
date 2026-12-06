@@ -762,7 +762,7 @@ fn buses() -> BusFacts {
     BusFacts::new([BusFact {
         port: port(),
         bench_port: 0,
-        mastership: Mastership::BenchOnly,
+        mastership: Mastership::UnitOnly,
         trust: Trust::OperatorAttested,
     }])
     .unwrap()
