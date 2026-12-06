@@ -1,8 +1,8 @@
-# Bench MVP parts list
+# S.A.W. MVP parts list
 
-**Decided and ordered 2 December 2026** ([DECISIONS.md](DECISIONS.md)); arriving 8 to 12 December. This is a small, read-only bench to start prototyping with before the Interlock exists. It covers the brain at its minimum (a spare CM4 on a small carrier board) and one first tool: a low-voltage meter the agent can read, plus power for the board under test that the agent can watch. It is not a module, it does not follow the module standard, and it has no trust root, relays, armed rail or approvals. Nothing on this bench can be switched by the agent. A person places every probe and plugs in every board.
+**Decided and ordered 2 December 2026** ([DECISIONS.md](DECISIONS.md)); arriving 8 to 12 December. This is a small, read-only unit to start prototyping with before the Interlock exists. It covers the brain at its minimum (a spare CM4 on a small carrier board) and one first tool: a low-voltage meter the agent can read, plus power for the board under test that the agent can watch. It is not a module, it does not follow the module standard, and it has no trust root, relays, armed rail or approvals. Nothing on this unit can be switched by the agent. A person places every probe and plugs in every board.
 
-Scope: boards and circuits up to 12 V DC (ESP32 and other microcontroller boards, 3.3 V and 5 V logic, Raspberry Pi 5 V rails, small 12 V circuits). The meter can read much higher voltages, but this bench is for low voltage only. No battery bank, no mains and no PV strings.
+Scope: boards and circuits up to 12 V DC (ESP32 and other microcontroller boards, 3.3 V and 5 V logic, Raspberry Pi 5 V rails, small 12 V circuits). The meter can read much higher voltages, but this unit is for low voltage only. No battery bank, no mains and no PV strings.
 
 Budget cap: $750. After the first inventory pass the estimate is about **$567 before tax** for the core list, about $640 with the optional lines, or about $694 with Arizona sales tax on everything.
 
@@ -42,8 +42,8 @@ Budget cap: $750. After the first inventory pass the estimate is about **$567 be
 | Smraza 104-piece prototype board and header kit | 1 | $13.99 | Practice, then real builds |
 | DROK LD25 USB load tester, 25 W, 0.25–4 A | 1 | $16.99 | Known loads |
 | Waveshare isolated USB to RS232 / RS485 / TTL (FT232RL) | 1 | $33.99 | Listening to the inverter and battery ports |
-| **Bench total, 28 lines** | | **$610.98** | before tax; about $662 with Arizona sales tax |
-| Silicon Power 128 GB NVMe, M.2 2280 (SP128GBP34A60M28) | 1 | not recorded | **Not a bench part.** The FlynnOS brain: the spare Home Assistant Yellow's M.2 slot. |
+| **Unit total, 28 lines** | | **$610.98** | before tax; about $662 with Arizona sales tax |
+| Silicon Power 128 GB NVMe, M.2 2280 (SP128GBP34A60M28) | 1 | not recorded | **Not a S.A.W. part.** The FlynnOS brain: the spare Home Assistant Yellow's M.2 slot. |
 
 What all of this can check and do is in [saw-mvp-capabilities.md](saw-mvp-capabilities.md).
 
@@ -64,7 +64,7 @@ flowchart LR
 - **The meter, OWON XDM1241.** A 55,000-count bench meter with an internal lithium battery, charged over USB-C or a 5 V DC jack. It reads DC and AC volts, current to 10 A, resistance, continuity, diode, capacitance, frequency and temperature. The agent talks to it over a separate USB data port (a CH340 serial chip at 115200 baud) using SCPI text commands. It can ask the meter's model, serial and firmware (`*IDN?`), read the measurement, and **change the function and range itself**. The person still places the probes. The USB-C charging port carries no data, so power and data arrive on separate cables. That also makes it the version that can later run off the S.A.W. pack's 5 V. The mains-powered XDM1041 is the same meter for the fixed bench (T.A.B.L.E.) only.
 - **The power meter, ChargerLAB POWER-Z KM003C.** A USB-C tester that sits in line between the supply and the board under test. Its third USB-C port is a data port. The Linux kernel driver `powerz` (hwmon) exposes VBUS, IBUS (signed, so it shows direction), the CC lines and the temperature, so the Pi reads the board's volts and amps with no code of ours. The device is rated to 50 V and 6 A.
 - **The supply, PinePower Desktop V2 (already owned).** USB-C C3 gives 5 V, 9 V, 12 V, 15 V or 20 V by PD negotiation, up to 65 W. With a plain USB-C cable a board gets 5 V. With a PD trigger board set to 12 V the same port gives 12 V on screw terminals. The PinePower shows volts and amps on its own display but has no data link; the KM003C is the agent's view of that port.
-- **The brain, a spare CM4 from a PiKVM V4 Mini.** Every PiKVM V4 carries a CM4102000: 2 GB RAM, Wi-Fi and Bluetooth, no eMMC, so it boots from microSD on any carrier. It goes on a Waveshare Mini Base Board (B): 40-pin GPIO header, Gigabit Ethernet, an M.2 slot for a 2230 or 2242 NVMe drive, a real-time clock, and two USB 2.0 ports (a small hub adds more), on 5 V. The PiKVM's own 5.1 V 3 A supply and microSD card come with it. Compared with a Pi 5 it is about half the speed and USB 2.0 only, which this bench does not need. The B carrier's clock keeps timestamps right before the network is up. Taking the module out disables that PiKVM until it goes back. A CM5 fits the same carriers later. The trust-root GPIO work in P1 was planned on a Pi 5 and must be re-checked if P1 stays on a CM4.
+- **The brain, a spare CM4 from a PiKVM V4 Mini.** Every PiKVM V4 carries a CM4102000: 2 GB RAM, Wi-Fi and Bluetooth, no eMMC, so it boots from microSD on any carrier. It goes on a Waveshare Mini Base Board (B): 40-pin GPIO header, Gigabit Ethernet, an M.2 slot for a 2230 or 2242 NVMe drive, a real-time clock, and two USB 2.0 ports (a small hub adds more), on 5 V. The PiKVM's own 5.1 V 3 A supply and microSD card come with it. Compared with a Pi 5 it is about half the speed and USB 2.0 only, which this unit does not need. The B carrier's clock keeps timestamps right before the network is up. Taking the module out disables that PiKVM until it goes back. A CM5 fits the same carriers later. The trust-root GPIO work in P1 was planned on a Pi 5 and must be re-checked if P1 stays on a CM4.
 - **The breadboard power module (HW-131 / MB102 type, on hand).** It takes 6.5 to 12 V on its 5.5 × 2.1 mm barrel jack, centre positive, and gives 3.3 V or 5 V on each rail by jumper, under 700 mA in all. It is a linear regulator, so 7 to 9 V in runs it coolest. The 9 V battery clip that came with it is optional. Feed it from the PD trigger set to 9 V through a barrel adapter, so the KM003C still measures it, or from any barrel supply on hand in that range. Its USB socket is described as an input by some sellers and an output by others, so it is not relied on.
 - **Why not power the board from the brain?** It works for one small board at a time with a good 5 V supply. But a shorted board can drop the brain's USB ports or reset it, and the agent sees nothing about the current. Powering the board from the PinePower through the KM003C keeps the brain out of the board's power path and gives the agent a current reading for free. The brain's own USB is still the fallback for a quick test.
 - **USB isolator on the meter's data line.** The KM003C's data port and the Pi share a ground with the board under test. The meter's data ground is not documented as isolated from its input terminals, so its data link goes through an ADuM3160 isolator. A probe placed somewhere unexpected then cannot make a ground path through the Pi. This is the same isolator the DC meter module (P2.2) uses, so it carries forward.
@@ -129,7 +129,7 @@ For learning to solder before touching real builds. Through-hole first, then sur
 | --- | --- | --- | --- | --- |
 | Gikfun LED Chaser soldering practice kit, 81 LEDs (EK1974) | 1 | about $10 | Estimate | Through-hole. Lots of repeated joints, and it lights up when the joints are good. |
 | EGSCST soldering practice kit, CD4017 and NE555 LED wheel, 2-pack | 1 | $8.99 | Amazon cart, 2 Dec 2026 | Through-hole, with IC legs to solder. Two boards, so a second try. Replaces the large-parts kit, which was sold out. |
-| Smraza double-sided prototype board kit, 104 pieces: perfboards in five sizes, 30 header strips (male and female), screw terminal blocks, jumper caps | 1 | $13.99 | Amazon, 2 Dec 2026 (sold by SmrazaDirect, ships from Amazon) | Practice for the two joints the real builds use most: rows of header pins, and hand-wiring on perfboard, where the repo says every built board starts. The same boards and headers then carry the real builds. Same kit as the Bench Core list. |
+| Smraza double-sided prototype board kit, 104 pieces: perfboards in five sizes, 30 header strips (male and female), screw terminal blocks, jumper caps | 1 | $13.99 | Amazon, 2 Dec 2026 (sold by SmrazaDirect, ships from Amazon) | Practice for the two joints the real builds use most: rows of header pins, and hand-wiring on perfboard, where the repo says every built board starts. The same boards and headers then carry the real builds. Same kit as the S.A.W. Core list. |
 | ISolderStore SMD soldering practice kit, 4 boards | 1 | about $18 | Amazon search result, $18.03 with coupon | Surface-mount, after the through-hole kits. Steps down through part sizes. Buy a version without an iron; the Pinecil is on hand. |
 
 ### Optional
@@ -137,7 +137,7 @@ For learning to solder before touching real builds. Through-hole first, then sur
 | Item | Qty | Price | Source of price | Note |
 | --- | --- | --- | --- | --- |
 | USB load tester, adjustable constant current | 1 | about $12 | Estimate | A known load for the USB cable resistance check below. |
-| Waveshare isolated USB to RS232, RS485 and TTL adapter | 1 | $33.99 | Amazon, 26 Nov 2026, from [saw-core-parts.md](saw-core-parts.md) | First listen to the EG4 inverter and Eco-Worthy battery traffic, through the RJ45 breakouts. Receive lines only: nothing is sent to the inverter or battery from this bench. The bought reference for the P2.3 comms pod, so it carries forward. Never on the battery's non-isolated RS232 jack without this adapter's isolation in place. |
+| Waveshare isolated USB to RS232, RS485 and TTL adapter | 1 | $33.99 | Amazon, 26 Nov 2026, from [saw-core-parts.md](saw-core-parts.md) | First listen to the EG4 inverter and Eco-Worthy battery traffic, through the RJ45 breakouts. Receive lines only: nothing is sent to the inverter or battery from this unit. The bought reference for the P2.3 comms pod, so it carries forward. Never on the battery's non-isolated RS232 jack without this adapter's isolation in place. |
 | Dupont jumper wires, male-female and female-female | 1 | about $7 | Estimate | The breadboard kit on hand covers male-male (65). These are for wiring sensor modules straight to ESP32 header pins off the breadboard. |
 | USB-C 24-pin full breakout, screw terminals (no CC resistors) | 2 | about $10 each | Amazon listing found by the owner's shopping agent, $9.99 | ASIN `B09Y9C54P7`. One at each end of a USB-C to USB-C cable gives a full wiremap including the USB 3 pairs and SBU. To use one as a power sink, add 5.1 kΩ from CC1 to GND and from CC2 to GND. |
 
@@ -180,7 +180,7 @@ Found on the first pass and struck from the order.
 ## Not on this list
 
 - Anything that switches power: relays, MOSFET switches, the armed rail, the trust root. P1 still builds those.
-- An NVMe drive (the carrier has the slot), the clock battery and the switched USB hub. Rung 1 of the [Bench Core](saw-core-parts.md) adds them.
+- An NVMe drive (the carrier has the slot), the clock battery and the switched USB hub. Rung 1 of the [S.A.W. Core](saw-core-parts.md) adds them.
 - A CAT III or IV meter for the battery bank or mains. The XDM1241 is rated CAT I 1000 V and CAT II 600 V and stays on low-voltage work.
 - The INA228 DC meter module (P2.2). It adds continuous, timestamped volts and amps on any rail, but no ohms, so it does not replace the bought meter.
 
@@ -188,22 +188,22 @@ Found on the first pass and struck from the order.
 
 | Part | Later use |
 | --- | --- |
-| CM4 and carrier | The brain for this bench. P1.1 decides between it, a CM5 in the same carrier, or a Pi 5. |
+| CM4 and carrier | The brain for this unit. P1.1 decides between it, a CM5 in the same carrier, or a Pi 5. |
 | OWON XDM1241 | The handheld-class reference meter that P1.4 (ground truth) cross-checks the voltage reference against. Battery and USB-C power make it a candidate for the S.A.W. pack. |
 | ChargerLAB KM003C | A USB power instrument for the T.A.B.L.E. and the pack. |
 | ADuM3160 isolator | Module 1 (P2.2) needs one. |
 | Bench basics | Every later build. |
 
-## Cable checks the bench can do
+## Cable checks the S.A.W. can do
 
 All of these give the agent data, not a light to look at. Nothing here needs a new instrument.
 
 **Network cables.**
 
 - *Cable test in the network chip.* Many Ethernet chips can send a pulse down each pair and time the echo (time-domain reflectometry). Linux exposes it as `ethtool --cable-test eth0`: per pair, OK, open or short, and roughly how far along the fault is. Whether the CM4's Broadcom chip is enabled for this in the Linux driver is not confirmed. Try it first; it either reports or says "not supported".
-- *Live link test.* A Linux box at each end (the bench brain and a PiKVM, say). The negotiated speed shows a bad pair, because gigabit needs all four and a cable that drops to 100 Mb has lost one. `ethtool -S` gives CRC and frame errors. `iperf3` gives throughput and loss over a few minutes.
+- *Live link test.* A Linux box at each end (the S.A.W. brain and a PiKVM, say). The negotiated speed shows a bad pair, because gigabit needs all four and a cable that drops to 100 Mb has lost one. `ethtool -S` gives CRC and frame errors. `iperf3` gives throughput and loss over a few minutes.
 - *DC checks with the meter.* An RJ45 breakout at each end. Continuity gives the wiremap. With the far end shorted pair by pair, resistance per conductor catches a bad crimp or copper-clad aluminium cable, which reads well above a known-good copper cable of the same length. The agent switches the meter to ohms and logs each reading; a person moves the probes.
-- *PoE.* PoE is about 44 to 57 V DC on the pairs. The meter reads it at a breakout, but that is above this bench's 12 V scope, so it is a logged exception. The TRENDnet PoE splitter on hand brings it down to 5 to 12 V on a barrel plug, where the meter measures delivered voltage and current.
+- *PoE.* PoE is about 44 to 57 V DC on the pairs. The meter reads it at a breakout, but that is above this unit's 12 V scope, so it is a logged exception. The TRENDnet PoE splitter on hand brings it down to 5 to 12 V on a barrel plug, where the meter measures delivered voltage and current.
 - *Not covered:* crosstalk, return loss and certified bandwidth. That is a certification tester's job.
 
 **USB cables.**

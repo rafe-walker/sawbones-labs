@@ -1,5 +1,5 @@
 //! The v1 result shape (T.R.I.A.G.E. design, section 6) on the simulated
-//! bench: each tool's result is pinned in `tests/golden/result_*.json` (text
+//! unit: each tool's result is pinned in `tests/golden/result_*.json` (text
 //! half and structured half together), the two halves are checked against
 //! each other, the structured half against the declared `outputSchema`, and
 //! the rules the design states about outside text, versions and evidence are
@@ -253,14 +253,14 @@ fn arguments_for(name: &str, instrument: &str) -> Value {
     }
 }
 
-/// The first instrument id in the simulated bench.
+/// The first instrument id in the simulated unit.
 fn first_instrument(server: &mut Server<Bench>) -> String {
     let inv = text(&call(server, "inventory", &json!({})));
     let line = inv.lines().find(|l| l.starts_with("instrument ")).unwrap();
     line.split(' ').nth(1).unwrap().to_owned()
 }
 
-/// The simulated bench's configuration names its temporary directory, which
+/// The simulated unit's configuration names its temporary directory, which
 /// has the process id in it, so its digest differs from run to run. The
 /// pinned `orient` result carries zeros in its place (the digest itself is
 /// tested in `config.rs` and by the two-halves test).
@@ -335,7 +335,7 @@ fn each_tools_result_is_pinned() {
 
 /// Design 7.3: a port marked `untested` for whether opening it resets the
 /// device behind it is shown on its inventory row and counted by
-/// `orient`. The simulated bench has three serial ports (meter, radar,
+/// `orient`. The simulated unit has three serial ports (meter, radar,
 /// solar tap), none tested.
 #[test]
 fn untested_serial_ports_are_shown_in_inventory_and_counted_in_orient() {
@@ -640,7 +640,7 @@ fn a_version_is_bound_to_content_and_changes_when_it_does() {
             .unwrap()
             .to_owned()
     };
-    // The simulated bench moves its clock a poll period at each call, and
+    // The simulated unit moves its clock a poll period at each call, and
     // the readings change; the unchanged subjects keep their token.
     let inv1 = {
         let r = call(&mut s, "inventory", &json!({}));
@@ -844,7 +844,7 @@ fn the_output_schemas_pin_units_and_quantities_to_their_tables() {
     assert!(conforms(&json!("V"), unit, "u").is_ok());
 }
 
-/// Every channel the simulated bench serves is in the compiled table: a
+/// Every channel the simulated unit serves is in the compiled table: a
 /// channel that is not would be shown as `null`.
 #[test]
 fn every_simulated_channel_is_in_the_compiled_table() {
@@ -1013,7 +1013,7 @@ fn every_capped_decimal_has_its_own_rounded_flag() {
     assert!(found > 10, "{found}");
 }
 
-/// R379-3: two starts of the simulated bench never repeat a version token
+/// R379-3: two starts of the simulated unit never repeat a version token
 /// for the same content.
 #[test]
 fn two_simulated_starts_give_different_tokens_for_the_same_content() {
@@ -1072,7 +1072,7 @@ fn regression_413_orient_text_and_structured_halves_agree() {
         conforms(&r["structuredContent"], &schema_of("orient"), "orient").unwrap();
         assert!(!t.contains("UNTRUSTED"), "{t}");
         assert_eq!(d["outside_text"]["reported_to_latch"], false);
-        // bench:
+        // unit:
         let line = t.lines().next().unwrap();
         assert!(
             line.starts_with(&format!(
@@ -1176,7 +1176,7 @@ fn regression_413_orient_text_and_structured_halves_agree() {
             assert!(t.contains(sub.as_str().unwrap()), "{t}");
         }
         // unfinished, receipts:
-        // The simulated bench has no intent journal: writes are off.
+        // The simulated unit has no intent journal: writes are off.
         assert!(t.contains("\nholds: none\n"), "{t}");
         assert!(t.contains("\nnotes: none\n"), "{t}");
         assert!(

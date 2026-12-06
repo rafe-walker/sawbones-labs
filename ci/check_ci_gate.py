@@ -8,7 +8,7 @@ main plus the pull requests ahead of it, so `ci.yml` must
 
   1. have a `merge_group` trigger,
   2. have a job named `ci-ok` that runs `if: always()` and `needs` every other
-     job (so a new job cannot be left out of the gate), including `bench-sim`
+     job (so a new job cannot be left out of the gate), including `sim`
      (the job that runs mcp-check), and
   3. compare the mcp-check snapshot with the merge group's base commit
      (`github.event.merge_group.base_sha`) instead of skipping the guard.
@@ -41,14 +41,14 @@ from pathlib import Path
 import yaml
 
 GATE = "ci-ok"
-REQUIRED_NEEDS = ("build", "bench-sim")
+REQUIRED_NEEDS = ("build", "sim")
 CHANGES = "changes"
 BASE_SHA_EXPR = "github.event.merge_group.base_sha"
 CODE_ONLY = "needs.changes.outputs.code == 'true'"
 # The heavy jobs run on main, nightly and in the merge queue, not on pull requests (#581).
 HEAVY_ONLY = "needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'"
 LIGHT_JOBS = {"quick", "lint", "build", "test"}
-HEAVY_JOBS = {"deploy-scripts", "sudo-rs-refusal", "arm64", "install-to-working", "embedded", "bench-sim", "triage-harness", "mws-standalone", "mws-tiny-tracker", "deny"}
+HEAVY_JOBS = {"deploy-scripts", "sudo-rs-refusal", "arm64", "install-to-working", "embedded", "sim", "triage-harness", "mws-standalone", "mws-tiny-tracker", "deny"}
 # The only job-level `if:` expressions allowed, by job id. A job not listed
 # here may have none. Anything new or changed fails (#483).
 ALLOWED_IF = {
@@ -88,7 +88,7 @@ GATE_STEPS_YAML = """\
                 fi
                 if [ "$EVENT" = pull_request ]; then
                   case "$job" in
-                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|mws-tiny-tracker|deny)
+                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|sim|triage-harness|mws-standalone|mws-tiny-tracker|deny)
                       echo "$job: skipped (runs on main and nightly, not on pull requests)"
                       continue ;;
                   esac
@@ -233,14 +233,14 @@ jobs:
   build:
     needs: changes
     runs-on: x
-  bench-sim:
+  sim:
     needs: [changes, build]
     env:
       BASE: ${{ github.event.merge_group.base_sha }}
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, build, bench-sim]
+    needs: [changes, build, sim]
 """ + GATE_STEPS_YAML
 
 
@@ -253,9 +253,9 @@ def regression_463_no_merge_group_fails():
 
 
 def regression_463_a_job_the_gate_does_not_need_fails():
-    text = GOOD.replace("needs: [changes, build, bench-sim]", "needs: [changes, build]")
+    text = GOOD.replace("needs: [changes, build, sim]", "needs: [changes, build]")
     errors = check_text("x.yml", text)
-    assert any("bench-sim" in e for e in errors), errors
+    assert any("the job `sim`" in e for e in errors), errors
     text = GOOD + "  extra:\n    needs: changes\n    runs-on: x\n"
     assert any("`extra`" in e for e in check_text("x.yml", text))
 
@@ -311,7 +311,7 @@ def regression_484_no_changes_job_fails():
 
 
 def regression_484_the_gate_must_need_changes():
-    text = GOOD.replace("needs: [changes, build, bench-sim]", "needs: [build, bench-sim]")
+    text = GOOD.replace("needs: [changes, build, sim]", "needs: [build, sim]")
     assert any("`ci-ok` does not need `changes`" in e for e in check_text("x.yml", text))
 
 
@@ -319,7 +319,7 @@ def regression_484_every_job_must_need_changes():
     text = GOOD.replace("  build:\n    needs: changes\n", "  build:\n")
     assert any("`build` does not need `changes`" in e for e in check_text("x.yml", text))
     text = GOOD.replace("needs: [changes, build]", "needs: [build]")
-    assert any("`bench-sim` does not need `changes`" in e for e in check_text("x.yml", text))
+    assert any("`sim` does not need `changes`" in e for e in check_text("x.yml", text))
 
 
 def regression_483_good_gate_and_real_file_pass():

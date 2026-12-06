@@ -417,7 +417,7 @@ pub type Resolve<'a> = dyn FnMut(Handle) -> Result<Vec<Vec<Fact>>, &'static str>
 /// A time mark a capture added, as `render` shows it.
 #[derive(Debug, Clone)]
 pub struct JobMark {
-    /// The mark's name, from the bench's closed grammar.
+    /// The mark's name, from the S.A.W.'s closed grammar.
     pub name: String,
     /// The receive time of the reading that completed its hold.
     pub at_ns: i64,

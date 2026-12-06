@@ -1,7 +1,7 @@
 //! # sawbones-serial-tap: PROVISIONAL
 //!
 //! A **listen-only** tap on someone else's serial line, and the analysis of
-//! what it heard. Written for the bench MVP's last bring-up step: hearing
+//! what it heard. Written for the S.A.W. MVP's last bring-up step: hearing
 //! the EG4 inverter's RS232 traffic beside Solar Assistant through a
 //! pass-through tap, and the Eco-Worthy / JBD battery's RS485 traffic
 //! through the isolated USB adapter.
@@ -55,7 +55,7 @@
 //! writes to whatever [`std::io::Write`] the host passes in. The host must:
 //!
 //! - write real captures outside any git work tree (for example under the
-//!   bench's data directory), and refuse a path inside one;
+//!   unit's data directory), and refuse a path inside one;
 //! - give them a label without the word `synthetic`;
 //! - keep only synthetic fixtures under `tests/fixtures/`, each made by a
 //!   function in [`synthetic`] and labelled `synthetic`.

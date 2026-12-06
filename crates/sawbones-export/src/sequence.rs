@@ -2,7 +2,7 @@
 //!
 //! ## The durability rule
 //!
-//! The sequence is gap-free and never reused. A bench loses power at odd
+//! The sequence is gap-free and never reused. A unit loses power at odd
 //! moments, so the rule is written down in terms of what is on disk:
 //!
 //! 1. A sequence number is **used** only when its entry is durable: the

@@ -142,7 +142,7 @@ pub struct Progress {
 ///
 /// The JSON-RPC handling, the message cap, the `initialize` handshake and
 /// the order of argument checks live in [`Server`] and are the same for
-/// every backend. [`SimBackend`] is the simulated bench of v0; the S.A.W. MVP
+/// every backend. [`SimBackend`] is the simulated unit of v0; the S.A.W. MVP
 /// host (`sawd` in `sawbones-mvp-host`) is another. A backend's names,
 /// descriptions and schemas must be constants: nothing from a device, a
 /// manifest or the session may reach them, and the list must not change per
@@ -188,7 +188,7 @@ pub trait Backend {
     }
 }
 
-/// The v0 backend: the simulated bench and the session store.
+/// The v0 backend: the simulated unit and the session store.
 #[derive(Debug)]
 pub struct SimBackend {
     bench: SimUnit,
@@ -230,7 +230,7 @@ impl Backend for SimBackend {
             let (text, _) = Envelope::error("unknown tool").render(&self.bench.supervisor);
             return (text, true);
         };
-        // One pass of the main loop first, so the call sees the bench as
+        // One pass of the main loop first, so the call sees the S.A.W. as
         // it is now (a module plugged in or unplugged since the last call).
         self.bench.advance(1);
         let turn = self.bench.supervisor.begin_turn();
@@ -263,13 +263,13 @@ impl Server<SimBackend> {
         Server::with_backend(SimBackend::new(bench))
     }
 
-    /// The bench.
+    /// The S.A.W.
     #[must_use]
     pub const fn bench(&self) -> &SimUnit {
         &self.backend.bench
     }
 
-    /// The bench, for tests that press a switch.
+    /// The S.A.W., for tests that press a switch.
     pub fn unit_mut(&mut self) -> &mut SimUnit {
         &mut self.backend.bench
     }
@@ -563,7 +563,7 @@ fn modernize(mut value: Value, name: &str, cacheable: bool) -> Value {
     value
 }
 
-/// The `server/discover` result for the simulated bench: constants only.
+/// The `server/discover` result for the simulated unit: constants only.
 #[must_use]
 pub fn discover_result() -> Value {
     discover_result_for(SERVER_NAME, INSTRUCTIONS)

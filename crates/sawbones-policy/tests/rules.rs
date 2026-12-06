@@ -14,7 +14,7 @@ use SettingKind::{
     BatteryProtectionLimit, ChargeVoltage, Config, MainsSwitching, PvStringSwitching,
 };
 
-/// The bench's port, mastered by the bench alone.
+/// The S.A.W.'s port, mastered by the S.A.W. alone.
 const BENCH: &str = "rs485-1";
 /// A port where an inverter's own monitor is also a master.
 const SHARED: &str = "rs485-shared";
@@ -265,7 +265,7 @@ fn every_rule_in_one_table() {
                 trust: Trust::Documented,
             }),
         ),
-        // Writes transmit, so they need the bench as sole master too.
+        // Writes transmit, so they need the S.A.W. as sole master too.
         (
             "write, other master",
             write(SHARED, "display_brightness", V),

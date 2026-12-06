@@ -2,7 +2,7 @@
 //! with a scripted verifier and synthetic signatures, plus a real
 //! `ssh-keygen` round trip with a throwaway key where `ssh-keygen` is
 //! installed. Hostile by default: almost every test proves that nothing
-//! left the bench.
+//! left the S.A.W.
 
 use std::ffi::OsString;
 use std::fs;
@@ -1075,7 +1075,7 @@ fn regression_326_listen_only_device_is_matched_by_number() {
 }
 
 /// #326 (reviewer's proof, now refused): deleting the nonce store while
-/// the bench runs neither lets a new sender start with an empty store nor
+/// the S.A.W. runs neither lets a new sender start with an empty store nor
 /// lets the running one go on.
 #[test]
 fn regression_326_deleted_nonce_store_cannot_be_replayed() {
@@ -1707,7 +1707,7 @@ fn regression_326_mac_helper_shows_the_device() {
     let out = run_helper(&script, &file);
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
-    // A device path the bench would refuse is refused here too.
+    // A device path the S.A.W. would refuse is refused here too.
     for bad in ["/dev/serial/by-id/../x", "/dev//x", "dev/x"] {
         let text = String::from_utf8(r.encode())
             .unwrap()
@@ -1797,7 +1797,7 @@ fn start(b: &Bench) -> Result<ApprovedSender<ScriptedVerifier, ManualClock>, Non
 }
 
 /// R2-1 (reviewer's proof, now refused): a nonce store emptied, replaced
-/// or rolled back while the bench is stopped is caught at the next start,
+/// or rolled back while the S.A.W. is stopped is caught at the next start,
 /// because the audit log names every nonce before it is spent. The owner's
 /// step (`adopt_audit_log`) marks those approvals spent, and the replay is
 /// then refused.
@@ -1871,7 +1871,7 @@ fn regression_326_store_reset_at_rest_is_refused_at_start() {
 }
 
 /// R2-1 (reviewer's proof, now refused): truncating the store in place
-/// while the bench runs (same inode, still linked) stops the next spend,
+/// while the S.A.W. runs (same inode, still linked) stops the next spend,
 /// and the next start is refused too.
 #[test]
 fn regression_326_in_place_truncation_while_running_refuses_to_spend() {
@@ -1918,7 +1918,7 @@ fn regression_326_clock_floor_also_comes_from_the_audit_log() {
         s.send(r.clone(), &approve(&r)).unwrap();
         dev.join().unwrap();
     }
-    // The same nonce, but with the earliest time the bench accepts.
+    // The same nonce, but with the earliest time the S.A.W. accepts.
     fs::write(
         b.tmp.0.join("nonces"),
         format!("{} {CLOCK_FLOOR_UNIX_NANOS}\n", r.nonce().to_hex()),

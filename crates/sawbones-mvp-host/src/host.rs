@@ -115,6 +115,15 @@ pub trait MeterReader: Configurable {
     /// treated as the most restricted case.
     fn dial_effect(&self) -> Option<ConfigEffect>;
 
+    /// Whether the function the meter reported at its last successful poll
+    /// is a current function (design 9.8: the lead may still sit in a
+    /// current jack afterwards). `None` when that is not known, on the same
+    /// terms as [`MeterReader::dial_effect`]. A reader that cannot say
+    /// leaves it unknown.
+    fn on_current_function(&self) -> Option<bool> {
+        None
+    }
+
     /// Where the driver program behind this reader is in its life; `None`
     /// for a reader that is not a driver program (#534).
     fn driver_run(&self) -> Option<DriverRun> {
@@ -580,6 +589,8 @@ pub struct Slot {
     crash_new: u64,
     /// When a reload detached it.
     detached_at: Option<UtcNanos>,
+    /// The last time the meter was seen on a current function.
+    last_current: Option<UtcNanos>,
 }
 
 /// `carried` plus `current`'s counters, with `current`'s state.
@@ -632,6 +643,7 @@ impl Slot {
             crashes_seen: 0,
             crash_new: 0,
             detached_at: None,
+            last_current: None,
         }
     }
 
@@ -661,6 +673,17 @@ impl Slot {
         self.detached_at
     }
 
+    /// Whether the meter reported a current function at its last poll
+    /// ([`MeterReader::on_current_function`]); `None` when not known or the
+    /// reader has no dial.
+    #[must_use]
+    pub fn on_current_function(&self) -> Option<bool> {
+        match &self.driver {
+            Some(Driver::Configurable(meter)) => meter.on_current_function(),
+            _ => None,
+        }
+    }
+
     /// What the dial of this slot's reader applies at its last poll
     /// ([`MeterReader::dial_effect`]): `None` when a meter's function is not
     /// known, and [`ConfigEffect::InstrumentOnly`] for a reader that has no
@@ -672,6 +695,13 @@ impl Slot {
             Some(Driver::Configurable(meter)) => meter.dial_effect(),
             _ => Some(ConfigEffect::InstrumentOnly),
         }
+    }
+
+    /// When this slot's meter was last seen on a current function, by the
+    /// host's clock (design 9.8). Kept in memory only: a restart forgets it.
+    #[must_use]
+    pub const fn last_on_current(&self) -> Option<UtcNanos> {
+        self.last_current
     }
 
     /// The operator's configuration for it.
@@ -1452,6 +1482,9 @@ impl Host {
             self.service(i, now, &mut fresh);
             self.feed_energy(i, &fresh[start..]);
             self.note_crash(i, now);
+            if self.slots[i].on_current_function() == Some(true) {
+                self.slots[i].last_current = Some(now);
+            }
         }
         // The newest observation per source becomes its channel's latest,
         // before the pairs are checked.

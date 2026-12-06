@@ -4,7 +4,7 @@
 //! corroboration tier, its freshness at the moment it was recorded, the host
 //! clock's time, a fingerprint of the identity the instrument had, and a
 //! **version number per series** that only ever goes up, so a later tool can
-//! say "as of version N". The store is owned by the daemon's bench thread
+//! say "as of version N". The store is owned by the daemon's unit thread
 //! alone: there is no lock, and nothing in it is shared.
 //!
 //! See `README.md` in this directory for the format, the fence, the budget and
@@ -1127,7 +1127,7 @@ impl ReadingStore {
             .map_or((0, 0), |s| (s.synced_len, s.valid_len))
     }
 
-    /// Starts the thread that syncs, so that the bench thread never waits
+    /// Starts the thread that syncs, so that the unit thread never waits
     /// for the disk: what is due is handed to it (one job at a time, a
     /// bounded queue of one), and a reading is shown only after the job that
     /// holds it has finished. Without it every sync is made on the calling
@@ -2097,7 +2097,7 @@ impl ReadingStore {
         self.sync_active();
     }
 
-    /// Housekeeping for the bench thread's idle moments: syncs what is due
+    /// Housekeeping for the unit thread's idle moments: syncs what is due
     /// (which is also what makes recent readings readable) and applies the
     /// budgets, including a rollover that was waiting for a sync.
     pub fn maintain(&mut self, now: UtcNanos) {

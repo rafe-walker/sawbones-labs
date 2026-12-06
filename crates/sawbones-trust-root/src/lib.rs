@@ -202,7 +202,7 @@ pub struct TickReport {
 /// A rail is on only if both say on. Either one saying off, or the two
 /// disagreeing, gives off. This is a design-level defence against a single
 /// flipped bool or skipped instruction (docs/THREAT-MODEL.md, section 4a,
-/// #238). It does not stop a determined attacker with the board on a bench.
+/// #238). It does not stop a determined attacker with the board on a unit.
 #[must_use]
 pub fn permitted(outputs: &Outputs, state: &State) -> Driven {
     let (armed, lease_port) = match state.mode {

@@ -3,7 +3,7 @@
 //! **This crate is provisional. The Sawbones design is still under review, and
 //! every type here may change or be replaced without notice.**
 //!
-//! The isolation map: a typed graph that says how everything on the bench is
+//! The isolation map: a typed graph that says how everything on the S.A.W. is
 //! electrically connected, and a checker that finds unintended ground paths
 //! before anything is wired.
 //!
@@ -53,7 +53,7 @@
 //! missing declaration refuses the plan.
 //!
 //! What this crate does not know: anything the map does not say. It checks a
-//! description, not the bench. A connection nobody declared is invisible to
+//! description, not the S.A.W. A connection nobody declared is invisible to
 //! it, and a rating is only the number somebody typed.
 
 #![forbid(unsafe_code)]

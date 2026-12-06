@@ -160,7 +160,7 @@ pub fn corroborate_fresh(
 /// passes the result to `Reading::from_observation_host_only`.
 ///
 /// Only [`Agreement::Agree`] earns [`Trust::Measured`]. A disagreement or an
-/// incomparable pair leaves both [`Trust::Unverified`]: the bench does not
+/// incomparable pair leaves both [`Trust::Unverified`]: the S.A.W. does not
 /// know which instrument is wrong.
 pub const fn tier_for(agreement: Agreement) -> Trust {
     match agreement {

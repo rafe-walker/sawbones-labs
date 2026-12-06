@@ -21,7 +21,7 @@ use crate::verify::{Verified, Verifier, VerifyError};
 
 const HOUR_NANOS: i64 = 3_600_000_000_000;
 
-/// The earliest time the bench's clock may read for a send: 1 January
+/// The earliest time the S.A.W.'s clock may read for a send: 1 January
 /// 2026, 00:00 UTC. A clock before it (a board that lost its time and
 /// started at 1970) is refused as [`Refusal::ClockWentBackwards`].
 pub const CLOCK_FLOOR_UNIX_NANOS: i64 = 1_767_225_600_000_000_000;
@@ -54,7 +54,7 @@ pub enum Refusal {
     /// The message is longer than the port's cap.
     #[error("the message is longer than this port allows")]
     TooLarge,
-    /// The request is for another bench.
+    /// The request is for another unit.
     #[error("the request is for another node")]
     WrongNode,
     /// The clock reads earlier than a time already used, or earlier than
@@ -300,7 +300,7 @@ impl Node {
 }
 
 impl<V: Verifier, C: Clock> ApprovedSender<V, C> {
-    /// Builds a sender from the bench's config, a verifier, a clock, the
+    /// Builds a sender from the S.A.W.'s config, a verifier, a clock, the
     /// opened nonce store and the opened audit log.
     ///
     /// Refuses ([`NonceStoreError::BehindAuditLog`]) if the audit log

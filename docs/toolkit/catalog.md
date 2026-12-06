@@ -213,4 +213,4 @@ The per-family tables behind the [field toolkit plan](README.md) (issue [#250](h
 | Logic analyser or the cheap open-tooling scope | sigrok | Per the project document |
 | Debug probe, SOIC clip, USB-UART | OpenOCD, probe-rs, flashrom, esptool | Owned boards only |
 | RTL-SDR (reference), nRF52840 dongle | Radio census, BLE and Zigbee sniffing | The dongle is a later-phase question in DECISIONS |
-| ChipWhisperer and target boards | Glitching our own RP2350 builds | Separate purchase; not in the Bench Core |
+| ChipWhisperer and target boards | Glitching our own RP2350 builds | Separate purchase; not in the S.A.W. Core |

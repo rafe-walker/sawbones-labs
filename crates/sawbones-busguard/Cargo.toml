@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-busguard"
-description = "PROVISIONAL bus guard logic for the Sawbones test bench: a pure, no_std state machine that passes a Modbus RTU frame only if it was approved. The design is under review."
+description = "PROVISIONAL bus guard logic for the S.A.W.: a pure, no_std state machine that passes a Modbus RTU frame only if it was approved. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

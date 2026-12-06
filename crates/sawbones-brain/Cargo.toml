@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-brain"
-description = "PROVISIONAL read-only view of the bench computer's own health (SoC temperature, fan, throttle flags, RTC, kernel, USB inventory) from /sys and /proc. Not yet run on real hardware."
+description = "PROVISIONAL read-only view of the unit computer's own health (SoC temperature, fan, throttle flags, RTC, kernel, USB inventory) from /sys and /proc. Not yet run on real hardware."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

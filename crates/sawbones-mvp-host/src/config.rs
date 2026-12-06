@@ -16,7 +16,7 @@
 //! carry its serial number.
 //!
 //! ```toml
-//! unit_id = "bench-1"     # optional; names this bench in the signed text (the daemon's --unit-id must match)
+//! unit_id = "bench-1"     # optional; names this unit in the signed text (the daemon's --unit-id must match)
 //! config_serial = 1        # optional, default 0; rises with every signed change (never lower than the last accepted)
 //!
 //! [host]
@@ -39,7 +39,7 @@
 //! # role = "inverter"      # "inverter" or "battery": required with mark = "never" on a non-tap
 //! power = "undeclared"    # serial kinds only: "undeclared" (default, treated as powered), "none" or "behind"; none and behind need power_declared
 //! # power_declared = "2026-12-08"
-//! mark_set = "2026-12-08"  # serial kinds only, required: the day the owner set the mark; not later than the bench clock
+//! mark_set = "2026-12-08"  # serial kinds only, required: the day the owner set the mark; not later than the unit clock
 //!
 //! [[instrument]]
 //! id = "usbpower"
@@ -108,7 +108,7 @@ pub const MAX_HEARTBEAT_S: u64 = 86_400;
 /// The longest allowed reading age at comparison, in milliseconds.
 pub const MAX_AGE_MS: u64 = 600_000;
 
-/// The bench's voltage limit when the file sets none (the S.A.W. MVP works up
+/// The S.A.W.'s voltage limit when the file sets none (the S.A.W. MVP works up
 /// to 12 V DC; anything above is a logged exception).
 pub const DEFAULT_MAX_VOLTS: &str = "12";
 
@@ -173,11 +173,11 @@ pub enum Kind {
     Accel,
     /// An LD2410C radar, over a receive-only serial port.
     Ld2410,
-    /// The bench computer's own health.
+    /// The unit computer's own health.
     Brain,
     /// A Pinecil V2's telemetry, over Bluetooth Low Energy through `busctl`.
     Pinecil,
-    /// A listen-only tap on a serial line the bench does not own (the
+    /// A listen-only tap on a serial line the S.A.W. does not own (the
     /// inverter, the battery). Records to a file; serves only numbers.
     SerialTap,
     /// The passive network checks on one wired interface: link state and
@@ -323,7 +323,7 @@ impl Date {
 
 impl Date {
     /// The UTC calendar date of `nanos` nanoseconds since the Unix epoch (the
-    /// bench clock's date), clamped to year 1 to 9999.
+    /// unit clock's date), clamped to year 1 to 9999.
     #[must_use]
     pub fn from_unix_nanos(nanos: i64) -> Self {
         let days = nanos.div_euclid(86_400_000_000_000);
@@ -742,8 +742,8 @@ impl Placement {
     }
 }
 
-/// A named point on the bench that a person can be asked to probe
-/// (`operator.request`, design 9.8), and the one bench-owned source that
+/// A named point on the S.A.W. that a person can be asked to probe
+/// (`operator.request`, design 9.8), and the one unit-owned source that
 /// reads it. The node's name, its source and its noise floor are the owner's
 /// signed statement: an agent never writes any of them.
 #[derive(Debug, Clone, PartialEq)]
@@ -783,7 +783,7 @@ pub struct PairConfig {
 /// The whole configuration, validated.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// The bench this configuration is signed for, if the file names one.
+    /// The S.A.W. this configuration is signed for, if the file names one.
     /// A signature counts only on the daemon whose `--unit-id` is this (#497).
     pub unit_id: Option<Ident>,
     /// The configuration's serial: a signature counts only if this is not
@@ -799,9 +799,9 @@ pub struct Config {
     /// 2026: the agent never sets a stimulus function here; the person turns
     /// the meter's dial and the agent reads. A current function puts the
     /// meter's shunt across its probes, and software cannot see where the
-    /// probes are. To be revisited when the bench has a physical press.
+    /// probes are. To be revisited when the S.A.W. has a physical press.
     pub allow_stimulus: bool,
-    /// The bench's voltage limit, exact decimal text in volts.
+    /// The S.A.W.'s voltage limit, exact decimal text in volts.
     pub max_volts: DecimalValue,
     /// The `/sys` root the USB inventory is read under.
     pub usb_sys_root: PathBuf,
@@ -822,13 +822,13 @@ pub struct Config {
     pub digest: [u8; 32],
 }
 
-/// How far past the bench clock's UTC date a `mark_set` or `power_declared`
+/// How far past the unit clock's UTC date a `mark_set` or `power_declared`
 /// date may be, in nanoseconds: one day (#510). The check uses UTC, so an
 /// owner east of it dates a mark with a local date that can be a day ahead.
 pub const DATE_GRACE_NANOS: i64 = 86_400_000_000_000;
 
 impl Config {
-    /// [`Config::check_dates`] for the bench clock at `now_nanos` since the
+    /// [`Config::check_dates`] for the unit clock at `now_nanos` since the
     /// Unix epoch, allowing [`DATE_GRACE_NANOS`] (#510).
     ///
     /// # Errors
@@ -841,7 +841,7 @@ impl Config {
     }
 
     /// Refuses a `mark_set` or `power_declared` date later than `today`, the
-    /// bench clock's date: a statement cannot be dated in the future (#498).
+    /// unit clock's date: a statement cannot be dated in the future (#498).
     /// `parse` is pure and cannot see a clock, so the daemon and the
     /// single-process mode call this with the clock they start on.
     ///
@@ -944,7 +944,7 @@ fn instrument_id(text: &str) -> Result<Ident, ConfigError> {
     }
 }
 
-/// A bench id: the same characters as an instrument id, and not the word
+/// A unit id: the same characters as an instrument id, and not the word
 /// `none`, which the canonical text uses for a missing one.
 fn unit_id(text: &str) -> Result<Ident, ConfigError> {
     let ok = !text.is_empty()
@@ -1424,7 +1424,7 @@ pub fn same_port(a: &std::path::Path, b: &std::path::Path) -> bool {
     (ra.is_some() && ra == rb) || (da.is_some() && da == db)
 }
 
-/// One port, one instrument. A serial tap hears a line the bench does not
+/// One port, one instrument. A serial tap hears a line the S.A.W. does not
 /// own and must never share it with a reader that opens read-write (the
 /// meter) or with another tap, so any two serial instruments naming one
 /// device are refused, whatever name each uses. The host has no
@@ -2352,7 +2352,7 @@ max_skew_ms = 2000
     }
 
     /// #498: `mark_set` is required on every serial port, and a date later
-    /// than the bench clock is refused at load.
+    /// than the unit clock is refused at load.
     #[test]
     fn regression_498_mark_set_is_required_and_not_in_the_future() {
         for (id, kind, extra) in [
@@ -2379,7 +2379,7 @@ max_skew_ms = 2000
         let day = |s: &str| Date::parse(s).unwrap();
         // Both dates are on or before 20 December.
         c.check_dates(day("2026-12-20")).unwrap();
-        // The bench clock says 9 December: the mark of the 10th is in the
+        // The unit clock says 9 December: the mark of the 10th is in the
         // future.
         let m = c.check_dates(day("2026-12-09")).unwrap_err().to_string();
         assert!(
@@ -2416,7 +2416,7 @@ max_skew_ms = 2000
             .unwrap_err()
             .to_string();
         assert!(m.contains("power_declared 2026-12-20"), "{m}");
-        // The bench clock's date comes from UTC nanoseconds.
+        // The unit clock's date comes from UTC nanoseconds.
         assert_eq!(Date::from_unix_nanos(0).to_string(), "1970-01-01");
         assert_eq!(
             Date::from_unix_nanos(1_796_428_800_000_000_000).to_string(),
@@ -2440,7 +2440,7 @@ max_skew_ms = 2000
         assert!(parse(&format!("unit_id = \"bench-1\"\n{CANON_A}")).is_ok());
     }
 
-    /// #497: the bench id and the serial are in the config, optional in the
+    /// #497: the S.A.W. id and the serial are in the config, optional in the
     /// file, and always in the canonical text.
     #[test]
     fn regression_497_bench_id_and_serial_are_in_the_canonical_text() {

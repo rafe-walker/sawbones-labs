@@ -1,5 +1,5 @@
 //! End to end: spawn `sawd --sim`, speak MCP to it over stdio, and
-//! call every tool against the simulated bench.
+//! call every tool against the simulated unit.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};

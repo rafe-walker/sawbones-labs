@@ -14,7 +14,7 @@
 //! What protects it:
 //!
 //! - Before every spend the held file must still be the file at the path,
-//!   with at least one link, so deleting or replacing it while the bench
+//!   with at least one link, so deleting or replacing it while the S.A.W.
 //!   runs stops sending.
 //! - Before every spend the file must also be exactly the bytes this
 //!   process last read or wrote: the same length and the same SHA-256. A
@@ -23,7 +23,7 @@
 //! - At start the sender compares the store with the audit log, which
 //!   records every nonce before it is spent. A store that lacks one the log
 //!   records within the longest approval lifetime was reset or rolled back
-//!   while the bench was stopped, and the sender refuses to start
+//!   while the S.A.W. was stopped, and the sender refuses to start
 //!   ([`NonceStoreError::BehindAuditLog`]) until a person runs
 //!   [`NonceStore::adopt_audit_log`].
 //!
@@ -84,7 +84,7 @@ pub enum NonceStoreError {
     Rewritten,
     /// The audit log records nonces as spent, within the longest approval
     /// lifetime, that the store does not list: the store was reset, emptied
-    /// or rolled back while the bench was stopped (or the bench stopped
+    /// or rolled back while the S.A.W. was stopped (or the S.A.W. stopped
     /// between the audit record and the nonce line). Carries how many are
     /// missing. Nothing is sent until a person runs
     /// [`NonceStore::adopt_audit_log`].
@@ -298,7 +298,7 @@ impl NonceStore {
     }
 
     /// Checks the store against what the audit log records as spent (see
-    /// [`AuditHistory::must_be_spent`]), with `now` from the bench's clock.
+    /// [`AuditHistory::must_be_spent`]), with `now` from the S.A.W.'s clock.
     /// Called by the sender at start.
     pub(crate) fn check_against(
         &self,
@@ -725,7 +725,7 @@ mod tests {
         );
     }
 
-    /// R2-1: while the bench runs, the store must hold exactly the bytes
+    /// R2-1: while the S.A.W. runs, the store must hold exactly the bytes
     /// this process last read or wrote. A truncation, a same-length
     /// rewrite or another writer's line stops every spend.
     #[test]

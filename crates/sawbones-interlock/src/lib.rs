@@ -88,7 +88,7 @@
 //! in retained RAM) and makes its first step an [`Event::Restart`] carrying
 //! the record it read and a fresh nonce from the hardware random number
 //! generator, or `None` if the generator gave none (the heartbeat then stays
-//! not started, so the bench stays off). A restart is never cleaner than the worse of the state passed in
+//! not started, so the S.A.W. stays off). A restart is never cleaner than the worse of the state passed in
 //! and the record: a state with a real fault latched, or an armed one, wins
 //! over a record that says clear. [`State::POWER_ON`] says nothing, so the
 //! record decides.
@@ -153,7 +153,7 @@ pub const REQUEST_TTL_TICKS: Tick = 300;
 pub const OUTPUT_SETTLE_TICKS: Tick = 5;
 
 /// How many ports rail B is gated for. Ports are numbered from 0. A
-/// placeholder until the bench's pod count is fixed.
+/// placeholder until the S.A.W.'s pod count is fixed.
 pub const RAIL_B_PORTS: usize = 4;
 
 /// How many ticks apart heartbeat challenges are issued, and how long the
@@ -239,7 +239,7 @@ pub enum HazardClass {
 /// A port rail B is gated for, numbered from 0. Only ports below
 /// [`RAIL_B_PORTS`] exist; a request for any other is refused with
 /// [`Refusal::UnknownPort`]. The supervisor maps the policy engine's named
-/// port to this number from the bench's wiring.
+/// port to this number from the S.A.W.'s wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Port(pub u8);

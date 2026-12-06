@@ -84,7 +84,7 @@
 //!
 //! Class 2 and 3 also need a connection plan checked by
 //! [`Supervisor::arm`]. The supervisor builds the plan's map itself
-//! (`sawbones_isolation::build_plan`) from the owner's bench config (fixed
+//! (`sawbones_isolation::build_plan`) from the owner's unit config (fixed
 //! wiring, the Mac on its charger or on battery), the terminals each
 //! available module declared ([`Supervisor::declare_terminals`]) and the
 //! connections proposed; a caller cannot pass a map. A module's declaration

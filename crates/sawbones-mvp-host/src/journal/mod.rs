@@ -976,6 +976,9 @@ pub struct Journal {
     stats: OpenStats,
     #[cfg(test)]
     fail_next: Option<FailAt>,
+    /// Appends to let through before `fail_next` applies (tests).
+    #[cfg(test)]
+    fail_skip: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -1541,6 +1544,8 @@ impl Journal {
             stats,
             #[cfg(test)]
             fail_next: None,
+            #[cfg(test)]
+            fail_skip: 0,
         };
         if j.stats.mirror_lagged || mirrored.is_none() {
             j.write_mirror()?;
@@ -1653,7 +1658,14 @@ impl Journal {
 
         self.poisoned = true;
         #[cfg(test)]
-        match self.fail_next {
+        let armed = if self.fail_skip > 0 && self.fail_next.is_some() {
+            self.fail_skip -= 1;
+            None
+        } else {
+            self.fail_next
+        };
+        #[cfg(test)]
+        match armed {
             Some(FailAt::HalfLine) => {
                 self.fail_next = None;
                 let _ = self.file.write_all(&line[..line.len() / 2]);
@@ -1946,6 +1958,13 @@ impl Journal {
 
     #[cfg(test)]
     pub(crate) fn fail_next(&mut self, at: FailAt) {
+        self.fail_next = Some(at);
+    }
+
+    /// Lets `skip` appends through, then fails the next one as `at` does.
+    #[cfg(test)]
+    pub(crate) fn fail_after(&mut self, skip: u32, at: FailAt) {
+        self.fail_skip = skip;
         self.fail_next = Some(at);
     }
 }

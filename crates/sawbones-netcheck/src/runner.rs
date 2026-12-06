@@ -265,7 +265,7 @@ impl ProcessRunner {
     }
 
     /// The conventional Debian and Raspberry Pi OS paths. Whether they match
-    /// the real bench computer is to verify.
+    /// the real unit computer is to verify.
     pub fn with_debian_paths() -> Self {
         Self::new()
             .allow(Program::Ethtool, "/usr/sbin/ethtool")

@@ -1,5 +1,5 @@
 //! The host loop against scripted fake instruments and against the
-//! simulated bench. Every id, serial and value here is synthetic.
+//! simulated unit. Every id, serial and value here is synthetic.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -677,7 +677,7 @@ fn readings_over_the_bench_limit_are_counted() {
     );
 }
 
-// The simulated bench: real readers, simulated meter and trees.
+// The simulated unit: real readers, simulated meter and trees.
 
 fn sim() -> (SimWorld, Host, Collect) {
     let world = SimWorld::new().unwrap();
@@ -892,9 +892,9 @@ fn a_stimulus_change_is_refused_by_default_and_logged() {
             && e.instrument.as_str() == "meter"));
 }
 
-/// Owner's decision of 2 December 2026 (#311): on this bench the agent never
+/// Owner's decision of 2 December 2026 (#311): on this unit the agent never
 /// sets a meter function that applies a stimulus; the person turns the dial
-/// and the agent reads. To be revisited when the bench has a physical press.
+/// and the agent reads. To be revisited when the S.A.W. has a physical press.
 /// This test ties the host's refusal to the driver's own `Function::effect`,
 /// so a function added later cannot slip through by being left off a list.
 #[test]

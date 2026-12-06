@@ -384,7 +384,7 @@ fn a_missed_heartbeat_drops_the_rails_within_the_interlocks_budget() {
 
 // ---- Isolation ------------------------------------------------------------
 
-/// Brings the fake bench up until both modules are available.
+/// Brings the fake unit up until both modules are available.
 fn available_bench() -> Bench {
     let mut b = Bench::new(HazardClass::Class2);
     b.run(3);
@@ -444,7 +444,7 @@ fn the_same_usb_cable_is_allowed_while_the_mac_is_on_battery() {
     let plan = [Connection::new("truck-chassis", "mac")];
     b.s.arm(&plan, &mut b.interlock).unwrap();
     assert!(b.s.armed_plan().is_some());
-    // Plugging the charger in is a bench change: set_bench drops the plan,
+    // Plugging the charger in is a unit change: set_bench drops the plan,
     // and arming again refuses.
     b.s.set_bench(bench_config(MacPower::OnCharger)).unwrap();
     assert!(b.s.armed_plan().is_none());

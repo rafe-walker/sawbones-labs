@@ -437,7 +437,7 @@ pub trait VersionLedger: Send {
 }
 
 /// A version epoch that differs between runs of the host: the system clock
-/// and the process id. The simulated bench's own clock always starts at the
+/// and the process id. The simulated unit's own clock always starts at the
 /// same instant, so it cannot seed one. The daemon does not trust this (a
 /// Pi with no clock battery can repeat it): it uses a persisted boot counter
 /// (`crate::epoch`).

@@ -1,10 +1,10 @@
 //! The node identity: 16 random bytes made on first start and kept on the
-//! bench.
+//! unit.
 //!
 //! It is never derived from a hardware serial or any other property of the
 //! machine (alignment document, section 4h). A state file that cannot be read
 //! or has the wrong size is an error: minting a fresh identity over it would
-//! silently split one bench into two nodes and reset its sequence.
+//! silently split one unit into two nodes and reset its sequence.
 
 use std::fs;
 use std::io::{self, Read};

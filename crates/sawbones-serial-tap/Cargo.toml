@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-serial-tap"
-description = "PROVISIONAL listen-only serial tap for the bench MVP: capture a serial line through a receive-only link into a plain JSON Lines file, then find Modbus RTU and JBD frames in it, score candidate line settings and summarise the traffic. Not yet run against real hardware."
+description = "PROVISIONAL listen-only serial tap for the S.A.W. MVP: capture a serial line through a receive-only link into a plain JSON Lines file, then find Modbus RTU and JBD frames in it, score candidate line settings and summarise the traffic. Not yet run against real hardware."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

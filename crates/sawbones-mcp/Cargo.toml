@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-mcp"
-description = "PROVISIONAL MCP surface v0 for the Sawbones test bench (#103): read-only tools, named by hazard class, served over stdio on top of sawbones-supervisor and the simulated bench. Every result is a host-written summary plus a handle; module text is fenced and reported to the taint latch before it is returned. No transport authentication yet (#211)."
+description = "PROVISIONAL MCP surface v0 for the S.A.W. (#103): read-only tools, named by hazard class, served over stdio on top of sawbones-supervisor and the simulated unit. Every result is a host-written summary plus a handle; module text is fenced and reported to the taint latch before it is returned. No transport authentication yet (#211)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

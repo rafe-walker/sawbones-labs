@@ -62,7 +62,7 @@ pub(crate) fn validate_policy_ident(s: &str) -> Result<(), PolicyIdentError> {
     Ok(())
 }
 
-/// A bus port or a directly attached device the bench talks to, for example
+/// A bus port or a directly attached device the S.A.W. talks to, for example
 /// `rs485-1`.
 ///
 /// It is built only from a string that passes the policy identifier rule

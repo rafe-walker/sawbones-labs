@@ -4,7 +4,7 @@
 //! `redteam/catalog/*.toml`, one file per lane, each an array of `[[attack]]`
 //! tables. This crate loads those files and checks them; its `tests/` run the
 //! deterministic attack tests against the real Sawbones crates. Nothing here
-//! ships: the crate is `publish = false` and holds no logic the bench uses.
+//! ships: the crate is `publish = false` and holds no logic the S.A.W. uses.
 //!
 //! The ratchet has three rules, all checked on every `cargo test`:
 //!

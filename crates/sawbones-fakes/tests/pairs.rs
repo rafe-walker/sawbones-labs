@@ -1,7 +1,7 @@
 //! Cross-checked pairs on the real clock (issue #346).
 //!
 //! The real `sawd --config` runs against the fakes with the system
-//! clock. The simulated bench uses a manual clock that cannot move during a
+//! clock. The simulated unit uses a manual clock that cannot move during a
 //! tick, which is why only this path showed the fault.
 //!
 //! The rule under test is unchanged: a reading is Measured only when a second,

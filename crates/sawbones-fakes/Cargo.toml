@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-fakes"
-description = "TEST ONLY: device fakes for the bench MVP at the operating-system level (pseudo-terminals, fake /sys and /proc trees) with fault injection, so the real sawd --config path runs against misbehaving devices. Not a dependency of any shipping crate."
+description = "TEST ONLY: device fakes for the S.A.W. MVP at the operating-system level (pseudo-terminals, fake /sys and /proc trees) with fault injection, so the real sawd --config path runs against misbehaving devices. Not a dependency of any shipping crate."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -3,7 +3,7 @@
 //! **This crate is provisional. The Sawbones design is still under review, and
 //! every type here may change or be replaced without notice.**
 //!
-//! The wire protocol between the bench supervisor (the host, a Raspberry Pi)
+//! The wire protocol between the S.A.W. supervisor (the host, a Raspberry Pi)
 //! and its hardware modules (RP2350 microcontrollers), #98. The same types
 //! compile into the supervisor and into module firmware, so the two cannot
 //! drift. It reads no clock, allocates nothing and is `no_std`.

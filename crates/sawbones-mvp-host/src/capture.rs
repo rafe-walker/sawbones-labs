@@ -34,7 +34,7 @@
 //!   means the first holding sample.
 //! - `within_ms` must be at least the source's period plus its latency or the
 //!   start is refused (`within_too_short`). **Lead's reading, open to veto:**
-//!   it is the longest the bench may take to act on a condition once it holds,
+//!   it is the longest the S.A.W. may take to act on a condition once it holds,
 //!   so it is checked at plan time and shown there; it does not time the
 //!   capture out.
 //! - A `mark_when` fires once when its hold completes, and again only after it
@@ -47,7 +47,7 @@
 //!   `changed_at_panel` and `instrument_lost` (the word for a plain end is the
 //!   suggested `completed`). What was captured before an end is kept; nothing
 //!   after is mixed in.
-//! - Job ids are `job-N`, never reused. The number comes from the bench-wide
+//! - Job ids are `job-N`, never reused. The number comes from the S.A.W.-wide
 //!   allocator that `operator.request` shares, passed to [`JobStore::start`];
 //!   this module keeps no counter. **Jobs live in memory: a restart forgets
 //!   them** (journaling the counter and the records is a follow-up, like holds
@@ -162,7 +162,7 @@ pub struct Cond {
     pub cmp: Cmp,
     /// The threshold, a design decimal.
     pub value: String,
-    /// The longest the bench may take to act, in milliseconds.
+    /// The longest the S.A.W. may take to act, in milliseconds.
     pub within_ms: u64,
     /// How long it must hold, in milliseconds.
     pub hold_ms: u64,
@@ -186,7 +186,7 @@ pub struct Spec {
     pub conds: Vec<Cond>,
 }
 
-/// What [`parse`] needs to know about the bench. The caller answers from the
+/// What [`parse`] needs to know about the S.A.W. The caller answers from the
 /// instrument inventory (a driver's manifest and the configuration), so this
 /// module names no reader and no driver.
 pub trait Catalog {
@@ -194,7 +194,7 @@ pub trait Catalog {
     /// on-board log is a later step (it needs the instrument's own log
     /// commands), so a catalog may say no.
     fn mode_available(&self, target: &str, mode: Mode) -> bool;
-    /// Whether `source` is a bench-owned, numeric source of instrument
+    /// Whether `source` is a unit-owned, numeric source of instrument
     /// `target`. A source on a listen-only port, or a text channel, is not.
     fn owns_numeric(&self, target: &str, source: &str) -> bool;
     /// The source's period in milliseconds, if the source exists.
@@ -358,7 +358,7 @@ pub fn parse_for(
     parse(&Value::Object(all), cat)
 }
 
-/// Reads the arguments of `capture.start` against the bench.
+/// Reads the arguments of `capture.start` against the S.A.W.
 ///
 /// # Errors
 ///
@@ -951,7 +951,7 @@ pub enum ActError {
     NotRunning,
 }
 
-/// The daemon's jobs. A job's number comes from the bench-wide `job-N`
+/// The daemon's jobs. A job's number comes from the S.A.W.-wide `job-N`
 /// allocator (shared with `operator.request`), which never reuses one; the
 /// store only refuses a number it already holds.
 #[derive(Debug, Default)]
@@ -1131,7 +1131,7 @@ impl JobStore {
 /// on it, added to a source's period for the least `within_ms`.
 pub const LATENCY_MS: u64 = 250;
 
-/// The bench's slots as a [`Catalog`]. It reads what the host observes, the
+/// The S.A.W.'s slots as a [`Catalog`]. It reads what the host observes, the
 /// same view `read` and `wait_for` use, so a driver-backed instrument (which
 /// reaches the host through the `Instrument` trait) needs nothing here.
 #[derive(Debug, Clone, Copy)]
@@ -1160,7 +1160,7 @@ impl Catalog for HostCatalog<'_> {
         let Some(slot) = self.0.slot(instrument) else {
             return false;
         };
-        // A tap serves counters, not measurements of the bench.
+        // A tap serves counters, not measurements of the S.A.W.
         if slot.config().kind == Kind::SerialTap {
             return false;
         }

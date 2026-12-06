@@ -1,10 +1,10 @@
-//! The bench's change log, for `orient`'s cursor (design 7.1) and for any
+//! The S.A.W.'s change log, for `orient`'s cursor (design 7.1) and for any
 //! tool that waits for a change (`wait_for`).
 //!
 //! The log is fed from one place only: [`crate::tools::Bench::observe`], the
 //! host's own look at every subject after a tick. It records a subject when
 //! its content digest differs from the one the log last saw for it. So it is
-//! bench-wide (never per principal), and **a read never moves it**: what one
+//! unit-wide (never per principal), and **a read never moves it**: what one
 //! caller does cannot change what another is told has changed.
 //!
 //! A cursor is `c-<8 hex of the version epoch>-<seq>`: the epoch says which

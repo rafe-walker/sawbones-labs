@@ -115,6 +115,18 @@ impl<L: Link> MeterReader for Xdm1241<L> {
         }
         report.function.map(Function::effect)
     }
+
+    fn on_current_function(&self) -> Option<bool> {
+        let report = self.last_poll();
+        if report.primary == ChannelStatus::FunctionChanged
+            || report.primary == ChannelStatus::NotRead
+        {
+            return None;
+        }
+        report
+            .function
+            .map(|f| matches!(f, Function::CurrDc | Function::CurrAc))
+    }
 }
 
 /// The driver-backed meter answers the dial question from the function the
@@ -150,6 +162,10 @@ impl MeterReader for RemoteInstrument {
             SwapError::Start(why) => SwapFailure::StartFailed(why),
             SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
         })
+    }
+
+    fn on_current_function(&self) -> Option<bool> {
+        RemoteInstrument::on_current_function(self)
     }
 }
 

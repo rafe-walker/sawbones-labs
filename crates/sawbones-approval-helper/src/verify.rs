@@ -5,7 +5,7 @@
 //! the signature. The statement is **rebuilt here** from the daemon's request
 //! and the counter, and the signature is checked over those bytes, in the
 //! namespace of the request's own kind. So an approval for one request, kind
-//! or bench cannot be taken for another.
+//! or unit cannot be taken for another.
 
 use crate::counter::{Ledger, LedgerError};
 use crate::kind::Kind;
@@ -196,8 +196,8 @@ pub struct SshKeygenCheck {
 impl SshKeygenCheck {
     /// `program` is the absolute path of `ssh-keygen`; `allowed_signers` the
     /// file; `key_types` the types it may hold ([`SECURITY_KEY_TYPES`] on a
-    /// real bench). The file's shape is checked on every call; making the
-    /// file unwritable by the bench process is the host's bring-up (see
+    /// real unit). The file's shape is checked on every call; making the
+    /// file unwritable by the unit process is the host's bring-up (see
     /// `docs/serial-send.md`).
     #[must_use]
     pub fn new(

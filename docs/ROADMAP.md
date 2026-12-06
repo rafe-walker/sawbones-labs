@@ -7,7 +7,7 @@ There are no dates. Order comes from what each stage needs first. Live progress 
 - **P0** is everything that can be built and proved without hardware: software, firmware logic, and the blueprints, tested in simulation.
 - **P1, Prove the Interlock on the bench,** is only the hardware needed to prove the safety design on a bench. Nothing is built for the field in P1.
 - **Funding and credits** comes after P1, once there is bench evidence to show. It does not start before P1 exits.
-- **P2, Make it mobile,** is everything else from the old Bench Core and the later phases: the pack, the modules and field use.
+- **P2, Make it mobile,** is everything else from the old S.A.W. Core and the later phases: the pack, the modules and field use.
 - **P3 and later** are named at the end and are not broken down yet.
 
 Decision of 26 November 2026 ([DECISIONS.md](DECISIONS.md)): the first hardware shrinks again, to the bench proof of the Interlock. Less money is at risk before the safety design is proved, and the hardware data (and so the research paper) arrives sooner.
@@ -76,9 +76,9 @@ flowchart LR
 Read it as: an arrow means "has to be done first". Three things follow from the shape.
 
 - The software stages (P0.2 to P0.5) and the blueprint stages (P0.6, P0.7) run side by side.
-- The brain and the build tools (P1.1, P1.2) need only the checked parts list and the simulated bench, so real hardware can start well before P0 ends.
+- The brain and the build tools (P1.1, P1.2) need only the checked parts list and the simulated S.A.W., so real hardware can start well before P0 ends.
 - The trust root (P1.3) waits for the safety core and the simulated circuits. Nothing that can energise a rail is built before its rules and its circuit are tested.
-- The pack (P2.1) is not built until the bench has proved the Interlock (P1.6). The funding stage also waits for P1.6, and runs beside P2.1 rather than blocking P2 modules that need no new money.
+- The pack (P2.1) is not built until the S.A.W. has proved the Interlock (P1.6). The funding stage also waits for P1.6, and runs beside P2.1 rather than blocking P2 modules that need no new money.
 
 ## Stages
 
@@ -86,9 +86,9 @@ Read it as: an arrow means "has to be done first". Three things follow from the 
 | --- | --- | --- | --- |
 | **P0.1 Foundations** | The repo builds and tests itself, real inverter data flows in read-only, and the parts list is checked part against part. | #151 | Nothing |
 | **P0.2 Safety core** | The rules that decide whether anything may be energised, written and tested before any hardware exists. | #152 | P0.1 |
-| **P0.3 Simulated bench** | A whole bench that runs with no hardware: the supervisor, the module protocol, the plugin host with sandboxed plugins, pretend modules, and firmware logic tested on an ordinary computer. | #153 | P0.2 |
-| **P0.4 Agent surface** | Claude drives the simulated bench the same way it will drive the real one. | #154 | P0.3 |
-| **P0.5 Evidence and memory** | Everything the bench does is recorded, checkable afterwards and remembered, with trust tiers the store computes itself and a first look that carries meaning. | #155 | P0.3 |
+| **P0.3 Simulated S.A.W.** | A whole S.A.W. that runs with no hardware: the supervisor, the module protocol, the plugin host with sandboxed plugins, pretend modules, and firmware logic tested on an ordinary computer. | #153 | P0.2 |
+| **P0.4 Agent surface** | Claude drives the simulated S.A.W. the same way it will drive the real one. | #154 | P0.3 |
+| **P0.5 Evidence and memory** | Everything the S.A.W. does is recorded, checkable afterwards and remembered, with trust tiers the store computes itself and a first look that carries meaning. | #155 | P0.3 |
 | **P0.6 Blueprint: electrical** | The wiring, designed and tested in software before any is laid out. | #156 | P0.1 |
 | **P0.7 Blueprint: physical and radio** | The case, the cooling and the radio side, designed and tested in software. | #157 | P0.6 |
 | **P0.8 P0 exit** | One pack of blueprints, and the design document rewritten to match it. | #158 | P0.2, P0.3, P0.4, P0.5, P0.6, P0.7 |
@@ -142,9 +142,9 @@ The rules that decide whether anything may be energised, written and tested befo
 
 - #137: do approvals follow the hazard class?
 
-### P0.3 Simulated bench
+### P0.3 Simulated S.A.W.
 
-A whole bench that runs with no hardware: the supervisor, the module protocol, the plugin host with sandboxed plugins, pretend modules, and firmware logic tested on an ordinary computer.
+A whole S.A.W. that runs with no hardware: the supervisor, the module protocol, the plugin host with sandboxed plugins, pretend modules, and firmware logic tested on an ordinary computer.
 
 **Work:** #98, #99, #100, #114, #132, #173, #174, #175, #176, #177
 
@@ -162,13 +162,13 @@ A whole bench that runs with no hardware: the supervisor, the module protocol, t
 
 ### P0.4 Agent surface
 
-Claude drives the simulated bench the same way it will drive the real one.
+Claude drives the simulated S.A.W. the same way it will drive the real one.
 
 **Work:** #103, #104, #112, #115, #250 (field toolkit: Kali and open-source tools per module, how they run and how the agent uses them), #253 (sandboxed tool launcher), #254 (parser sandbox), #255 (adapter manifest admission and hash pinning), #256 (scope enforcement for capabilities), #257 (effect contracts and passive proof), #258 (first adapters, in order), #259 (CAN guard), #260 (Modbus/TCP guard), #261 (bus collision handling), #262 (licence and SBOM checks), #263 (Pi 5 resource budget), #264 (compiled capability vocabulary)
 
 **Check-in (#154). You will see:**
 
-- Claude on your Mac reads the simulated bench.
+- Claude on your Mac reads the simulated S.A.W.
 - A hazardous action is refused without the panel press.
 - An experiment plan runs offline and reports back.
 - All three connection modes shown: online, plan, recorder.
@@ -179,7 +179,7 @@ Claude drives the simulated bench the same way it will drive the real one.
 
 ### P0.5 Evidence and memory
 
-Everything the bench does is recorded, checkable afterwards and remembered, with trust tiers the store computes itself and a first look that carries meaning.
+Everything the S.A.W. does is recorded, checkable afterwards and remembered, with trust tiers the store computes itself and a first look that carries meaning.
 
 **Work:** #106, #107, #108, #109, #113, #178, #179, #180
 
@@ -363,7 +363,7 @@ The six exit tests are run and recorded, and the evidence is written into the st
 
 - Six exit tests, each with a recording or capture.
 - The HWS 0.1 rows updated from that evidence.
-- The site technical report updated with the bench data.
+- The site technical report updated with the S.A.W. data.
 
 **You decide:**
 
@@ -389,7 +389,7 @@ The site technical report is published now. The arXiv or formal submission waits
 
 ## P2: Make it mobile
 
-Everything else from the old Bench Core and the later phases. P2 parts sit on their own list, since P1 does not need them. The home-built DC meter is here, since P1 does not need it: the voltage reference and the handheld meter cover P1 calibration.
+Everything else from the old S.A.W. Core and the later phases. P2 parts sit on their own list, since P1 does not need them. The home-built DC meter is here, since P1 does not need it: the voltage reference and the handheld meter cover P1 calibration.
 
 ### P2.1 The pack
 
@@ -399,7 +399,7 @@ The S.A.W. pack: case, battery, BMS, cooling (aluminium heatsink and a temperatu
 
 **Check-in (#282). You will see:**
 
-- The proved bench runs from the battery inside the case.
+- The proved S.A.W. runs from the battery inside the case.
 - Heat stays inside the budget with the fan switched by temperature.
 - Status lights and the speaker report the Interlock state.
 
@@ -460,7 +460,7 @@ One real question about the EG4 answered end to end, read-only.
 
 ### P2.5 More modules and field use
 
-Modules and use outside the bench: the K-line vehicle pod, the mic array, radio modules (including #5, the Bluetooth dongle question), field use, LoRa later, the T.A.B.L.E. overhead camera and toolkit hardware.
+Modules and use outside the S.A.W.: the K-line vehicle pod, the mic array, radio modules (including #5, the Bluetooth dongle question), field use, LoRa later, the T.A.B.L.E. overhead camera and toolkit hardware.
 
 **Work:** #283
 

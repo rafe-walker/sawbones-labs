@@ -3,14 +3,14 @@
 **Status: design document, written 2 December 2026. Nothing in it is decided unless a line names its source.** Every idea of ours is marked **proposal**. Settled things name where they were settled: a Sawbones entry in [DECISIONS.md](DECISIONS.md), or a FlynnOS decision id such as D-090. FlynnOS's design repository is private, so FlynnOS decision ids here are pointers only, and every FlynnOS point is a short summary in our own words. The owner alone decides.
 
 > **Decided since this was written (2 December 2026, the owner's answers).**
-> - **Question 3 is YES:** the S.A.W. writes its readings in the export format from section 5 from day one, kept on the bench until FlynnOS collects them. The format stays a proposal in detail (field list, codes); the decision is to write it now.
+> - **Question 3 is YES:** the S.A.W. writes its readings in the export format from section 5 from day one, kept on the S.A.W. until FlynnOS collects them. The format stays a proposal in detail (field list, codes); the decision is to write it now.
 > - **Questions 1, 2, 4 and 5 are still open.**
-> - **Serial sending (a related decision, 2 December):** serial ports are general-purpose, and sending needs a forced approval for each exact message, reusing FlynnOS's fingerprint approval approach. The inverter and battery ports stay listen-only. This changes the section 4g text below that says the bench MVP has no approvals: for serial sending, it now has one, and the approval path is a host job, not built yet.
+> - **Serial sending (a related decision, 2 December):** serial ports are general-purpose, and sending needs a forced approval for each exact message, reusing FlynnOS's fingerprint approval approach. The inverter and battery ports stay listen-only. This changes the section 4g text below that says the S.A.W. MVP has no approvals: for serial sending, it now has one, and the approval path is a host job, not built yet.
 > - **Rank 1 in section 6 is done:** the clock states its time source.
-> - **The bench host is `crates/sawbones-mvp-host`.** (`crates/sawbones-perf` is the benchmark crate, not the host.)
+> - **The S.A.W. host is `crates/sawbones-mvp-host`.** (`crates/sawbones-perf` is the benchmark crate, not the host.)
 > - **Example identifiers** in section 5 now use the reader vocabulary (`xdm1241/primary`, `volt_dc`; see [saw-mvp-conventions.md](saw-mvp-conventions.md)).
 
-**Who this is for.** Every later agent working on the S.A.W. reads this before touching readings, time, storage, approvals or anything that leaves the bench. Section 8 holds the questions for the owner.
+**Who this is for.** Every later agent working on the S.A.W. reads this before touching readings, time, storage, approvals or anything that leaves the S.A.W. Section 8 holds the questions for the owner.
 
 **Scope rule (FlynnOS D-073).** FlynnOS keeps S.A.W.-specific work out of its own repositories for now. Designing the two to work together is allowed. So every change proposed here lands in `sawbones-labs`, and nothing here asks for work in a FlynnOS repository.
 
@@ -22,10 +22,10 @@ FlynnOS is the house. It runs on one small always-on box at home (ARCADE, a Rasp
 
 | Sawbones part | What it is today | FlynnOS counterpart | Relationship | Source |
 | --- | --- | --- | --- | --- |
-| S.A.W. (the pack, and today the bench MVP) | The portable bench; for now a read-only bench on a spare CM4 | A data source behind one connector (LIGHT CYCLE); in the field, a node with an offline outbox (RUNNER) | Feeds | FlynnOS layer model (D-028); outbox and single writer (D-019 item 30); placement is a **proposal** |
+| S.A.W. (the pack, and today the S.A.W. MVP) | The portable tool; for now a read-only unit on a spare CM4 | A data source behind one connector (LIGHT CYCLE); in the field, a node with an offline outbox (RUNNER) | Feeds | FlynnOS layer model (D-028); outbox and single writer (D-019 item 30); placement is a **proposal** |
 | T.A.B.L.E. | The fixed Maker's bench at home | None. It is a place on the home network | Independent | Sawbones DECISIONS, 26 November |
 | C.O.R.T.E.X. | The single Rust supervisor; the only thing that powers, identifies and reads instruments | None inside FlynnOS. TRON is FlynnOS's only writer, for its own ledger only | Independent: each is the single writer of its own world | Sawbones project document; D-019 item 30 |
-| T.R.I.A.G.E. | The S.A.W.'s MCP server (v0: stdio, simulated bench, read tools only) | FlynnOS's MCP surface (planned for stage 7, after App Safety) | Independent: two servers, one client may use both | `crates/sawbones-mcp`; D-022 |
+| T.R.I.A.G.E. | The S.A.W.'s MCP server (v0: stdio, simulated S.A.W., read tools only) | FlynnOS's MCP surface (planned for stage 7, after App Safety) | Independent: two servers, one client may use both | `crates/sawbones-mcp`; D-022 |
 | C.H.A.R.T. | The planned equipment knowledge store (not built; #138 open) | The one knowledge store, a core module (SECTOR), planned for stage 8 | **Replaced by**, on FlynnOS's side: one store, Sawbones joins later as a module or reaches it through MCP tools (D-021). Sawbones has not decided this yet | D-021; ROADMAP P0.5 |
 | N.E.R.V.E. | The module protocol between the brain and its built modules | None | Independent | Sawbones DECISIONS, 26 November |
 | S.C.R.U.B. | The taint latch: outside bytes stop commands until a person re-arms | The "outside" stamp: outside data can never make an agent act (rule P5, App Safety idea AS-1) | Same idea, different mechanism | Sawbones DECISIONS, 26 November; FlynnOS rules P5 |
@@ -34,7 +34,7 @@ FlynnOS is the house. It runs on one small always-on box at home (ARCADE, a Rasp
 | Trust tiers (5) | Measured, operator-attested, documented, agent-inferred, unverified | Provenance labels (5), stamped by the kernel, lowest wins | Mapped, not the same (section 4a) | `Trust` in `reading.rs`; D-068, D-090 |
 | Hazard classes (0 to 4) | Observe, touch-safe, bounded, hazardous, not offered | Action classes for agent actions (App Safety idea AS-2) | Parallel. FlynnOS's side is parked, not decided | Sawbones project document; FlynnOS App Safety is parked |
 | Plugins | Sandboxed Wasm plugins under a host in the S.A.W. | Plugins (ISOs): signed cartridges, own plugins built native in CI, an interpreter for network, private-read or outside-author plugins | Independent: same principle, different runtime | ROADMAP P0.3; D-028, D-030, D-082 |
-| Bench MVP instruments | XDM1241 meter, KM003C power meter, sysfs sensors, serial taps | None | Feed through the S.A.W. | [saw-mvp-parts.md](saw-mvp-parts.md) |
+| S.A.W. MVP instruments | XDM1241 meter, KM003C power meter, sysfs sensors, serial taps | None | Feed through the S.A.W. | [saw-mvp-parts.md](saw-mvp-parts.md) |
 | PiKVM field module | A whole PiKVM V4 Mini in the pack: screen read, and actions behind approvals | A planned PiKVM connector (LIGHT CYCLE, stage 10), with physical actions behind App Safety | Overlapping, independent: two plans for the same kind of device | Sawbones DECISIONS, 2 December; D-022 |
 
 ## 3. Where the S.A.W. plugs in
@@ -44,17 +44,17 @@ Three paths, all **proposals**. None needs FlynnOS work now.
 | Path | How it works | Why |
 | --- | --- | --- |
 | A. Connector | A FlynnOS LIGHT CYCLE process on ARCADE pulls the S.A.W.'s exported observations over the home network and hands them to TRON as noisy-lane entries. | Connectors are separate processes that only hand things over (D-028). The S.A.W. never writes FlynnOS storage. |
-| B. MCP | Claude talks to T.R.I.A.G.E. for live bench work and to FlynnOS's MCP surface for tickets and knowledge. Neither server calls the other. | Keeps the two write paths apart. FlynnOS's MCP surface reads through its read-only query API (BEAM) and writes only through TRON. |
+| B. MCP | Claude talks to T.R.I.A.G.E. for live work on the S.A.W. and to FlynnOS's MCP surface for tickets and knowledge. Neither server calls the other. | Keeps the two write paths apart. FlynnOS's MCP surface reads through its read-only query API (BEAM) and writes only through TRON. |
 | C. Offline outbox | Away from home, the S.A.W. keeps every export entry in its own append-only outbox. Back home, path A collects the outbox; replays are harmless because each entry carries an idempotency key. | FlynnOS devices already queue commands this way and ARCADE accepts or rejects each one (D-019 item 30). |
 
 What exists on each side, by FlynnOS stage (stages from D-022; stages 7 to 12 are still fluid there):
 
 | When | FlynnOS side | S.A.W. side | What the S.A.W. can do |
 | --- | --- | --- | --- |
-| Now (FlynnOS stage 1, the Build Gate, nearly complete) | Gate tooling only. No kernel, no ledger, no connectors, no MCP surface. | Reading and instrument contracts; T.R.I.A.G.E. v0 on a simulated bench; readers being written; no store, no outbox, no export. | Work alone. Write the export envelope (section 5) to a local outbox, so the data is in the right shape before anyone can take it. |
+| Now (FlynnOS stage 1, the Build Gate, nearly complete) | Gate tooling only. No kernel, no ledger, no connectors, no MCP surface. | Reading and instrument contracts; T.R.I.A.G.E. v0 on a simulated S.A.W.; readers being written; no store, no outbox, no export. | Work alone. Write the export envelope (section 5) to a local outbox, so the data is in the right shape before anyone can take it. |
 | FlynnOS stages 3 to 5 (ledger, rules, home box) | The ledger format and ARCADE exist. | Same. | Nothing new. The export format can be tested against FlynnOS's public twin approach on free arm64 runners, since both boxes are CM4-class aarch64. |
 | App Safety (a hard stop before stage 7) | Decides action classes, approvals at runtime, node authentication. | Interlock and hazard classes exist in design. | Sections 4g and 4h get their real answers here. |
-| Stage 7 (tickets, MCP surface, Mac outbox) | MCP surface, RUNNER outbox. | T.R.I.A.G.E. on the real bench. | Path B: Claude uses both. Bench work can be tracked as FlynnOS tickets. |
+| Stage 7 (tickets, MCP surface, Mac outbox) | MCP surface, RUNNER outbox. | T.R.I.A.G.E. on the real S.A.W. | Path B: Claude uses both. Work on the S.A.W. can be tracked as FlynnOS tickets. |
 | Stage 8 (knowledge store) | The one store. | C.H.A.R.T. decision due (#138). | Equipment facts go into FlynnOS's store, if the owner agrees (question 2). |
 | Stage 10 (connectors) | LIGHT CYCLES. | Export outbox. | Path A: observations arrive at ARCADE. |
 | Stage 11 (field link) | ESP32 and LoRa outbox transport. | Remote mode over LoRa is a S.A.W. idea too. | Path C over radio. One radio protocol, not two, is a **proposal** for that time. |
@@ -79,14 +79,14 @@ What exists on each side, by FlynnOS stage (stages from D-022; stages 7 to 12 ar
 | Agent-inferred | outside | Nothing: the S.A.W. sends observations, not agent conclusions | `tier = 1` |
 | Unverified | outside | Nothing | `tier = 0` |
 
-Inside the S.A.W. nothing changes: its own tier still decides what may justify an action on the bench (Interlock, later).
+Inside the S.A.W. nothing changes: its own tier still decides what may justify an action on the S.A.W. (Interlock, later).
 
 ### b. Who writes
 
 | | |
 | --- | --- |
 | FlynnOS decided | One writer: ARCADE's kernel alone appends to the ledger. Devices and connectors send; they never write (D-019 item 30, D-028). |
-| Sawbones does today | C.O.R.T.E.X. is the single writer for the bench. Readers return observations; only host code builds a `Reading`. |
+| Sawbones does today | C.O.R.T.E.X. is the single writer for the S.A.W. Readers return observations; only host code builds a `Reading`. |
 | The gap | None in principle. The two single writers must stay separate. |
 | Proposal | The S.A.W. only **sends** (its outbox). It never opens, writes or holds credentials for FlynnOS storage. FlynnOS decides what to accept, and a refusal is a normal answer the S.A.W. logs, not an error to retry forever. |
 
@@ -97,7 +97,7 @@ Inside the S.A.W. nothing changes: its own tier still decides what may justify a
 | FlynnOS decided | One knowledge store. Sawbones joins it later as a module or uses it through MCP tools, with no second store (D-021). It is planned for stage 8. |
 | Sawbones does today | C.H.A.R.T. is designed as its own per-node hash chain plus a file folder, with an MCP tool set (project document). It is not built. Whether it starts as a bare chain is open (#138). |
 | The gap | Two designs for the same job. If both get built, the owner's equipment knowledge splits in two. |
-| Proposal | The bench MVP builds **no** knowledge store. It keeps only (1) the outbox of export entries and (2) the raw local capture files it needs to debug its readers, both on the bench. Manuals, register maps, quirks, case files and attested facts wait for the owner's answer on question 2. If he says yes, C.H.A.R.T.'s good ideas (decimal strings, chain-position order, re-checkable facts, contested values) are offered to FlynnOS's store design as input, not built twice. |
+| Proposal | The S.A.W. MVP builds **no** knowledge store. It keeps only (1) the outbox of export entries and (2) the raw local capture files it needs to debug its readers, both on the S.A.W. Manuals, register maps, quirks, case files and attested facts wait for the owner's answer on question 2. If he says yes, C.H.A.R.T.'s good ideas (decimal strings, chain-position order, re-checkable facts, contested values) are offered to FlynnOS's store design as input, not built twice. |
 
 ### d. Record size and the noisy-readings lane
 
@@ -106,14 +106,14 @@ Inside the S.A.W. nothing changes: its own tier still decides what may justify a
 | FlynnOS decided | Every record is as small as it can be while still doing its job (R8, D-021). Sensor readings go to a separate lane that can be thinned; the forever log keeps only each closed segment's hash (D-070). |
 | Sawbones does today | `Reading::canonical_json` carries the full provenance: endpoint, topic and up to 256 bytes of raw payload. A typical reading is several hundred bytes. |
 | The gap | Too big, and it carries operator configuration and outside text that FlynnOS has no use for. |
-| Proposal | The export envelope (section 5) is about 85 bytes for a typical reading and at most 263. The full `Reading` stays on the bench. Polling rate matters more than size: ten channels once a second is about 70 MB a day even at 85 bytes. So the exporter sends on change, plus a heartbeat entry at a set interval. The exact rule is a **proposal** for the exporter's design. |
+| Proposal | The export envelope (section 5) is about 85 bytes for a typical reading and at most 263. The full `Reading` stays on the S.A.W. Polling rate matters more than size: ten channels once a second is about 70 MB a day even at 85 bytes. So the exporter sends on change, plus a heartbeat entry at a set interval. The exact rule is a **proposal** for the exporter's design. |
 
 ### e. Time
 
 | | |
 | --- | --- |
 | FlynnOS decided | The kernel never reads a clock. The caller passes a time and says where it came from. Record time never goes backwards: if a new time is earlier, the kernel uses the last time and flags it. The sequence number, not the time, is the order (D-013, D-071). |
-| Sawbones does today | Time is injected through the `Clock` trait. Times are nanoseconds since 1970 (`UtcNanos`). Each observation says how far its time can be trusted (`TimestampQuality`). C.H.A.R.T.'s rule is "order by chain position, not by clock". The CM4 carrier has a real-time clock; the bench has no GNSS. |
+| Sawbones does today | Time is injected through the `Clock` trait. Times are nanoseconds since 1970 (`UtcNanos`). Each observation says how far its time can be trusted (`TimestampQuality`). C.H.A.R.T.'s rule is "order by chain position, not by clock". The CM4 carrier has a real-time clock; the S.A.W. has no GNSS. |
 | The gap | A `Clock` does not say what it is (RTC, network time, GNSS). Nothing stops an exported time going backwards when the clock is stepped. |
 | Proposal | Add a stated time source to the `Clock` trait, as a method with a default of "unknown", so existing readers do not break. The exporter keeps its own per-node sequence as the order, never lowers the exported receive time below the last one, and sets a flag when it had to hold it. FlynnOS's own clamp still applies on arrival. |
 
@@ -131,9 +131,9 @@ Inside the S.A.W. nothing changes: its own tier still decides what may justify a
 | | |
 | --- | --- |
 | FlynnOS decided | One approval format for every kind of yes (D-067). Runtime approvals for actions belong to App Safety, which is parked and is a hard stop before stage 7 (D-022). The approval format uses P-256 keys. FlynnOS agents may keep interfaces compatible with the S.A.W., and build nothing S.A.W.-specific for now (D-073). |
-| Sawbones does today | Hazard classes 0 to 4. Interlock enforces physical effects on its own chip. Approvals use Ed25519 keys (`sawbones-approvals`). The bench MVP switches nothing on the thing under test; on 2 December the owner added approval for serial sending only (each exact message, by fingerprint). Apart from that it has no approvals. Its PiKVM field module plan lists typing, clicks, power and virtual drives as "with approval". |
-| The gap | Two approval systems with different keys and formats. And the bench MVP's PiKVM lines need approvals that do not exist on the bench MVP. (The serial-sending approval of 2 December is one narrow case and is not built yet.) |
-| Proposal | (1) The bench MVP uses the PiKVM to read the screen only; no keyboard, mouse, power or drive action until an approval path exists (question 4). (2) The S.A.W.'s hazard classes stay Sawbones' own; how they map to FlynnOS action classes waits for App Safety. (3) FlynnOS never drives a S.A.W. action through readings: a FlynnOS label-outside fact cannot justify a bench action, and the Interlock never trusts FlynnOS. (4) If the two approval systems ever meet, the S.A.W. adds P-256 verification rather than FlynnOS adding Ed25519, because FlynnOS has settled on one hash and one key type for everything (D-072, D-067). |
+| Sawbones does today | Hazard classes 0 to 4. Interlock enforces physical effects on its own chip. Approvals use Ed25519 keys (`sawbones-approvals`). The S.A.W. MVP switches nothing on the thing under test; on 2 December the owner added approval for serial sending only (each exact message, by fingerprint). Apart from that it has no approvals. Its PiKVM field module plan lists typing, clicks, power and virtual drives as "with approval". |
+| The gap | Two approval systems with different keys and formats. And the S.A.W. MVP's PiKVM lines need approvals that do not exist on the S.A.W. MVP. (The serial-sending approval of 2 December is one narrow case and is not built yet.) |
+| Proposal | (1) The S.A.W. MVP uses the PiKVM to read the screen only; no keyboard, mouse, power or drive action until an approval path exists (question 4). (2) The S.A.W.'s hazard classes stay Sawbones' own; how they map to FlynnOS action classes waits for App Safety. (3) FlynnOS never drives a S.A.W. action through readings: a FlynnOS label-outside fact cannot justify a S.A.W. action, and the Interlock never trusts FlynnOS. (4) If the two approval systems ever meet, the S.A.W. adds P-256 verification rather than FlynnOS adding Ed25519, because FlynnOS has settled on one hash and one key type for everything (D-072, D-067). |
 
 ### h. Identity, idempotency and replay
 
@@ -142,7 +142,7 @@ Inside the S.A.W. nothing changes: its own tier still decides what may justify a
 | FlynnOS decided | Each device outbox entry carries an idempotency key made on the device and the version it was based on. On reconnect ARCADE judges each entry in order against its state at that moment, and accepts or refuses with a reason (D-019 item 30). Node authentication and replay protection belong to App Safety. |
 | Sawbones does today | `source_id` is `<instrument_id>/<channel>`. `Identity` holds the device's model, serial and firmware as `WorldText`. There is no node id, no sequence and no key. |
 | The gap | Without a node id and a sequence, a replayed outbox cannot be de-duplicated, and a gap cannot be seen. Device serials are private and must not become the identity. |
-| Proposal | A random 16-byte node id made on first start and kept on the bench, never taken from a hardware serial. A per-node sequence that is gap-free and never reused. The idempotency key is the SHA-256 of a tag, the node id and the sequence (section 5), so replaying the same outbox gives the same keys. A receiver that sees a known key with different content refuses it and raises an alarm. Signing entries waits for App Safety. |
+| Proposal | A random 16-byte node id made on first start and kept on the S.A.W., never taken from a hardware serial. A per-node sequence that is gap-free and never reused. The idempotency key is the SHA-256 of a tag, the node id and the sequence (section 5), so replaying the same outbox gives the same keys. A receiver that sees a known key with different content refuses it and raises an alarm. Signing entries waits for App Safety. |
 
 ### i. Privacy
 
@@ -151,7 +151,7 @@ Inside the S.A.W. nothing changes: its own tier still decides what may justify a
 | FlynnOS decided | The public repos hold code and tests only. A public privacy gate scans every push (VINs, card numbers, coordinates, phone numbers, emails, public IP addresses, image location data, known key formats, plus a private identifier list that never leaves the owner's machine). Fixtures are synthetic but shaped like real data (R1, P14, D-093). Public requirement text names no amounts, places, makes or people (D-076). |
 | Sawbones does today | A written rule: nothing private in the repo, fixtures synthetic and labelled so. No privacy scanner runs in Sawbones CI. Sawbones docs name makes and prices freely, which is fine for Sawbones. |
 | The gap | Arrival day (8 to 12 December) brings real captures: `*IDN?` replies with serial numbers, hwmon paths, network names. Only a written rule stands between those and a public commit. |
-| Proposal | (1) Every fixture uses obviously fake serials and endpoints, and says "synthetic" in a comment. (2) Raw captures stay on the bench and never enter the repo; a reader test is built from a hand-written synthetic copy. (3) The export envelope carries no serial, endpoint, topic or raw payload. (4) Sawbones runs FlynnOS's public privacy gate in its own CI (question 5). That touches `.github/`, a protected path, so it needs the `guards-change` label. The public FlynnOS repo has no licence file at commit 68fa22f, so reuse needs the owner's say-so or a licence there. (5) Sawbones text that may one day become FlynnOS requirement text gets scrubbed of makes and places first (D-076). |
+| Proposal | (1) Every fixture uses obviously fake serials and endpoints, and says "synthetic" in a comment. (2) Raw captures stay on the S.A.W. and never enter the repo; a reader test is built from a hand-written synthetic copy. (3) The export envelope carries no serial, endpoint, topic or raw payload. (4) Sawbones runs FlynnOS's public privacy gate in its own CI (question 5). That touches `.github/`, a protected path, so it needs the `guards-change` label. The public FlynnOS repo has no licence file at commit 68fa22f, so reuse needs the owner's say-so or a licence there. (5) Sawbones text that may one day become FlynnOS requirement text gets scrubbed of makes and places first (D-076). |
 
 ### j. Toolchain and supply chain
 
@@ -227,7 +227,7 @@ One entry is one observation, as the S.A.W.'s host stamped it. It is built only 
 
 | Left out | Why |
 | --- | --- |
-| Raw payload, topic, endpoint (`broker`) | Outside text and operator configuration. They stay in the full `Reading` on the bench |
+| Raw payload, topic, endpoint (`broker`) | Outside text and operator configuration. They stay in the full `Reading` on the S.A.W. |
 | Device identity text (model, serial, firmware) | Serial numbers are private; identity is outside text |
 | Any `WorldText` | No free text crosses (section 4f). A raw-bytes digest would need readers to hash bytes at parse time; that can come later as a new field |
 | A FlynnOS label | FlynnOS stamps its own (D-068) |
@@ -243,28 +243,28 @@ One entry is one observation, as the S.A.W.'s host stamped it. It is built only 
 | --- | --- | --- | --- | --- | --- |
 | 1 | **Done** (2 December: `Clock::source`, default `Unknown`). Add a stated time source to `Clock`, as a method with a default of "unknown" | `crates/sawbones-instrument/src/clock.rs` | Seam 4e; every reader being written now uses this trait | Low: a default method breaks no reader | No |
 | 2 | Export envelope encoder and decoder with golden vectors and hostile-input tests; no `WorldText` field, no new dependency (`sha2` is already in the tree) | New crate `crates/sawbones-export` (PROVISIONAL) | Section 5; seams 4a, 4d, 4f, 4h | Low: new crate, two-way door | No longer: question 3 was answered yes on 2 December |
-| 3 | Node id (random, first start) and per-node sequence, kept in local state | Bench host, `crates/sawbones-mvp-host` | Seam 4h | Low | No |
-| 4 | Append-only outbox writer with segment hashes and the monotonic time hold | Bench host (`crates/sawbones-mvp-host`) | Seams 4b, 4e; path C | Medium: file handling on a power-cut bench | No |
+| 3 | Node id (random, first start) and per-node sequence, kept in local state | S.A.W. host, `crates/sawbones-mvp-host` | Seam 4h | Low | No |
+| 4 | Append-only outbox writer with segment hashes and the monotonic time hold | S.A.W. host (`crates/sawbones-mvp-host`) | Seams 4b, 4e; path C | Medium: file handling on a power-cut unit | No |
 | 5 | Fixture rule in practice: synthetic serials and endpoints, marked "synthetic", in every reader test; no raw capture committed | Each reader crate's tests | Seam 4i; arrival day is 8 to 12 December | Low | No |
 | 6 | A `sawbones-redteam` test that the exporter is not on the `as_untrusted_str()` allow-list and that the export type holds no `WorldText` | `crates/sawbones-redteam` | Seam 4f | Low | No |
-| 7 | Mark the PiKVM action lines "not on the bench MVP" and keep the screen-read line only | [saw-mvp-capabilities.md](saw-mvp-capabilities.md), [saw-mvp-parts.md](saw-mvp-parts.md) | Seam 4g: no approval path exists | Low | Yes (question 4) |
+| 7 | Mark the PiKVM action lines "not on the S.A.W. MVP" and keep the screen-read line only | [saw-mvp-capabilities.md](saw-mvp-capabilities.md), [saw-mvp-parts.md](saw-mvp-parts.md) | Seam 4g: no approval path exists | Low | Yes (question 4) |
 | 8 | Mark the 25 November brain row and the "bench Yellow" store row as superseded by the 2 December allocation; record the outcome of this document's questions | [DECISIONS.md](DECISIONS.md), [project-document.md](project-document.md) | Section 7, item 4 | Low | Yes, for the content |
-| 9 | Park C.H.A.R.T. work (#138) for the bench MVP | ROADMAP P0.5 | Seam 4c | Medium: changes the P0.5 plan | Yes (question 2) |
+| 9 | Park C.H.A.R.T. work (#138) for the S.A.W. MVP | ROADMAP P0.5 | Seam 4c | Medium: changes the P0.5 plan | Yes (question 2) |
 | 10 | Run FlynnOS's public privacy gate in Sawbones CI | `.github/workflows/` (protected: `guards-change` label and the clean-room reviewer) | Seam 4i | Medium: new CI step; licence needed | Yes (question 5) |
 
-Not proposed: moving Sawbones to the 2024 edition, adding cargo-vet, or switching C.H.A.R.T.'s planned Ed25519 or BLAKE3. None is needed for the bench MVP, and each is better decided once a shared crate or a shared store is actually wanted.
+Not proposed: moving Sawbones to the 2024 edition, adding cargo-vet, or switching C.H.A.R.T.'s planned Ed25519 or BLAKE3. None is needed for the S.A.W. MVP, and each is better decided once a shared crate or a shared store is actually wanted.
 
 ## 7. Conflicts to point out
 
 Stated neutrally. Each is an earlier decision that today's direction touches.
 
 1. **D-073 and "seamless".** FlynnOS keeps S.A.W. work out of its repos for now, and designing for compatibility is allowed. Everything above respects that. But FlynnOS can only *accept* S.A.W. data once it builds a connector, a noisy-lane source class and a new record kind, and each of those is FlynnOS work behind the owner's card (D-008) and after App Safety (D-022). So "seamless" is reachable on the S.A.W. side now, and on FlynnOS's side only when D-073 is revisited.
-2. **FlynnOS records Sawbones as on hold (D-007, D-021).** That predates the bench MVP order of 2 December. FlynnOS's notes about Sawbones may be stale on that point.
+2. **FlynnOS records Sawbones as on hold (D-007, D-021).** That predates the S.A.W. MVP order of 2 December. FlynnOS's notes about Sawbones may be stale on that point.
 3. **One knowledge store.** FlynnOS decided one store with Sawbones joining it (D-021). Sawbones' design still has C.H.A.R.T. as its own per-node store, and #138 is open. The two cannot both stand as written.
 4. **Which compute module goes where.** Sawbones' 2 December record: the spare Yellow keeps its own CM4 as the FlynnOS brain; one spare PiKVM V4 Mini gives its CM4 to the S.A.W. brain; the other stays whole as the PiKVM field module. FlynnOS's stage 5 hardware item puts a CM4 into the Yellow, and its design describes the source of that CM4 differently. Sawbones' own 25 November row (the Yellow to the fixed bench) and the project document's "bench Yellow" store line also still read as current. The owner may want to confirm one allocation for both projects.
-5. **Brain choice for P1.** The bench MVP runs on a CM4 with 2 GB; P1.1 still names a Pi 5 and decides between them. ARCADE is also a CM4 with 2 GB. No conflict yet, but a shared aarch64 target is a reason to note when P1.1 is decided.
-6. **What "measured" is worth.** In Sawbones, measured is the top tier and can justify a hardware write. In FlynnOS, a device reading is the lowest label and outside data can never make an agent act (D-090, rule P5). Both hold as long as FlynnOS never drives bench actions from S.A.W. readings.
-7. **PiKVM actions "with approval" on a bench with no approvals.** The bench MVP has no approvals apart from the narrow serial-sending one of 2 December (Sawbones DECISIONS), but its capability list offers PiKVM typing, power and drives "with approval". FlynnOS also plans a PiKVM connector whose physical actions wait for App Safety.
+5. **Brain choice for P1.** The S.A.W. MVP runs on a CM4 with 2 GB; P1.1 still names a Pi 5 and decides between them. ARCADE is also a CM4 with 2 GB. No conflict yet, but a shared aarch64 target is a reason to note when P1.1 is decided.
+6. **What "measured" is worth.** In Sawbones, measured is the top tier and can justify a hardware write. In FlynnOS, a device reading is the lowest label and outside data can never make an agent act (D-090, rule P5). Both hold as long as FlynnOS never drives S.A.W. actions from S.A.W. readings.
+7. **PiKVM actions "with approval" on a unit with no approvals.** The S.A.W. MVP has no approvals apart from the narrow serial-sending one of 2 December (Sawbones DECISIONS), but its capability list offers PiKVM typing, power and drives "with approval". FlynnOS also plans a PiKVM connector whose physical actions wait for App Safety.
 8. **Keys and hashes.** FlynnOS uses SHA-256 everywhere and P-256 for approvals (D-072, D-067). Sawbones uses Ed25519 for approvals and plans Ed25519 and BLAKE3 for C.H.A.R.T. Nothing breaks today; it matters the day an approval or a chain crosses.
 9. **Two radio plans.** FlynnOS's field link (stage 11) and the S.A.W.'s remote mode both plan ESP32-class boards over LoRa.
 
@@ -273,7 +273,7 @@ Stated neutrally. Each is an earlier decision that today's direction touches.
 At most five, each a yes or no.
 
 1. **Should every S.A.W. reading enter FlynnOS on its lowest shelf ("outside"), with the S.A.W.'s own tier kept beside it as a note FlynnOS reads but never trusts?** Recommendation: **yes.** It matches D-090 and loses nothing.
-2. **Should the bench MVP skip building C.H.A.R.T., so FlynnOS's one knowledge store holds equipment facts later?** Recommendation: **yes.** One store, as D-021 says; the bench keeps only its own outbox and debug captures until then.
-3. **Should the S.A.W. write its readings in the small export format from section 5 now, kept on the bench until FlynnOS can collect them?** **Answered YES by the owner, 2 December 2026.** Recommendation was: **yes.** The data is in the right shape from day one, and the format is cheap to change before anyone else reads it.
-4. **On the bench MVP, should the PiKVM only watch the screen, with no typing, clicking, power or virtual drives until an approval path exists?** Recommendation: **yes.** The bench MVP has no approvals, and those are actions on a real computer.
+2. **Should the S.A.W. MVP skip building C.H.A.R.T., so FlynnOS's one knowledge store holds equipment facts later?** Recommendation: **yes.** One store, as D-021 says; the S.A.W. keeps only its own outbox and debug captures until then.
+3. **Should the S.A.W. write its readings in the small export format from section 5 now, kept on the S.A.W. until FlynnOS can collect them?** **Answered YES by the owner, 2 December 2026.** Recommendation was: **yes.** The data is in the right shape from day one, and the format is cheap to change before anyone else reads it.
+4. **On the S.A.W. MVP, should the PiKVM only watch the screen, with no typing, clicking, power or virtual drives until an approval path exists?** Recommendation: **yes.** The S.A.W. MVP has no approvals, and those are actions on a real computer.
 5. **Should Sawbones run FlynnOS's public privacy checker in its own CI (it needs your OK to reuse it, since that repo has no licence file yet)?** Recommendation: **yes.** Real device captures arrive next week, and today only a written rule keeps serial numbers out of the public repo.

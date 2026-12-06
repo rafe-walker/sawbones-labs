@@ -37,7 +37,7 @@ pub const MASTERSHIPS: [Mastership; 2] = [Mastership::UnitOnly, Mastership::Othe
 /// The unit the helpers' entries and requests name.
 pub const UNIT: u8 = 1;
 
-/// A bench port number for a port name: the sum of its bytes, so the small
+/// A unit port number for a port name: the sum of its bytes, so the small
 /// name pools the tests use never collide.
 pub fn bench_port_of(p: &str) -> u8 {
     p.bytes().fold(0u8, u8::wrapping_add)
@@ -158,7 +158,7 @@ impl Rng {
 }
 
 /// The bus action the helpers' facts resolve a helper write to: the port's
-/// bench port, [`UNIT`], the signal's register and the value's words.
+/// unit port, [`UNIT`], the signal's register and the value's words.
 pub fn expected_action(request: &EffectRequest) -> BusWriteAction {
     let EffectRequest::BusWrite(w) = request else {
         panic!("only a write has a bus action: {request:?}")

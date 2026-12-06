@@ -2,15 +2,15 @@
 //!
 //! Built from the typed [`Config`], never from the file's text, so comments,
 //! spacing and the order of keys, instruments and pairs cannot change it.
-//! Every field that changes the bench's behaviour is in it. The text is
+//! Every field that changes the S.A.W.'s behaviour is in it. The text is
 //! line-oriented and deterministic: a version header, the host's settings,
 //! then every instrument (sorted by id) and every pair (sorted by name), one
 //! `key value` line per field, so a change shows as a short line diff
 //! ([`diff`]) and not as a whole file.
 //!
-//! After the header come the bench id and the serial (`unit_id none` and
+//! After the header come the S.A.W. id and the serial (`unit_id none` and
 //! `config_serial 0` when the file sets neither), so a signature is for one
-//! bench and one point in its history (#497). In the daemon the principals
+//! unit and one point in its history (#497). In the daemon the principals
 //! (name and Unix user id, sorted by user id) follow as `daemon principal`
 //! lines, so who may connect is signed too (#496); single-process mode has
 //! none and no such lines.

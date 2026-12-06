@@ -1,6 +1,6 @@
-# Bench MVP conventions
+# S.A.W. MVP conventions
 
-Written 3 December 2026, after two clean-room reviews of the first ten reader crates ([#323](https://github.com/rafe-walker/sawbones-labs/issues/323) and the consistency review). Ten crates were written in parallel against one contract, and they came out agreeing on the contract and disagreeing on the details: names, units, constructor shapes, what a failed poll means. One host process now drives all of them and compares their readings with each other, so the details are fixed here. Every bench MVP reader follows these rules. They are provisional, like the bench MVP itself.
+Written 3 December 2026, after two clean-room reviews of the first ten reader crates ([#323](https://github.com/rafe-walker/sawbones-labs/issues/323) and the consistency review). Ten crates were written in parallel against one contract, and they came out agreeing on the contract and disagreeing on the details: names, units, constructor shapes, what a failed poll means. One host process now drives all of them and compares their readings with each other, so the details are fixed here. Every S.A.W. MVP reader follows these rules. They are provisional, like the S.A.W. MVP itself.
 
 The code for rules 1 to 3 is in `sawbones_instrument::vocab`.
 

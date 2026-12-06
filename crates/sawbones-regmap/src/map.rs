@@ -34,7 +34,7 @@ pub enum Table {
     Input,
 }
 
-/// What the bench may do with a register.
+/// What the S.A.W. may do with a register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {

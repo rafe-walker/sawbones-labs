@@ -274,7 +274,7 @@ impl ProcessRunner {
     }
 
     /// `/usr/bin/busctl`, the Debian and Raspberry Pi OS location (to verify
-    /// on the bench computer).
+    /// on the unit computer).
     pub fn debian() -> Self {
         Self {
             path: PathBuf::from("/usr/bin/busctl"),

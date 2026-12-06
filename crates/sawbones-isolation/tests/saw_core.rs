@@ -1,4 +1,4 @@
-//! The Bench Core as designed, and the connection plans that must be refused.
+//! The Unit Core as designed, and the connection plans that must be refused.
 
 use sawbones_isolation::{Edge, Finding, IsolationMap, Report, Severity};
 
@@ -57,7 +57,7 @@ fn as_designed_the_modules_are_isolated_from_the_brain() {
 
     let report = map.check();
     assert!(report.is_clean(), "{:?}", report.findings);
-    // Laptop on battery: nothing on the bench is earthed.
+    // Laptop on battery: nothing on the S.A.W. is earthed.
     assert!(earthed(&report).is_empty());
 }
 
@@ -98,7 +98,7 @@ fn the_logic_analyzer_clip_on_module_1_breaks_its_isolation() {
 fn a_laptop_on_its_charger_over_usb_earths_the_brain() {
     let map = saw_core();
 
-    // On its charger but reaching the bench over Ethernet: only the laptop
+    // On its charger but reaching the S.A.W. over Ethernet: only the laptop
     // is earthed.
     let charging = map.with_switch("laptop-charger", true).unwrap();
     assert_eq!(earthed(&charging.check()), ["laptop"]);
@@ -260,7 +260,7 @@ fn the_probe_and_analyzer_grounds_are_stops_on_a_module_wired_to_the_inverter() 
 
 #[test]
 fn the_fixture_declares_no_voltage_differences_yet() {
-    // Nothing on the Bench Core has a declared maximum difference across a
+    // Nothing on the Unit Core has a declared maximum difference across a
     // barrier, so the rating check has nothing to compare. This test fails
     // when that changes, as a reminder to assert on the result.
     assert!(!UNIT_CORE.contains("max_difference_volts"));

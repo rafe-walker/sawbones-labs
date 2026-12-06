@@ -1,4 +1,4 @@
-//! The bench's send configuration: which ports exist, which of them may
+//! The S.A.W.'s send configuration: which ports exist, which of them may
 //! ever send, and each one's limits. The operator's file, never the
 //! agent's.
 //!
@@ -55,7 +55,7 @@ pub enum PortRole {
     Inverter,
     /// The battery management system's tap. Always listen-only.
     Battery,
-    /// A device on the bench that the owner chose to talk to (an ESP32).
+    /// A device on the S.A.W. that the owner chose to talk to (an ESP32).
     BenchDevice,
     /// A measuring instrument.
     Instrument,
@@ -249,7 +249,7 @@ impl std::fmt::Debug for SendPolicy {
 /// The whole send configuration. Its `Debug` output names no path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendConfig {
-    /// This bench's node id.
+    /// This unit's node id.
     pub node: NodeId,
     ports: Vec<SendPolicy>,
 }
