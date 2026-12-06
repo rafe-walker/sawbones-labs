@@ -16,6 +16,12 @@ pub struct Creds {
     pub cap_eff: String,
     /// Permitted capability set.
     pub cap_prm: String,
+    /// Inheritable capability set.
+    pub cap_inh: String,
+    /// Ambient capability set.
+    pub cap_amb: String,
+    /// `NoNewPrivs:` value (1 once `no_new_privs` is set).
+    pub no_new_privs: String,
 }
 
 fn four(text: &str) -> Option<[u32; 4]> {
@@ -40,11 +46,16 @@ pub fn parse_creds(status: &str) -> Option<Creds> {
             .ok()?,
         cap_eff: field("CapEff:")?.trim().to_owned(),
         cap_prm: field("CapPrm:")?.trim().to_owned(),
+        cap_inh: field("CapInh:")?.trim().to_owned(),
+        cap_amb: field("CapAmb:")?.trim().to_owned(),
+        no_new_privs: field("NoNewPrivs:")?.trim().to_owned(),
     })
 }
 
 /// Whether `creds` is exactly the driver user: every id equal to `uid` and
-/// `gid`, no supplementary groups, no capabilities.
+/// `gid`, no supplementary groups, no capabilities (effective, permitted,
+/// inheritable or ambient), and `no_new_privs` set. Checked from the status,
+/// not assumed from kernel rules (#634).
 pub fn is_driver_user(creds: &Creds, uid: u32, gid: u32) -> bool {
     let zero = |s: &str| !s.is_empty() && s.bytes().all(|b| b == b'0');
     creds.uids.iter().all(|u| *u == uid)
@@ -52,6 +63,9 @@ pub fn is_driver_user(creds: &Creds, uid: u32, gid: u32) -> bool {
         && creds.groups.is_empty()
         && zero(&creds.cap_eff)
         && zero(&creds.cap_prm)
+        && zero(&creds.cap_inh)
+        && zero(&creds.cap_amb)
+        && creds.no_new_privs == "1"
 }
 
 /// Whether a `/proc/self/cgroup` text (cgroup v2: `0::/path`) says the
@@ -74,6 +88,47 @@ pub fn wait_for_cgroup(leaf: &str) -> bool {
     false
 }
 
+/// Why [`drop_to`] failed, one variant per step, so the launcher can pick
+/// its exit code without reading text (#634).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropError {
+    /// `setgroups` failed.
+    Setgroups(String),
+    /// `setgid` failed.
+    Setgid(String),
+    /// `setuid` failed.
+    Setuid(String),
+    /// The calls worked but the process is not exactly the driver user (or
+    /// its status could not be read).
+    NotDriverUser(String),
+}
+
+impl DropError {
+    /// The launcher's exit code: 76 setgroups, 77 setgid, 78 setuid, 73 the
+    /// check after.
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Self::Setgroups(_) => 76,
+            Self::Setgid(_) => 77,
+            Self::Setuid(_) => 78,
+            Self::NotDriverUser(_) => 73,
+        }
+    }
+}
+
+impl std::fmt::Display for DropError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Setgroups(e) => write!(f, "setgroups: {e}"),
+            Self::Setgid(e) => write!(f, "setgid: {e}"),
+            Self::Setuid(e) => write!(f, "setuid: {e}"),
+            Self::NotDriverUser(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for DropError {}
+
 /// Drops to `uid` and `gid` with no supplementary groups, then reads
 /// `/proc/self/status` to confirm. The launcher is single threaded, so the
 /// per-thread calls cover the whole process.
@@ -82,7 +137,7 @@ pub fn wait_for_cgroup(leaf: &str) -> bool {
 ///
 /// A failed call, or a status that is not exactly the driver user.
 #[cfg(target_os = "linux")]
-pub fn drop_to(uid: u32, gid: u32) -> Result<(), String> {
+pub fn drop_to(uid: u32, gid: u32) -> Result<(), DropError> {
     use rustix::thread::{set_thread_groups, set_thread_res_gid, set_thread_res_uid};
     let (u, g) = (
         rustix::process::Uid::from_raw(uid),
@@ -90,13 +145,16 @@ pub fn drop_to(uid: u32, gid: u32) -> Result<(), String> {
     );
     // Groups first, then the group, then the user: after the user changes,
     // the process may no longer change the others.
-    set_thread_groups(&[]).map_err(|e| format!("setgroups: {e}"))?;
-    set_thread_res_gid(g, g, g).map_err(|e| format!("setgid: {e}"))?;
-    set_thread_res_uid(u, u, u).map_err(|e| format!("setuid: {e}"))?;
-    let status = std::fs::read_to_string("/proc/self/status").map_err(|e| e.to_string())?;
+    set_thread_groups(&[]).map_err(|e| DropError::Setgroups(e.to_string()))?;
+    set_thread_res_gid(g, g, g).map_err(|e| DropError::Setgid(e.to_string()))?;
+    set_thread_res_uid(u, u, u).map_err(|e| DropError::Setuid(e.to_string()))?;
+    let status = std::fs::read_to_string("/proc/self/status")
+        .map_err(|e| DropError::NotDriverUser(e.to_string()))?;
     match parse_creds(&status) {
         Some(c) if is_driver_user(&c, uid, gid) => Ok(()),
-        _ => Err("the process is not exactly the driver user after the drop".into()),
+        _ => Err(DropError::NotDriverUser(
+            "the process is not exactly the driver user after the drop".into(),
+        )),
     }
 }
 
@@ -104,7 +162,7 @@ pub fn drop_to(uid: u32, gid: u32) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const STATUS: &str = "Name:\tx\nUid:\t990\t990\t990\t990\nGid:\t989\t989\t989\t989\nGroups:\t\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\n";
+    const STATUS: &str = "Name:\tx\nUid:\t990\t990\t990\t990\nGid:\t989\t989\t989\t989\nGroups:\t\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1\n";
 
     #[test]
     fn the_driver_user_is_recognised_and_nothing_less() {
@@ -119,12 +177,43 @@ mod tests {
             ("Groups:\t", "Groups:\t0 "),
             ("CapEff:\t0000000000000000", "CapEff:\t0000000000000040"),
             ("CapPrm:\t0000000000000000", "CapPrm:\t000001ffffffffff"),
+            ("CapInh:\t0000000000000000", "CapInh:\t0000000000000001"),
+            ("CapAmb:\t0000000000000000", "CapAmb:\t0000000000000001"),
+            ("CapAmb:\t0000000000000000", "CapAmb:\t"),
+            ("NoNewPrivs:\t1", "NoNewPrivs:\t0"),
         ] {
             let c = parse_creds(&STATUS.replace(from, to)).unwrap();
             assert!(!is_driver_user(&c, 990, 989), "{to}");
         }
+        // A status with no CapAmb, CapInh or NoNewPrivs line is not read.
+        for gone in ["CapInh:", "CapAmb:", "NoNewPrivs:"] {
+            let cut: String = STATUS
+                .lines()
+                .filter(|l| !l.starts_with(gone))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            assert!(parse_creds(&cut).is_none(), "{gone}");
+        }
         assert!(parse_creds("Uid:\t1\n").is_none());
         assert!(parse_creds(&STATUS.replace("Groups:\t", "Groups:\tx")).is_none());
+    }
+
+    #[test]
+    fn drop_errors_map_to_their_exit_codes_and_say_the_step() {
+        let e = |v: DropError| (v.exit_code(), v.to_string());
+        assert_eq!(
+            e(DropError::Setgroups("EPERM".into())),
+            (76, "setgroups: EPERM".into())
+        );
+        assert_eq!(
+            e(DropError::Setgid("EPERM".into())),
+            (77, "setgid: EPERM".into())
+        );
+        assert_eq!(
+            e(DropError::Setuid("EPERM".into())),
+            (78, "setuid: EPERM".into())
+        );
+        assert_eq!(e(DropError::NotDriverUser("no".into())), (73, "no".into()));
     }
 
     #[test]

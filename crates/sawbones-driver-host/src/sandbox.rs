@@ -205,10 +205,7 @@ mod linux {
         // List the open descriptors while /proc/self/fd is still ours: once
         // the process is not dumpable, /proc/self/* belongs to root, and a
         // driver user cannot list it.
-        let leaked = match listed {
-            Some(l) => l,
-            None => extra_descriptors()?,
-        };
+        let leaked = super::choose_descriptors(listed, extra_descriptors)?;
         process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
             .map_err(|e| err("dumpable", e))?;
         let no_core = Rlimit {
@@ -262,6 +259,23 @@ pub fn apply_stage1() -> Result<Vec<u32>, SandboxError> {
 )))]
 pub fn apply_stage1_listed(_listed: Option<Vec<u32>>) -> Result<Vec<u32>, SandboxError> {
     apply_stage1()
+}
+
+/// The descriptors stage 1 reports: the list the caller made before a user
+/// switch if there is one (and then `list` is never called, so `/proc/self/fd`
+/// is not read), else whatever `list` finds now. Pure, for tests (#634).
+///
+/// # Errors
+///
+/// What `list` returns, when it is called.
+pub fn choose_descriptors(
+    listed: Option<Vec<u32>>,
+    list: impl FnOnce() -> Result<Vec<u32>, SandboxError>,
+) -> Result<Vec<u32>, SandboxError> {
+    match listed {
+        Some(l) => Ok(l),
+        None => list(),
+    }
 }
 
 /// What `/proc/<pid>/status` says about seccomp: the mode (2 is a filter)
@@ -351,6 +365,25 @@ pub fn stage2_active(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_634_a_given_descriptor_list_is_used_and_proc_is_not_read() {
+        // A list made before the user switch is used as it is: the lister
+        // (which reads /proc/self/fd) is never called.
+        let got = choose_descriptors(Some(vec![7, 9]), || {
+            panic!("the descriptors were listed again after the switch")
+        })
+        .unwrap();
+        assert_eq!(got, vec![7, 9]);
+        // An empty list is still a list, not a reason to read /proc.
+        assert_eq!(
+            choose_descriptors(Some(vec![]), || panic!("listed again")).unwrap(),
+            Vec::<u32>::new()
+        );
+        // With none given the lister is called, and its error comes through.
+        assert_eq!(choose_descriptors(None, || Ok(vec![5])).unwrap(), vec![5]);
+        assert!(choose_descriptors(None, || Err(SandboxError("x".into()))).is_err());
+    }
 
     #[test]
     fn regression_534_a_zero_core_limit_is_read_from_proc_limits() {

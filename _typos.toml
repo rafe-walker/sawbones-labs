@@ -7,6 +7,9 @@
 extend-ignore-re = ["must_flaot", "\\bp?v:[0-9a-f]{16}\\b"]
 
 [default.extend-words]
+# CapInh: the inheritable capability set, as /proc/<pid>/status names it.
+Inh = "Inh"
+inh = "inh"
 Sawbones = "Sawbones"
 sawbones = "sawbones"
 RP2350 = "RP2350"

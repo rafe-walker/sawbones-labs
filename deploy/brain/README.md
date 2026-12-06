@@ -85,6 +85,14 @@ Build both binaries with `cargo build --release --locked -p sawbones-driver-host
 | `/run/saw-driver-spawn` | directory | `root` | `0711` |
 | `/run/saw-driver-spawn/spawn.sock` | socket | `sawbones` (the daemon's user) | `0600` |
 
+The spawner turns on the `memory`, `pids` and `cpu` controllers in its delegated cgroup (`cgroup.subtree_control`) at start-up and again on every driver start, because systemd can rewrite them after a `daemon-reload` or a unit restart. If a controller has been taken away (or the delegation is gone), that write fails and the spawner **refuses the start and fails closed**: no driver runs without its memory, process and CPU limits. The operator sees this in `journalctl -u saw-driver-spawn`:
+
+```text
+saw-driver-spawn: refused: the cgroup could not be made (cgroup.subtree_control, os error 13)
+```
+
+and `sawd` shows the instrument as withheld with the same text. The number is the OS error (13 is a permission error, 16 a busy group, 2 a missing file). Check `Delegate=` in the unit, `cgroup_enable=memory` in `cmdline.txt` and `sudo ./spawner-checks.sh` (`SPAWN_CONTROLLERS`), then `sudo systemctl restart saw-driver-spawn`. The `ready` line the spawner prints at start also lists the `Uid`, `Cap*`, `NoNewPrivs` and `SecBits` fields it runs with, for the same journal.
+
 The spawner also checks each caller's user id, accepts only a sealed memory file as the executable, and refuses to start if the driver user is root or the daemon's user. These lines are not part of "Order of use" above. `ci/install_to_working.sh` runs them through `install-drivers.sh` in its MCP-session leg (step 3b), after the README's commands, on a hosted aarch64 runner. **Not yet proved on the real Pi:** the cgroup delegation (`Delegate=`, `DelegateSubgroup=`), the user switch and the capability list; the unit's own header says what CI does and does not prove.
 
 ## How an MCP client reaches the S.A.W.
