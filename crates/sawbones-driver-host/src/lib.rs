@@ -20,6 +20,9 @@
 //! - [`broker`]: the host owns every link and forwards bytes. A write is
 //!   refused unless the [`WriteCheck`] (the safety table, step 2) allows it
 //!   and it is either a pure query or inside the running `invoke`.
+//! - [`sysfs`]: the `sysfs` link (step 4): the host reads one attribute file
+//!   named on the manifest's list, under the configured directory, with
+//!   `openat2(RESOLVE_BENEATH)` and a bounded read.
 //!
 //! Not done in this step (follow-up before the first real driver): the root
 //! spawner and the `saw-driver` user, `close_range`, the cgroup limits, and
@@ -43,6 +46,7 @@ pub mod spawn_client;
 pub mod spawn_wire;
 #[cfg(target_os = "linux")]
 pub mod spawner;
+pub mod sysfs;
 pub mod widen;
 
 pub use admit::{Admission, AdmitError, AdmittedDriver};
@@ -53,6 +57,7 @@ pub use config::{Limits, ProcLimits, SpawnSpec};
 pub use process::{CallError, Stats, StatsSnapshot};
 pub use remote::{RemoteConfig, RemoteInstrument, RemoteState, SwapError, SwapTo};
 pub use scpi::ScpiMeterTable;
+pub use sysfs::{SysfsLink, SysfsRead};
 pub use widen::{widening, Widening};
 
 /// Lowercase hexadecimal SHA-256 of `bytes`.

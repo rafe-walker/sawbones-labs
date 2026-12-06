@@ -13,7 +13,7 @@ workspace = true
 [features]
 # The sim driver binary used by the tests. The daemon builds this crate with
 # default-features = false.
-default = ["sim-driver", "direct-spawn", "owon-tests"]
+default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests"]
 sim-driver = ["dep:sawbones-driver-sdk"]
 # Starting a driver as a plain child of the daemon's own user (no root
 # spawner, no separate user, no cgroup). For CI, tests and the sim only: the
@@ -26,6 +26,12 @@ direct-spawn = []
 # package's binaries. The daemon builds with default-features = false, so
 # neither the driver nor the reader crate is linked into it.
 owon-tests = ["sim-driver", "dep:saw-driver-owon-xdm", "dep:sawbones-xdm1241"]
+
+# The same for the hwmon and IIO sensors driver (#534 step 4): its tests run the
+# real driver code under this supervisor with the real sysfs link broker. The
+# daemon builds with default-features = false, so neither the driver nor the
+# readers are linked into it.
+sensors-tests = ["sim-driver", "dep:saw-driver-sysfs-sensors"]
 
 [[bin]]
 name = "saw-driver-launch"
@@ -44,6 +50,16 @@ required-features = ["sim-driver"]
 name = "owon-xdm-under-test"
 path = "src/bin/owon-xdm-under-test.rs"
 required-features = ["owon-tests"]
+
+[[bin]]
+name = "sysfs-sensors-under-test"
+path = "src/bin/sysfs-sensors-under-test.rs"
+required-features = ["sensors-tests"]
+
+[[test]]
+name = "sysfs_sensors"
+path = "tests/sysfs_sensors.rs"
+required-features = ["sensors-tests"]
 
 [[test]]
 name = "owon_meter"
@@ -73,6 +89,7 @@ toml = { version = "1", default-features = false, features = ["parse", "serde"] 
 sawbones-driver-sdk = { path = "../sawbones-driver-sdk", optional = true }
 saw-driver-owon-xdm = { path = "../saw-driver-owon-xdm", optional = true }
 sawbones-xdm1241 = { path = "../sawbones-xdm1241", optional = true }
+saw-driver-sysfs-sensors = { path = "../saw-driver-sysfs-sensors", optional = true }
 
 # Sealed executable copy and the stage-1 sandbox (Linux only); the same safe
 # crates the plugin host and the serial crates already use.

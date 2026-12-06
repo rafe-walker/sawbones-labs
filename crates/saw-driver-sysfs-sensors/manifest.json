@@ -1,0 +1,276 @@
+{
+ "schema": 1,
+ "driver": {
+  "name": "sysfs.sensors",
+  "version": "0.1.0",
+  "protocol_min": {
+   "major": 1,
+   "minor": 0
+  },
+  "protocol_max": {
+   "major": 1,
+   "minor": 0
+  },
+  "license": "Apache-2.0",
+  "source_repository": "https://github.com/rafe-walker/sawbones-labs",
+  "source_commit": "see the release attestation"
+ },
+ "families": [
+  {
+   "model": "POWER-Z KM003C",
+   "probe": "the hwmon name attribute reads powerz (the same kernel driver also binds the KM002C, so the model is not told apart)"
+  },
+  {
+   "model": "SHT45",
+   "probe": "the hwmon name attribute reads sht4x"
+  },
+  {
+   "model": "DS18B20",
+   "probe": "the 1-Wire directory is named 28- and twelve lowercase hex digits"
+  },
+  {
+   "model": "DHT22",
+   "probe": "the IIO name attribute starts with dht11"
+  },
+  {
+   "model": "KXTJ3-1057",
+   "probe": "the IIO name attribute reads kxcjk1013 or kxtj21009"
+  }
+ ],
+ "links": [
+  "sysfs"
+ ],
+ "channels": [
+  {
+   "name": "vbus",
+   "quantity": "volt_dc",
+   "unit": "V",
+   "min": "-60",
+   "max": "60",
+   "resolution": "1 mV (the powerz driver divides to millivolts)",
+   "accuracy": "to verify on the real meter"
+  },
+  {
+   "name": "ibus",
+   "quantity": "curr_dc",
+   "unit": "A",
+   "min": "-20",
+   "max": "20",
+   "resolution": "1 mA, signed: negative is power flowing backwards",
+   "accuracy": "to verify on the real meter"
+  },
+  {
+   "name": "cc1",
+   "quantity": "volt_dc",
+   "unit": "V",
+   "min": "-60",
+   "max": "60",
+   "resolution": "1 mV",
+   "accuracy": null
+  },
+  {
+   "name": "cc2",
+   "quantity": "volt_dc",
+   "unit": "V",
+   "min": "-60",
+   "max": "60",
+   "resolution": "1 mV",
+   "accuracy": null
+  },
+  {
+   "name": "d_plus",
+   "quantity": "volt_dc",
+   "unit": "V",
+   "min": "-60",
+   "max": "60",
+   "resolution": "1 mV",
+   "accuracy": null
+  },
+  {
+   "name": "d_minus",
+   "quantity": "volt_dc",
+   "unit": "V",
+   "min": "-60",
+   "max": "60",
+   "resolution": "1 mV",
+   "accuracy": null
+  },
+  {
+   "name": "internal_supply",
+   "quantity": "volt_dc",
+   "unit": "V",
+   "min": "-60",
+   "max": "60",
+   "resolution": "1 mV",
+   "accuracy": null
+  },
+  {
+   "name": "temperature",
+   "quantity": "temp",
+   "unit": "°C",
+   "min": "-55",
+   "max": "150",
+   "resolution": "1 millidegree as the driver reports it",
+   "accuracy": null
+  },
+  {
+   "name": "temp",
+   "quantity": "temp",
+   "unit": "°C",
+   "min": "-45",
+   "max": "130",
+   "resolution": "1 millidegree (SHT45 and DHT22; the DHT22 is coarser)",
+   "accuracy": "SHT45 +-0.1 C typical, DHT22 +-0.5 C; see the datasheets"
+  },
+  {
+   "name": "humidity_relative",
+   "quantity": "humidity_relative",
+   "unit": "%",
+   "min": "-6",
+   "max": "119",
+   "resolution": "0.001 percent as the kernel reports it (the DHT22 is coarser)",
+   "accuracy": "SHT45 +-1 percent typical, DHT22 +-2 percent; see the datasheets"
+  },
+  {
+   "name": "probe",
+   "quantity": "temp",
+   "unit": "°C",
+   "min": "-55",
+   "max": "125",
+   "resolution": "1 millidegree as the kernel reports it",
+   "accuracy": "DS18B20 +-0.5 C from -10 to 85 C; see the datasheet"
+  },
+  {
+   "name": "x",
+   "quantity": "accel",
+   "unit": "m/s^2",
+   "min": "-5000",
+   "max": "5000",
+   "resolution": "the accelerometer's scale times one count",
+   "accuracy": "see the KXTJ3-1057 datasheet"
+  },
+  {
+   "name": "y",
+   "quantity": "accel",
+   "unit": "m/s^2",
+   "min": "-5000",
+   "max": "5000",
+   "resolution": "the accelerometer's scale times one count",
+   "accuracy": "see the KXTJ3-1057 datasheet"
+  },
+  {
+   "name": "z",
+   "quantity": "accel",
+   "unit": "m/s^2",
+   "min": "-5000",
+   "max": "5000",
+   "resolution": "the accelerometer's scale times one count",
+   "accuracy": "see the KXTJ3-1057 datasheet"
+  }
+ ],
+ "settings": [],
+ "writes": [],
+ "sysfs": [
+  "name",
+  "in0_input",
+  "in0_label",
+  "in1_input",
+  "in1_label",
+  "in2_input",
+  "in2_label",
+  "in3_input",
+  "in3_label",
+  "in4_input",
+  "in4_label",
+  "in5_input",
+  "in5_label",
+  "in6_input",
+  "in6_label",
+  "in7_input",
+  "in7_label",
+  "in8_input",
+  "in8_label",
+  "in9_input",
+  "in9_label",
+  "in10_input",
+  "in10_label",
+  "in11_input",
+  "in11_label",
+  "in12_input",
+  "in12_label",
+  "in13_input",
+  "in13_label",
+  "in14_input",
+  "in14_label",
+  "in15_input",
+  "in15_label",
+  "curr1_input",
+  "curr1_label",
+  "curr2_input",
+  "curr2_label",
+  "curr3_input",
+  "curr3_label",
+  "curr4_input",
+  "curr4_label",
+  "curr5_input",
+  "curr5_label",
+  "curr6_input",
+  "curr6_label",
+  "curr7_input",
+  "curr7_label",
+  "curr8_input",
+  "curr8_label",
+  "temp1_input",
+  "temp1_label",
+  "temp2_input",
+  "temp2_label",
+  "temp3_input",
+  "temp3_label",
+  "temp4_input",
+  "temp4_label",
+  "temp5_input",
+  "temp5_label",
+  "temp6_input",
+  "temp6_label",
+  "temp7_input",
+  "temp7_label",
+  "temp8_input",
+  "temp8_label",
+  "humidity1_input",
+  "temperature",
+  "w1_slave",
+  "in_temp_input",
+  "in_humidityrelative_input",
+  "in_accel_scale",
+  "in_accel_x_raw",
+  "in_accel_y_raw",
+  "in_accel_z_raw"
+ ],
+ "failure_modes": [
+  {
+   "symptom": "no readings and the instrument is withheld as absent",
+   "cause": "the sensor's kernel driver is not bound (a missing dtoverlay line in config.txt, a loose wire) or the directory in the configuration is wrong",
+   "check": "look at the sensor's directory under /sys; the README of the sensors crate lists the config.txt lines"
+  },
+  {
+   "symptom": "an identity change withholds the instrument",
+   "cause": "the number in /sys/class/hwmon/hwmonN moved to another device, or the sensor was swapped for one behind a different kernel driver",
+   "check": "set the instrument to discover by driver name, or name the directory again, and reload"
+  },
+  {
+   "symptom": "a DS18B20 reads 85 degrees and is refused",
+   "cause": "85 C is the value the part holds at power-up, before its first conversion",
+   "check": "read again; if it persists check the pull-up resistor and the wiring"
+  },
+  {
+   "symptom": "a DHT22 fails every few reads",
+   "cause": "the kernel driver times the part's single wire in software and a busy CPU can miss a bit",
+   "check": "read again; one failed read in a few is normal, a constant failure is wiring"
+  },
+  {
+   "symptom": "the power meter shows no serial number",
+   "cause": "the serial sits behind the hwmon device's link, which the daemon's sysfs link does not follow out of the directory",
+   "check": "none needed: the meter is told apart by the directory in the configuration"
+  }
+ ]
+}

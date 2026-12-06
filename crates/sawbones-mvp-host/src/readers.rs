@@ -24,30 +24,44 @@ use sawbones_netcheck::{
     RunLimits, RunOutput,
 };
 use sawbones_pinecil::{BulkData, BusctlGatt, GattSource, Pinecil, ProcessRunner};
-use sawbones_powerz::{Channel as PowerChannel, Km003c};
-use sawbones_reading::{Ident, Observation};
+#[cfg(feature = "in-process-sensors")]
+use sawbones_powerz::Km003c;
+use sawbones_reading::Observation;
 use sawbones_serial::{ListenPort, Port, SerialSettings};
 use sawbones_serial_tap::LineSettings;
-use sawbones_sysfs_sensors::{Dht22, Ds18b20, KionixAccel, Sht45, SHT4X_DRIVER_NAME};
+#[cfg(feature = "in-process-sensors")]
+use sawbones_sysfs_sensors::{Dht22, Ds18b20, KionixAccel, Sht45};
 #[cfg(feature = "in-process-meter")]
 use sawbones_xdm1241::{ChannelStatus, Function, Settings, Xdm1241};
 
 use sawbones_driver_host::{
-    widening, Admission, AdmittedDriver, HostLink, LinkSet, RemoteConfig, RemoteInstrument,
-    RemoteState, ScpiMeterTable, SpawnSpec, SwapError, SwapTo, Widening,
+    widening, Admission, AdmittedDriver, DenyAllWrites, HostLink, LinkSet, RemoteConfig,
+    RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec, SwapError, SwapTo, SysfsLink,
+    Widening, WriteCheck,
 };
 use sawbones_instrument::InstrumentKind;
 
 #[cfg(feature = "in-process-meter")]
 use crate::config::TempUnit;
 use crate::config::{DriverEntry, Endpoint, InstrumentConfig, Kind};
-use crate::host::{Attacher, Driver, DriverRun, IronReader, MeterReader, Opener, SwapFailure};
+use crate::host::{
+    Attacher, Driver, DriverRun, IronReader, MeterReader, Opener, SensorReader, SwapFailure,
+};
 use crate::taps::{self, HostTap, TapSettings};
 
-/// The power meter's bus voltage channel (`<id>/vbus`).
-pub const CHANNEL_VBUS: &str = PowerChannel::Vbus.name();
+/// The power meter's bus voltage channel (`<id>/vbus`). The host's energy
+/// totals read this and [`CHANNEL_IBUS`] from observations, whichever program
+/// made them; the power meter's driver declares both in its manifest.
+pub const CHANNEL_VBUS: &str = "vbus";
 /// The power meter's bus current channel (`<id>/ibus`).
-pub const CHANNEL_IBUS: &str = PowerChannel::Ibus.name();
+pub const CHANNEL_IBUS: &str = "ibus";
+/// The hwmon `name` the POWER-Z meter's kernel driver registers, which
+/// `discover` looks for.
+pub const HWMON_NAME_POWERZ: &str = "powerz";
+/// The hwmon `name` the SHT45's kernel driver registers.
+pub const HWMON_NAME_SHT4X: &str = "sht4x";
+/// The name of the `sysfs` link the sensors driver is given.
+pub const SENSORS_LINK: &str = "device";
 /// The unit of volts.
 pub const UNIT_VOLT: &str = vocab::unit::VOLT;
 /// The unit of amps.
@@ -153,6 +167,37 @@ impl MeterReader for RemoteInstrument {
     }
 }
 
+/// A driver-backed sensor: the same driver-program facts the meter has, and no
+/// settings or dial.
+impl SensorReader for RemoteInstrument {
+    fn driver_run(&self) -> DriverRun {
+        match self.state() {
+            RemoteState::Starting => DriverRun::Starting,
+            RemoteState::Serving => DriverRun::Serving,
+            RemoteState::Restarting => DriverRun::Restarting,
+            RemoteState::Withheld(_) => DriverRun::Withheld,
+            RemoteState::Closed => DriverRun::Closed,
+        }
+    }
+
+    fn driver_crashes(&self) -> u64 {
+        self.stats().crashes
+    }
+
+    fn swap_widening(&self, to: &SwapTo) -> Widening {
+        widening(&self.driver().manifest, &to.driver.manifest)
+    }
+
+    fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure> {
+        self.swap(to).map_err(|e| match e {
+            SwapError::Closed => SwapFailure::Closed,
+            SwapError::OtherDriver => SwapFailure::OtherDriver,
+            SwapError::Start(why) => SwapFailure::StartFailed(why),
+            SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
+        })
+    }
+}
+
 /// The socket of the root spawner (`saw-driver-spawn`, #534 step 2a). A
 /// constant: the daemon has no direct-spawn mode.
 pub const DRIVER_SPAWNER_SOCKET: &str = "/run/saw-driver-spawn/spawn.sock";
@@ -168,6 +213,19 @@ pub const DRIVER_SPAWNER_SOCKET: &str = "/run/saw-driver-spawn/spawn.sock";
 /// A host-written reason: a file is missing, a hash is not the signed one, the
 /// manifest is not valid, or the safety table does not load.
 pub fn admit_meter_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
+    admit_driver(entry, Kind::Xdm1241)
+}
+
+/// Admits the driver `entry` names for an instrument of kind `kind`, as
+/// [`admit_meter_driver`] does. The meter's driver gets the SCPI safety table;
+/// every other kind has no table, and **a family with no table gets no writes
+/// at all** (`docs/driver-contract.md`, 3.2), which is right for the
+/// read-only sensors.
+///
+/// # Errors
+///
+/// As [`admit_meter_driver`].
+pub fn admit_driver(entry: &DriverEntry, kind: Kind) -> Result<SwapTo, String> {
     let admitted = AdmittedDriver::load(&Admission {
         name: entry.name.clone(),
         version: entry.version.clone(),
@@ -177,7 +235,11 @@ pub fn admit_meter_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
         manifest_sha256: entry.manifest_sha256.clone(),
     })
     .map_err(|e| format!("driver not admitted: {e}"))?;
-    let table = ScpiMeterTable::builtin().map_err(|e| format!("driver safety table: {e}"))?;
+    let write_check: Box<dyn WriteCheck> = if kind == Kind::Xdm1241 {
+        Box::new(ScpiMeterTable::builtin().map_err(|e| format!("driver safety table: {e}"))?)
+    } else {
+        Box::new(DenyAllWrites)
+    };
     Ok(SwapTo {
         driver: Arc::new(admitted),
         spawn: SpawnSpec {
@@ -187,12 +249,12 @@ pub fn admit_meter_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
             args: Vec::new(),
             spawner_socket: Some(PathBuf::from(DRIVER_SPAWNER_SOCKET)),
         },
-        write_check: Box::new(table),
+        write_check,
     })
 }
 
-/// What the daemon's host reloads with: the real openers, and the meter's
-/// driver admitted through [`admit_meter_driver`].
+/// What the daemon's host reloads with: the real openers, and the drivers
+/// (the meter's, the sensors') admitted through [`admit_driver`].
 pub struct RealAttacher {
     clock: Arc<dyn Clock>,
     state_dir: Option<PathBuf>,
@@ -217,7 +279,7 @@ impl Attacher for RealAttacher {
             .driver
             .as_ref()
             .ok_or_else(|| "the instrument names no driver".to_owned())?;
-        admit_meter_driver(entry)
+        admit_driver(entry, config.kind)
     }
 }
 
@@ -259,6 +321,55 @@ pub fn driver_meter<L: Link + Send + 'static>(
     Ok(Driver::Configurable(Box::new(RemoteInstrument::new(
         remote,
     )?)))
+}
+
+/// A hwmon or IIO sensor, or the POWER-Z meter, as a driver program: the
+/// daemon holds the device directory and reads each attribute the driver asks
+/// for through the `sysfs` link; the program is admitted by hash and started
+/// by the spawner as its own user. `dir` is where the sensor is now (found
+/// by `discover` or named in the configuration).
+///
+/// # Errors
+///
+/// The driver is not admitted (a file is missing or does not hash to the
+/// signed value), or the id is refused.
+pub fn driver_sensor(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    dir: &SysfsDir,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let kind = if config.kind == Kind::Km003c {
+        InstrumentKind::UsbPowerMeter
+    } else {
+        InstrumentKind::SysfsSensor
+    };
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        kind,
+        to.driver,
+        to.spawn,
+        LinkSet::new().with(SENSORS_LINK, HostLink::Sysfs(SysfsLink::new(dir.path()))),
+    );
+    remote.limits.startup_deadline = Duration::from_secs(15);
+    remote.limits.request_deadline = Duration::from_secs(10);
+    remote.write_check = to.write_check;
+    remote
+        .settings
+        .insert("family".to_owned(), config.kind.as_str().to_owned());
+    // The label is the reading's endpoint, as it is for an in-process reader:
+    // never the directory, which for a DS18B20 holds the probe's serial.
+    remote
+        .settings
+        .insert("endpoint".to_owned(), config.label.as_str().to_owned());
+    if config.kind == Kind::Ds18b20 {
+        // The probe's 1-Wire id is its directory's name, and the driver
+        // cannot look at the directory.
+        if let Some(name) = dir.dir_name() {
+            remote.settings.insert("dir_name".to_owned(), name);
+        }
+    }
+    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
 }
 
 /// The meter's in-process reader over `link`, with the operator's
@@ -524,6 +635,11 @@ pub fn iron<G: GattSource + 'static>(
 
 /// A sysfs or brain reader for `config`, its directory found afresh.
 ///
+/// A sensor whose entry names a driver is a driver program ([`driver_sensor`]).
+/// One that does not is built in process, which only the simulated world and
+/// the tests can do (feature `in-process-sensors`); the Pi build refuses it
+/// and says to add the `driver_*` keys. The brain is always built here.
+///
 /// # Errors
 ///
 /// [`InstrumentError::Absent`] when discovery finds nothing, and the
@@ -532,44 +648,62 @@ pub fn sysfs_reader(
     config: &InstrumentConfig,
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
-    let id: Ident = config.id.clone();
-    let label = config.label.as_str();
-    let endpoint = &config.endpoint;
-    let clock = Arc::clone(clock);
-    Ok(Driver::Plain(match config.kind {
-        Kind::Km003c => Box::new(Km003c::new(
-            id,
-            label,
-            sysfs_dir(endpoint, sawbones_powerz::HWMON_NAME)?,
-            clock,
-        )?),
-        Kind::Sht45 => Box::new(Sht45::new(
-            id,
-            label,
-            sysfs_dir(endpoint, SHT4X_DRIVER_NAME)?,
-            clock,
-        )?),
-        Kind::Ds18b20 => Box::new(Ds18b20::new(id, label, sysfs_dir(endpoint, "")?, clock)?),
-        Kind::Dht22 => Box::new(Dht22::new(id, label, sysfs_dir(endpoint, "")?, clock)?),
-        Kind::Accel => Box::new(KionixAccel::new(
-            id,
-            label,
-            sysfs_dir(endpoint, "")?,
-            clock,
-        )?),
-        Kind::Brain => match endpoint {
-            Endpoint::Roots { sys, proc } => Box::new(BrainHealth::new(
-                id,
-                label,
-                BrainRoots::new(sys, proc),
-                clock,
-            )?),
-            _ => return Err(InstrumentError::Unsupported("not a roots endpoint")),
-        },
+    if config.kind == Kind::Brain {
+        let Endpoint::Roots { sys, proc } = &config.endpoint else {
+            return Err(InstrumentError::Unsupported("not a roots endpoint"));
+        };
+        return Ok(Driver::Plain(Box::new(BrainHealth::new(
+            config.id.clone(),
+            config.label.as_str(),
+            BrainRoots::new(sys, proc),
+            Arc::clone(clock),
+        )?)));
+    }
+    let discover_as = match config.kind {
+        Kind::Km003c => HWMON_NAME_POWERZ,
+        Kind::Sht45 => HWMON_NAME_SHT4X,
+        Kind::Ds18b20 | Kind::Dht22 | Kind::Accel => "",
         Kind::Xdm1241 | Kind::Ld2410 | Kind::Pinecil | Kind::SerialTap | Kind::Netcheck => {
             return Err(InstrumentError::Unsupported("not a sysfs kind"))
         }
+        Kind::Brain => return Err(InstrumentError::Unsupported("not a sensor kind")),
+    };
+    let dir = sysfs_dir(&config.endpoint, discover_as)?;
+    if let Some(entry) = &config.driver {
+        return driver_sensor(config, entry, &dir);
+    }
+    in_process_sensor(config, dir, clock)
+}
+
+/// The in-process reader of a sensor (see [`sysfs_reader`]).
+#[cfg(feature = "in-process-sensors")]
+fn in_process_sensor(
+    config: &InstrumentConfig,
+    dir: SysfsDir,
+    clock: &Arc<dyn Clock>,
+) -> Result<Driver, InstrumentError> {
+    let id: sawbones_reading::Ident = config.id.clone();
+    let label = config.label.as_str();
+    let clock = Arc::clone(clock);
+    Ok(Driver::Plain(match config.kind {
+        Kind::Km003c => Box::new(Km003c::new(id, label, dir, clock)?),
+        Kind::Sht45 => Box::new(Sht45::new(id, label, dir, clock)?),
+        Kind::Ds18b20 => Box::new(Ds18b20::new(id, label, dir, clock)?),
+        Kind::Dht22 => Box::new(Dht22::new(id, label, dir, clock)?),
+        Kind::Accel => Box::new(KionixAccel::new(id, label, dir, clock)?),
+        _ => return Err(InstrumentError::Unsupported("not a sensor kind")),
     }))
+}
+
+#[cfg(not(feature = "in-process-sensors"))]
+fn in_process_sensor(
+    _config: &InstrumentConfig,
+    _dir: SysfsDir,
+    _clock: &Arc<dyn Clock>,
+) -> Result<Driver, InstrumentError> {
+    Err(InstrumentError::Unsupported(
+        "the sensor runs as a driver: add the driver_* keys to the instrument",
+    ))
 }
 
 /// Builds the reader for one instrument on real hardware. Every call opens
@@ -704,12 +838,15 @@ mod tests {
         Arc::new(ManualClock::new(UtcNanos::from_unix_nanos(0)))
     }
 
+    #[cfg(feature = "in-process-sensors")]
     #[test]
     fn the_names_the_host_relies_on_match_the_readers() {
-        assert_eq!(CHANNEL_VBUS, "vbus");
-        assert_eq!(CHANNEL_IBUS, "ibus");
-        assert_eq!(PowerChannel::Vbus.unit_symbol(), UNIT_VOLT);
-        assert_eq!(PowerChannel::Ibus.unit_symbol(), UNIT_AMP);
+        assert_eq!(CHANNEL_VBUS, sawbones_powerz::Channel::Vbus.name());
+        assert_eq!(CHANNEL_IBUS, sawbones_powerz::Channel::Ibus.name());
+        assert_eq!(sawbones_powerz::Channel::Vbus.unit_symbol(), UNIT_VOLT);
+        assert_eq!(sawbones_powerz::Channel::Ibus.unit_symbol(), UNIT_AMP);
+        assert_eq!(HWMON_NAME_POWERZ, sawbones_powerz::HWMON_NAME);
+        assert_eq!(HWMON_NAME_SHT4X, sawbones_sysfs_sensors::SHT4X_DRIVER_NAME);
     }
 
     #[test]
@@ -734,6 +871,53 @@ mod tests {
             Err(InstrumentError::Unsupported(_))
         ));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// #534 step 4: a sensor that names a driver is a driver program, not the
+    /// in-process reader, whatever the build has: its opener admits the
+    /// driver (here a file that is not there) and never reads the directory.
+    #[test]
+    fn a_sensor_with_driver_keys_is_built_as_a_driver_program() {
+        let h = "a".repeat(64);
+        for (kind, dir) in [
+            ("km003c", "sysfs"),
+            ("sht45", "sysfs"),
+            ("ds18b20", "sysfs"),
+            ("dht22", "sysfs"),
+            ("accel", "sysfs"),
+        ] {
+            let text = format!(
+                "[[instrument]]\nid = \"s\"\nkind = \"{kind}\"\n{dir} = \"/nonexistent/sawbones-test-dir\"\n\
+                 driver = \"sysfs.sensors\"\ndriver_version = \"0.1.0\"\ndriver_exe = \"/nonexistent/exe\"\n\
+                 driver_exe_sha256 = \"{h}\"\ndriver_manifest = \"/nonexistent/manifest.json\"\ndriver_manifest_sha256 = \"{h}\""
+            );
+            let config = crate::config::parse(&text).unwrap();
+            let c = &config.instruments[0];
+            let mut opener = real_opener(c, clock());
+            match opener() {
+                Err(InstrumentError::Io(why)) => {
+                    assert!(why.contains("driver not admitted"), "{kind}: {why}");
+                }
+                other => panic!("{kind}: {:?}", other.map(|_| ())),
+            }
+        }
+    }
+
+    /// With no driver keys the same entry opens the in-process reader on the
+    /// directory (the simulated world and the tests), and a missing directory
+    /// is absent, as before.
+    #[cfg(feature = "in-process-sensors")]
+    #[test]
+    fn a_sensor_without_driver_keys_is_the_in_process_reader() {
+        let config = crate::config::parse(
+            "[[instrument]]\nid = \"s\"\nkind = \"sht45\"\nsysfs = \"/nonexistent/sawbones-test-dir\"",
+        )
+        .unwrap();
+        let mut opener = real_opener(&config.instruments[0], clock());
+        assert!(matches!(
+            opener().map(|d| matches!(d, Driver::Plain(_))),
+            Ok(true)
+        ));
     }
 
     #[test]

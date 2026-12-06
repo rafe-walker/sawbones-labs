@@ -457,6 +457,13 @@ impl Host {
                         Err(why) => Err((why, widening)),
                     }
                 }
+                Some(Driver::Sensor(s)) => {
+                    let widening = s.swap_widening(&to);
+                    match s.swap_driver(to) {
+                        Ok(()) => Ok(widening),
+                        Err(why) => Err((why, widening)),
+                    }
+                }
                 // Nothing runs now (it is withheld, or waiting to be opened):
                 // the new version is what the next open starts.
                 _ => Ok(Widening::default()),

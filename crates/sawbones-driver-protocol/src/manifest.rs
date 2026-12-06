@@ -284,6 +284,22 @@ enum Part {
     Slot(String),
 }
 
+/// Most attribute names a manifest may list for a `sysfs` link.
+pub const MAX_SYSFS_ATTRIBUTES: usize = 256;
+
+/// Whether `name` is a plain attribute file name: 1 to 64 bytes of
+/// `A-Z a-z 0-9 _ . : -`, not `.` or `..`, no separator. What a `sysfs`
+/// manifest entry may be, and what the daemon accepts in a `read_sysfs`
+/// call before it looks at any path.
+pub fn valid_sysfs_attribute(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
+}
+
 fn printable(s: &str) -> bool {
     s.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
@@ -589,6 +605,16 @@ impl Manifest {
                 return rule("sysfs or command entry is empty, long or not printable ASCII");
             }
         }
+        // A sysfs entry is one attribute file name in the configured
+        // directory, never a path: the daemon would refuse a path anyway, but
+        // a manifest that lists one is not admitted at all.
+        if self.sysfs.len() > MAX_SYSFS_ATTRIBUTES {
+            return rule("sysfs list is too long");
+        }
+        unique(self.sysfs.iter().map(String::as_str), "sysfs attribute")?;
+        if !self.sysfs.iter().all(|a| valid_sysfs_attribute(a)) {
+            return rule("sysfs entry is not a plain attribute file name");
+        }
         if self.failure_modes.len() > 64
             || self
                 .failure_modes
@@ -687,6 +713,25 @@ mod tests {
             Manifest::parse(extra.as_bytes()),
             Err(ManifestError::Json(_))
         ));
+    }
+
+    #[test]
+    fn a_sysfs_entry_must_be_a_plain_attribute_name() {
+        let with =
+            |list: &str| SAMPLE.replacen("\"links\"", &format!("\"sysfs\": {list}, \"links\""), 1);
+        assert!(Manifest::parse(with(r#"["name","in0_input","w1_slave"]"#).as_bytes()).is_ok());
+        for bad in [
+            r#"["../name"]"#,
+            r#"["/etc/passwd"]"#,
+            r#"["device/serial"]"#,
+            r#"[".."]"#,
+            r#"["."]"#,
+            r#"["a\\b"]"#,
+            r#"["name","name"]"#,
+            r#"[""]"#,
+        ] {
+            assert!(Manifest::parse(with(bad).as_bytes()).is_err(), "{bad}");
+        }
     }
 
     #[test]

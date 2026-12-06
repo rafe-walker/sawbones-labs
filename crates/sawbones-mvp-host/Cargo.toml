@@ -12,7 +12,16 @@ workspace = true
 
 [features]
 default = []
-in-process-meter = ["dep:sawbones-xdm1241"]
+# The simulated world and the tests run the readers in process (#534). The Pi
+# build leaves both features off: the meter and the hwmon and IIO sensors run
+# as driver programs and the daemon links neither reader crate.
+#
+# `in-process-meter` also turns on `in-process-sensors`: the simulated bench
+# (`sawd --sim`, the fakes, the CI smoke jobs that build with
+# `--features in-process-meter`) has the meter and the sensors together, and
+# the CI workflow that builds it is a protected file.
+in-process-meter = ["dep:sawbones-xdm1241", "in-process-sensors"]
+in-process-sensors = ["dep:sawbones-powerz", "dep:sawbones-sysfs-sensors"]
 
 [[bin]]
 name = "sawd"
@@ -42,14 +51,16 @@ sawbones-pinecil = { path = "../sawbones-pinecil" }
 # The operation kinds of a change and what each declares (design 9.1):
 # classification stays in the policy crate.
 sawbones-policy = { path = "../sawbones-policy" }
-sawbones-powerz = { path = "../sawbones-powerz" }
+# The power meter's and the header sensors' in-process readers, only for the
+# simulated world and the tests (feature `in-process-sensors`).
+sawbones-powerz = { path = "../sawbones-powerz", optional = true }
 sawbones-reading = { path = "../sawbones-reading" }
 sawbones-serial = { path = "../sawbones-serial" }
 # Listen-only capture of serial lines the bench does not own.
 sawbones-serial-tap = { path = "../sawbones-serial-tap" }
 # The latch's origin type, shared with sawbones-mcp's envelope.
 sawbones-supervisor = { path = "../sawbones-supervisor" }
-sawbones-sysfs-sensors = { path = "../sawbones-sysfs-sensors" }
+sawbones-sysfs-sensors = { path = "../sawbones-sysfs-sensors", optional = true }
 # The meter's in-process reader, only for the simulated world and the tests
 # (feature `in-process-meter`). The Pi build leaves it off: the meter runs as
 # a driver program (#534) and the daemon does not link the reader.

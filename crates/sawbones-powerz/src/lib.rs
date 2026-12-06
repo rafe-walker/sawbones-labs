@@ -1,8 +1,7 @@
 //! # sawbones-powerz: PROVISIONAL
 //!
 //! A **read-only** reader for the ChargerLAB POWER-Z KM003C USB-C power meter
-//! as the Linux `powerz` hwmon driver exposes it, plus a pure charge and
-//! energy integrator. Part of the bench MVP (`docs/saw-mvp-parts.md`):
+//! as the Linux `powerz` hwmon driver exposes it. Part of the bench MVP (`docs/saw-mvp-parts.md`):
 //! low voltage, read-only, ahead of P1, not following the module standard.
 //!
 //! **Status.** Written from the upstream kernel source and documentation
@@ -18,8 +17,6 @@
 //!   supply, temperature. Values are exact decimal text made from integer
 //!   milli-units; no float is used.
 //! - [`discover`]: finds `powerz` directories under a hwmon class directory.
-//! - [`EnergyIntegrator`]: pure, integer-only charge and energy totals from
-//!   (time, voltage, current) samples, split by current direction.
 //! - [`Channel`] and [`milli_to_decimal`]: the channel table and the
 //!   conversion.
 //!
@@ -38,6 +35,10 @@
 //!
 //! ## What is not here
 //!
+//! - Charge and energy. The integer integrator that lived here moved to the
+//!   daemon's host crate (`sawbones_mvp_host::energy`) when the daemon stopped
+//!   linking this crate (#534, step 4): the host computes energy from the
+//!   `vbus` and `ibus` observations, whoever produced them.
 //! - Any write, any switching, any configuration. The meter cannot be
 //!   changed through this crate.
 //! - USB Power Delivery data, e-marker data and the meter's own energy
@@ -58,10 +59,8 @@
 
 pub mod channel;
 pub mod decimal;
-pub mod energy;
 pub mod reader;
 
 pub use channel::Channel;
 pub use decimal::milli_to_decimal;
-pub use energy::{EnergyIntegrator, EnergyTotals, IntegratorError, Sample};
 pub use reader::{discover, Km003c, DEFAULT_UNCERTAINTY_NS, HWMON_NAME};

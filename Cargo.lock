@@ -1329,6 +1329,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "saw-driver-sysfs-sensors"
+version = "0.0.0"
+dependencies = [
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-powerz",
+ "sawbones-reading",
+ "sawbones-sysfs-sensors",
+]
+
+[[package]]
 name = "sawbones-approval-helper"
 version = "0.0.0"
 dependencies = [
@@ -1373,6 +1384,7 @@ dependencies = [
  "libc",
  "rustix",
  "saw-driver-owon-xdm",
+ "saw-driver-sysfs-sensors",
  "sawbones-driver-protocol",
  "sawbones-driver-sdk",
  "sawbones-instrument",
@@ -1606,7 +1618,6 @@ dependencies = [
  "sawbones-instrument",
  "sawbones-reading",
  "serde_json",
- "thiserror",
 ]
 
 [[package]]

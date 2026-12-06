@@ -47,6 +47,12 @@ pub struct Limits {
     pub rate_per_sec: u32,
     /// Token bucket: burst size.
     pub rate_burst: u32,
+    /// Token bucket for link calls (a sysfs read, a write the host checks):
+    /// calls per second. Larger than the event rate because a driver that
+    /// reads many attributes per poll makes many calls, each waited on.
+    pub link_calls_per_sec: u32,
+    /// Token bucket for link calls: burst size.
+    pub link_calls_burst: u32,
     /// Subscribed observations kept for the next poll.
     pub pending_observations: usize,
     /// Lines of the driver's stderr kept.
@@ -80,6 +86,8 @@ impl Default for Limits {
             inbox_hard: 512,
             rate_per_sec: 200,
             rate_burst: 64,
+            link_calls_per_sec: 2_000,
+            link_calls_burst: 256,
             pending_observations: 256,
             log_lines: 64,
             log_line_bytes: 512,
