@@ -341,6 +341,13 @@ impl Bench {
         self.planner = Planner::new(first_after);
     }
 
+    /// Mints an `rd-N` for a span of recorded readings, as a finished capture
+    /// does (tests).
+    #[cfg(test)]
+    pub(crate) fn mint_span_for_test(&mut self, span: &crate::handles::Span<'_>) -> Option<u32> {
+        self.handles.mint_span(&self.host, span)
+    }
+
     /// Handle housekeeping (pruning handles whose readings are past
     /// retention); the daemon calls it with its host ticks.
     pub fn maintain_handles(&mut self) {
@@ -379,10 +386,11 @@ impl Bench {
             changes,
             config_signed,
             safe,
+            handles,
             ..
         } = self;
         let at = host.now();
-        safe.observe_jobs(host);
+        safe.observe_jobs(host, handles.as_mut());
         let mut seen: Vec<(String, Value)> = Vec::with_capacity(host.slots().len() + 6);
         let bench_fields = unit_stable(host, vocab, config_signed.is_signed());
         seen.push(("bench".to_owned(), unit_content(host, &bench_fields)));
@@ -5019,6 +5027,7 @@ fn render(bench: &mut Bench, arguments: Value) -> Envelope {
                 })
                 .collect(),
             marks_dropped: j.marks_dropped,
+            rd: j.rd.map(|n| format!("rd-{n}")),
         })
     };
     let mut resolve = |h: Handle| -> Result<Vec<Vec<Fact>>, &'static str> {

@@ -1177,11 +1177,17 @@ impl SafeLane {
     /// Looks at every waiting request's source and judges the readings that
     /// arrived; each request that ends is written to the bench log as a
     /// host-written note. Called after each host tick.
-    pub fn observe_jobs(&mut self, host: &crate::host::Host) {
+    pub fn observe_jobs(
+        &mut self,
+        host: &crate::host::Host,
+        handles: &mut dyn crate::handles::HandleBackend,
+    ) {
         // Each running capture takes the readings that arrived and judges its
         // conditions; a stop condition ends the job, a mark condition adds a
         // mark. Both are kept in the job.
         let _ = self.captures.pump(host);
+        // A capture that has ended gets its `rd-N`, owned by its principal.
+        let _ = self.captures.mint_ended(host, handles);
         for done in self.jobs.observe(host) {
             // A full log drops the note; the job's own state still says how
             // it ended.
