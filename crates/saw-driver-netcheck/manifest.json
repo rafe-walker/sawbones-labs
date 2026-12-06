@@ -1,0 +1,273 @@
+{
+ "schema": 1,
+ "driver": {
+  "name": "netcheck.passive",
+  "version": "0.1.0",
+  "protocol_min": {
+   "major": 1,
+   "minor": 0
+  },
+  "protocol_max": {
+   "major": 1,
+   "minor": 0
+  },
+  "license": "Apache-2.0",
+  "source_repository": "https://github.com/rafe-walker/sawbones-labs",
+  "source_commit": "see the release attestation"
+ },
+ "families": [
+  {
+   "model": "a wired network interface of the unit computer",
+   "probe": "the interface's operstate file answers; an interface name says nothing about the adapter behind it, so no identity is claimed"
+  }
+ ],
+ "links": [
+  "sysfs",
+  "command"
+ ],
+ "channels": [
+  {
+   "name": "link_speed",
+   "quantity": "link_speed",
+   "unit": "Mbit/s",
+   "min": "0",
+   "max": "1000000",
+   "resolution": "1 Mbit/s, as the kernel negotiated it",
+   "accuracy": "the negotiated rate, not a throughput"
+  },
+  {
+   "name": "carrier",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "one if the kernel sees a carrier",
+   "accuracy": "the kernel's own carrier file"
+  },
+  {
+   "name": "rx_packets",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_packets",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_bytes",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_bytes",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_dropped",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_dropped",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "multicast",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "collisions",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_length_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_over_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_crc_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_frame_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_fifo_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_missed_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_aborted_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_carrier_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_fifo_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_heartbeat_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "tx_window_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "rx_long_length_errors",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "1 count, a counter since the driver loaded",
+   "accuracy": "the driver's own counter; a name is only served if it is on this list"
+  },
+  {
+   "name": "counters_dropped",
+   "quantity": "count",
+   "min": "0",
+   "max": "18446744073709551615",
+   "resolution": "how many counters the check saw and did not serve because their names are not on this list",
+   "accuracy": "a count kept by the check"
+  }
+ ],
+ "settings": [],
+ "writes": [],
+ "sysfs": [
+  "operstate",
+  "carrier",
+  "speed",
+  "duplex"
+ ],
+ "commands": [
+  {
+   "name": "ethtool_stats",
+   "program": "ethtool",
+   "argv": [
+    "-S",
+    "{interface}"
+   ],
+   "slots": [],
+   "fixed": [
+    "interface"
+   ],
+   "effect": "query",
+   "max_stdout_bytes": 24576,
+   "deadline_ms": 10000
+  }
+ ],
+ "failure_modes": [
+  {
+   "symptom": "no readings and the instrument is withheld as absent",
+   "cause": "the interface does not exist under the configured net_root (the name is wrong, or the adapter is unplugged)",
+   "check": "list the interfaces under /sys/class/net"
+  },
+  {
+   "symptom": "link channels but no counters",
+   "cause": "ethtool is missing, the adapter's driver has no statistics, or the statistics are longer than the 24 KiB the driver protocol can carry in one frame (the output is then cut and the read fails)",
+   "check": "run ethtool -S on the interface by hand and count the bytes"
+  },
+  {
+   "symptom": "counters_dropped grows",
+   "cause": "the adapter reports counters whose names are not on the list of served channels",
+   "check": "this is by design: only the standard counters are served"
+  }
+ ]
+}

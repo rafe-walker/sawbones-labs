@@ -946,6 +946,46 @@ mod tests {
         }
 
         #[test]
+        fn regression_534_a_tree_link_reads_only_listed_paths_and_a_flat_link_takes_no_path() {
+            let root = scratch("tree");
+            fs::create_dir_all(root.join("dev/class/thermal/zone0")).unwrap();
+            fs::write(root.join("dev/class/thermal/zone0/temp"), "48312\n").unwrap();
+            fs::write(root.join("dev/class/thermal/zone0/policy"), "step_wise\n").unwrap();
+            fs::write(root.join("secret"), "outside\n").unwrap();
+            let m = listing(&["class/thermal/zone0/temp"]);
+            let mut tree =
+                LinkSet::new().with("dev", HostLink::Sysfs(SysfsLink::tree(root.join("dev"))));
+            // A listed path is read.
+            assert_eq!(
+                call(&mut tree, &m, "class/thermal/zone0/temp").0,
+                LinkResult::Data {
+                    data: Bytes(b"48312\n".to_vec())
+                }
+            );
+            // A path that exists but is not on the list, and every way of
+            // leaving the root, are refused (each is one refusal).
+            for bad in [
+                "class/thermal/zone0/policy",
+                "../secret",
+                "/etc/passwd",
+                "class/thermal/../../../secret",
+            ] {
+                let r = call(&mut tree, &m, bad);
+                assert!(
+                    r.1 && matches!(r.0, LinkResult::Refused { .. }),
+                    "{bad}: {r:?}"
+                );
+            }
+            // A link to one device directory takes plain names only, even
+            // for a path the manifest lists.
+            let mut flat = set_for(&root);
+            fs::create_dir_all(root.join("dev/class")).unwrap();
+            let r = call(&mut flat, &m, "class/thermal/zone0/temp");
+            assert!(r.1 && matches!(r.0, LinkResult::Refused { .. }), "{r:?}");
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
         fn regression_534_a_name_not_on_the_manifest_list_is_refused_though_the_file_exists() {
             let root = scratch("unlisted");
             fs::write(root.join("dev/name"), "x").unwrap();

@@ -625,7 +625,7 @@ pub enum Endpoint {
     /// The passive network checks on one interface.
     Net {
         /// The interface name.
-        interface: sawbones_netcheck::Interface,
+        interface: sawbones_devargs::Interface,
         /// Where link state is read (`/sys/class/net`).
         net_root: PathBuf,
     },
@@ -1056,11 +1056,14 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
     }
     // The meter, the hwmon and IIO sensors and the radar run as driver
     // programs (#534, steps 2, 4 and 5), and so do the serial taps (step 6)
-    // and the Pinecil (step 7); every other kind is built in the daemon.
+    // and the Pinecil (step 7), the unit's health and the passive network
+    // check (step 8); every other kind is built in the daemon.
     if kind != Kind::Xdm1241
         && kind != Kind::Ld2410
         && kind != Kind::SerialTap
         && kind != Kind::Pinecil
+        && kind != Kind::Brain
+        && kind != Kind::Netcheck
         && !kind.is_sysfs()
     {
         for (present, key) in [
@@ -1101,7 +1104,7 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
             .as_deref()
             .ok_or_else(|| invalid(format!("instrument {id}: kind netcheck needs 'interface'")))
             .and_then(|i| {
-                sawbones_netcheck::Interface::new(i).map_err(|_| {
+                sawbones_devargs::Interface::new(i).map_err(|_| {
                     invalid(format!(
                         "instrument {id}: 'interface' must be a kernel interface name such as eth0"
                     ))
@@ -1996,6 +1999,88 @@ max_skew_ms = 2000
         }
     }
 
+    /// #534 step 8: a brain and a network check take the six driver keys and
+    /// keep what they had (the roots, the interface).
+    #[test]
+    fn a_brain_and_a_netcheck_may_name_a_driver_and_keep_their_settings() {
+        let six = all_six().replace("owon.xdm", "brain.health");
+        let text = format!(
+            "[[instrument]]\nid = \"b\"\nkind = \"brain\"\nsys_root = \"/sys\"\nproc_root = \"/proc\"\n{six}"
+        );
+        let c = parse(&text).unwrap();
+        assert_eq!(
+            c.instruments[0].driver.clone().unwrap().name,
+            "brain.health"
+        );
+        let six = all_six().replace("owon.xdm", "netcheck.passive");
+        let text =
+            format!("[[instrument]]\nid = \"n\"\nkind = \"netcheck\"\ninterface = \"eth0\"\n{six}");
+        let c = parse(&text).unwrap();
+        assert_eq!(
+            c.instruments[0].driver.clone().unwrap().name,
+            "netcheck.passive"
+        );
+        let text = format!("[[instrument]]\nid = \"n\"\nkind = \"netcheck\"\n{six}");
+        assert!(message(&text).contains("needs 'interface'"));
+        let text = format!(
+            "[[instrument]]\nid = \"n\"\nkind = \"netcheck\"\ninterface = \"eth0;reboot\"\n{six}"
+        );
+        assert!(message(&text).contains("kernel interface name"));
+    }
+
+    /// #534 step 8: the daemon links neither the brain's reader nor the
+    /// network check's by default. Both are optional dependencies behind
+    /// `in-process-brain` and `in-process-netcheck`, which only the simulated
+    /// bench's features turn on, and the protected CI workflows' one feature
+    /// (`in-process-meter`) implies them. What the daemon keeps (the USB
+    /// inventory, the validated interface name) is in crates that hold no
+    /// reader.
+    #[test]
+    fn regression_534_the_daemon_does_not_link_the_brain_or_netcheck_readers_by_default() {
+        let manifest = include_str!("../Cargo.toml");
+        let table: toml::Table = manifest.parse().unwrap();
+        for (dep, feature) in [
+            ("sawbones-brain", "in-process-brain"),
+            ("sawbones-netcheck", "in-process-netcheck"),
+        ] {
+            let d = &table["dependencies"][dep];
+            assert_eq!(d["optional"].as_bool(), Some(true), "{dep}: {d:?}");
+            let list: Vec<&str> = table["features"][feature]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert_eq!(list, [format!("dep:{dep}")], "{feature}");
+            let meter = table["features"]["in-process-meter"].as_array().unwrap();
+            assert!(
+                meter.iter().any(|v| v.as_str() == Some(feature)),
+                "{feature}"
+            );
+        }
+        let default = table["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        for name in ["sawbones-usb", "sawbones-devargs"] {
+            let d = &table["dependencies"][name];
+            assert!(d.get("optional").is_none(), "{name}");
+        }
+    }
+
+    /// The daemon's list of the network check's channels is the reader
+    /// crate's and the driver manifest's.
+    #[cfg(feature = "in-process-netcheck")]
+    #[test]
+    fn the_daemons_network_channel_list_is_the_readers() {
+        assert_eq!(
+            crate::readers::NET_CHANNELS,
+            sawbones_netcheck::minted::NET_CHANNELS
+        );
+        assert_eq!(
+            crate::readers::NET_DROPPED_CHANNEL,
+            sawbones_netcheck::minted::NET_DROPPED_CHANNEL
+        );
+    }
+
     /// #534 step 5: a radar entry takes the six driver keys, keeps its port
     /// and its line settings, and nothing else about it changes. `temp_unit`
     /// stays the meter's alone.
@@ -2087,7 +2172,9 @@ max_skew_ms = 2000
                 "in-process-sensors",
                 "in-process-radar",
                 "in-process-taps",
-                "in-process-iron"
+                "in-process-iron",
+                "in-process-brain",
+                "in-process-netcheck"
             ]
         );
     }

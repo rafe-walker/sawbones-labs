@@ -23,6 +23,10 @@
 //! hub) is the one the USB core uses; the parent of `1-1.4` is `1-1`, and
 //! the parent of `1-1` is the root hub `usb1`.
 
+#![forbid(unsafe_code)]
+
+mod attr;
+
 use std::fs;
 use std::path::Path;
 
@@ -31,7 +35,7 @@ use sawbones_instrument::{InstrumentError, RAW_TEXT_MAX_BYTES};
 use sawbones_reading::WorldText;
 use serde::{Deserialize, Serialize};
 
-use crate::attr::Attr;
+use attr::Attr;
 
 /// Most hubs in a chain: five hubs plus the device (USB 2.0 tier limit).
 const MAX_PORT_DEPTH: usize = 7;

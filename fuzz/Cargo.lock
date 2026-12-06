@@ -257,15 +257,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sawbones-brain"
-version = "0.0.0"
-dependencies = [
- "sawbones-instrument",
- "sawbones-reading",
- "serde",
-]
-
-[[package]]
 name = "sawbones-busguard"
 version = "0.0.0"
 dependencies = [
@@ -429,7 +420,6 @@ name = "sawbones-mvp-host"
 version = "0.0.0"
 dependencies = [
  "rustix",
- "sawbones-brain",
  "sawbones-capture",
  "sawbones-devargs",
  "sawbones-driver-host",
@@ -438,11 +428,11 @@ dependencies = [
  "sawbones-instrument",
  "sawbones-joint",
  "sawbones-mcp",
- "sawbones-netcheck",
  "sawbones-policy",
  "sawbones-reading",
  "sawbones-serial",
  "sawbones-supervisor",
+ "sawbones-usb",
  "serde",
  "serde_json",
  "sha2",
@@ -454,6 +444,7 @@ dependencies = [
 name = "sawbones-netcheck"
 version = "0.0.0"
 dependencies = [
+ "sawbones-devargs",
  "sawbones-instrument",
  "sawbones-reading",
  "serde",
@@ -551,6 +542,15 @@ version = "0.0.0"
 dependencies = [
  "sawbones-instrument",
  "sawbones-reading",
+]
+
+[[package]]
+name = "sawbones-usb"
+version = "0.0.0"
+dependencies = [
+ "sawbones-instrument",
+ "sawbones-reading",
+ "serde",
 ]
 
 [[package]]

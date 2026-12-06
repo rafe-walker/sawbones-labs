@@ -141,6 +141,13 @@ impl<R: CommandRunner> NetCheck<R> {
         self
     }
 
+    /// Reads the link state from the interface's own directory seen through
+    /// `dir` (a driver program's `sysfs` link) and not from a root.
+    pub fn with_link_dir(mut self, dir: sawbones_instrument::sysfs::SysfsDir) -> Self {
+        self.probe = LinkProbe::from_dir(dir);
+        self
+    }
+
     /// Names the interface that carries the brain's own management link. A
     /// cable test on it is refused unless its consent is
     /// [`Disruption::link_down_on_management_link`].

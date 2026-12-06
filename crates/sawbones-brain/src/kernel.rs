@@ -5,13 +5,11 @@
 //! `(major, minor)`, by [`parse_kernel_release`], which works on the raw
 //! string before it is wrapped.
 
-use std::path::Path;
-
-use sawbones_instrument::sysfs::SysfsDir;
 use sawbones_instrument::{InstrumentError, RAW_TEXT_MAX_BYTES};
 use sawbones_reading::WorldText;
 use serde::{Deserialize, Serialize};
 
+use crate::tree::Tree;
 use crate::{Note, Piece, Problem};
 
 /// A Linux kernel version, major then minor. Ordered the way versions are.
@@ -97,14 +95,10 @@ impl BrainInfo {
     /// Reads the kernel release and board model under `proc_root`. A missing
     /// file is `None` plus a [`Note`], not an error; any other failure is `None` and goes
     /// into `problems`.
-    pub(crate) fn read(
-        proc_root: &Path,
-        problems: &mut Vec<Problem>,
-        notes: &mut Vec<Note>,
-    ) -> Self {
+    pub(crate) fn read(proc: &Tree, problems: &mut Vec<Problem>, notes: &mut Vec<Note>) -> Self {
         let mut kernel_release = None;
         let mut kernel = None;
-        let kdir = SysfsDir::new(proc_root.join("sys").join("kernel"));
+        let kdir = proc.dir("sys/kernel");
         match kdir.read_bytes("osrelease") {
             Ok(bytes) => {
                 if let Ok(text) = std::str::from_utf8(&bytes) {
@@ -120,7 +114,7 @@ impl BrainInfo {
         }
 
         let mut board_model = None;
-        let ddir = SysfsDir::new(proc_root.join("device-tree"));
+        let ddir = proc.dir("device-tree");
         match ddir.read_bytes("model") {
             Ok(bytes) => {
                 // Device-tree strings end in a NUL byte; nothing after the

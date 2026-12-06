@@ -482,6 +482,22 @@ pub fn valid_sysfs_attribute(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
 }
 
+/// Most components in a relative `sysfs` path.
+pub const MAX_SYSFS_PATH_COMPONENTS: usize = 6;
+
+/// Whether `name` is a relative path of plain attribute names, joined by `/`:
+/// 1 to 96 bytes, at most [`MAX_SYSFS_PATH_COMPONENTS`] components, each one
+/// [`valid_sysfs_attribute`] (so no `.`, no `..`, no empty component, no
+/// leading or trailing `/`). What a manifest may list for a driver that reads
+/// a tree (the brain reads `class/thermal/thermal_zone0/temp` under `/sys`).
+/// Whether a link accepts a path at all is the link's decision: a link to one
+/// device directory takes plain names only.
+pub fn valid_sysfs_path(name: &str) -> bool {
+    (1..=96).contains(&name.len())
+        && name.split('/').count() <= MAX_SYSFS_PATH_COMPONENTS
+        && name.split('/').all(valid_sysfs_attribute)
+}
+
 fn printable(s: &str) -> bool {
     s.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
@@ -792,15 +808,15 @@ impl Manifest {
         for c in &self.commands {
             c.validate()?;
         }
-        // A sysfs entry is one attribute file name in the configured
-        // directory, never a path: the daemon would refuse a path anyway, but
-        // a manifest that lists one is not admitted at all.
+        // A sysfs entry is a relative path of plain names (usually one): no
+        // `..`, no absolute name, no empty part, so a manifest that lists
+        // anything else is not admitted at all.
         if self.sysfs.len() > MAX_SYSFS_ATTRIBUTES {
             return rule("sysfs list is too long");
         }
         unique(self.sysfs.iter().map(String::as_str), "sysfs attribute")?;
-        if !self.sysfs.iter().all(|a| valid_sysfs_attribute(a)) {
-            return rule("sysfs entry is not a plain attribute file name");
+        if !self.sysfs.iter().all(|a| valid_sysfs_path(a)) {
+            return rule("sysfs entry is not a relative path of plain attribute names");
         }
         if self.failure_modes.len() > 64
             || self
@@ -930,14 +946,22 @@ mod tests {
     }
 
     #[test]
-    fn a_sysfs_entry_must_be_a_plain_attribute_name() {
+    fn a_sysfs_entry_must_be_a_plain_name_or_a_relative_path_of_plain_names() {
         let with =
             |list: &str| SAMPLE.replacen("\"links\"", &format!("\"sysfs\": {list}, \"links\""), 1);
         assert!(Manifest::parse(with(r#"["name","in0_input","w1_slave"]"#).as_bytes()).is_ok());
+        assert!(Manifest::parse(
+            with(r#"["class/thermal/thermal_zone0/temp","sys/kernel/osrelease"]"#).as_bytes()
+        )
+        .is_ok());
         for bad in [
             r#"["../name"]"#,
             r#"["/etc/passwd"]"#,
-            r#"["device/serial"]"#,
+            r#"["a//b"]"#,
+            r#"["a/"]"#,
+            r#"["a/../b"]"#,
+            r#"["a/./b"]"#,
+            r#"["a/b/c/d/e/f/g"]"#,
             r#"[".."]"#,
             r#"["."]"#,
             r#"["a\\b"]"#,

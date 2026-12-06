@@ -1,0 +1,26 @@
+[package]
+name = "saw-driver-netcheck"
+description = "PROVISIONAL driver program for the passive network check (#534, step 8): the link state of one interface and the counters of `ethtool -S <interface>`, nothing else. Wraps the sawbones-netcheck reader with the driver SDK, so the daemon runs it as a separate, sandboxed process, reads the interface's sysfs files for it, runs the one command line it may ask for, and no longer links the reader for the daemon's passive check. It never sends a frame and never drops a link. Has a sim mode. Not yet run on the real board."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "saw_driver_netcheck"
+path = "src/lib.rs"
+
+[[bin]]
+name = "saw-driver-netcheck"
+path = "src/main.rs"
+
+[dependencies]
+sawbones-devargs = { path = "../sawbones-devargs" }
+sawbones-driver-sdk = { path = "../sawbones-driver-sdk" }
+sawbones-instrument = { path = "../sawbones-instrument" }
+sawbones-netcheck = { path = "../sawbones-netcheck" }
+sawbones-reading = { path = "../sawbones-reading" }

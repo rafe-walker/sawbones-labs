@@ -88,6 +88,7 @@ mod decimal;
 pub mod error;
 pub mod iperf;
 pub mod link;
+pub mod minted;
 mod netcheck;
 mod observe;
 pub mod runner;

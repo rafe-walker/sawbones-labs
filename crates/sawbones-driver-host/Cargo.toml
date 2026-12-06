@@ -13,7 +13,7 @@ workspace = true
 [features]
 # The sim driver binary used by the tests. The daemon builds this crate with
 # default-features = false.
-default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests", "radar-tests", "tap-tests", "iron-tests"]
+default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests", "radar-tests", "tap-tests", "iron-tests", "brain-tests", "net-tests"]
 sim-driver = ["dep:sawbones-driver-sdk"]
 # Starting a driver as a plain child of the daemon's own user (no root
 # spawner, no separate user, no cgroup). For CI, tests and the sim only: the
@@ -47,6 +47,14 @@ tap-tests = ["sim-driver", "dep:saw-driver-serial-tap"]
 # driver code under this supervisor, over the daemon's `command` link with a
 # scripted `busctl`, and the daemon's host loop on top for the joint watch.
 iron-tests = ["sim-driver", "dep:saw-driver-pinecil"]
+
+# The same for the unit's health (#534 step 8): the real driver code under this
+# supervisor, over two tree-reading `sysfs` links laid out like /sys and /proc.
+brain-tests = ["sim-driver", "dep:saw-driver-brain"]
+
+# The same for the passive network check (#534 step 8): the real driver code
+# over a `sysfs` link and a `command` link with a scripted `ethtool`.
+net-tests = ["sim-driver", "dep:saw-driver-netcheck"]
 
 [[bin]]
 name = "saw-driver-launch"
@@ -85,6 +93,26 @@ required-features = ["tap-tests"]
 name = "pinecil-under-test"
 path = "src/bin/pinecil-under-test.rs"
 required-features = ["iron-tests"]
+
+[[bin]]
+name = "brain-under-test"
+path = "src/bin/brain-under-test.rs"
+required-features = ["brain-tests"]
+
+[[bin]]
+name = "netcheck-under-test"
+path = "src/bin/netcheck-under-test.rs"
+required-features = ["net-tests"]
+
+[[test]]
+name = "brain"
+path = "tests/brain.rs"
+required-features = ["brain-tests"]
+
+[[test]]
+name = "netcheck"
+path = "tests/netcheck.rs"
+required-features = ["net-tests"]
 
 [[test]]
 name = "pinecil"
@@ -138,6 +166,8 @@ saw-driver-sysfs-sensors = { path = "../saw-driver-sysfs-sensors", optional = tr
 saw-driver-ld2410 = { path = "../saw-driver-ld2410", optional = true }
 saw-driver-serial-tap = { path = "../saw-driver-serial-tap", optional = true }
 saw-driver-pinecil = { path = "../saw-driver-pinecil", optional = true }
+saw-driver-brain = { path = "../saw-driver-brain", optional = true }
+saw-driver-netcheck = { path = "../saw-driver-netcheck", optional = true }
 
 # Sealed executable copy and the stage-1 sandbox (Linux only); the same safe
 # crates the plugin host and the serial crates already use.

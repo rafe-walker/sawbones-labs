@@ -10,9 +10,13 @@
 //! - [`BluetoothAddress`] and [`AdapterName`]: both become parts of a D-Bus
 //!   object path that is passed to `busctl` as one argument, so nothing but
 //!   hexadecimal digits, colons and the adapter pattern gets through.
+//! - [`Interface`]: a kernel network interface name, which becomes an
+//!   argument of `ethtool` and a directory under `/sys/class/net`.
 
 #![forbid(unsafe_code)]
 
 mod address;
+mod interface;
 
 pub use address::{AdapterName, AddressError, BluetoothAddress};
+pub use interface::{Interface, InterfaceError};

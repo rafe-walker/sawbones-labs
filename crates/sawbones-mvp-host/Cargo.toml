@@ -28,11 +28,15 @@ in-process-meter = [
     "in-process-radar",
     "in-process-taps",
     "in-process-iron",
+    "in-process-brain",
+    "in-process-netcheck",
 ]
 in-process-sensors = ["dep:sawbones-powerz", "dep:sawbones-sysfs-sensors"]
 in-process-radar = ["dep:sawbones-ld2410"]
 in-process-taps = ["dep:sawbones-serial-tap"]
 in-process-iron = ["dep:sawbones-pinecil"]
+in-process-brain = ["dep:sawbones-brain"]
+in-process-netcheck = ["dep:sawbones-netcheck"]
 
 [[bin]]
 name = "sawd"
@@ -44,7 +48,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
-sawbones-brain = { path = "../sawbones-brain" }
+sawbones-brain = { path = "../sawbones-brain", optional = true }
+sawbones-usb = { path = "../sawbones-usb" }
 # The export envelope and outbox: the reading sink writes there.
 sawbones-export = { path = "../sawbones-export" }
 sawbones-instrument = { path = "../sawbones-instrument" }
@@ -58,8 +63,10 @@ sawbones-ld2410 = { path = "../sawbones-ld2410", optional = true }
 sha2 = { version = "0.11", default-features = false }
 # The server loop, the result envelope and the handle store (T.R.I.A.G.E.).
 sawbones-mcp = { path = "../sawbones-mcp" }
-# Passive checks only: the host reaches NetCheck through the Instrument trait.
-sawbones-netcheck = { path = "../sawbones-netcheck" }
+# The passive network check's in-process reader, only for the simulated world
+# and the tests (feature `in-process-netcheck`). The Pi build leaves it off:
+# the check runs as a driver program (#534, step 8).
+sawbones-netcheck = { path = "../sawbones-netcheck", optional = true }
 # The Pinecil's in-process reader, only for the simulated world and the tests
 # (feature `in-process-iron`). The Pi build leaves it off: the iron runs as a
 # driver program (#534, step 7) and the daemon does not link the reader.
@@ -109,3 +116,5 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs", "
 sawbones-mvp-host = { path = ".", features = ["in-process-meter"] }
 sawbones-serial-tap = { path = "../sawbones-serial-tap" }
 sawbones-pinecil = { path = "../sawbones-pinecil" }
+sawbones-brain = { path = "../sawbones-brain" }
+sawbones-netcheck = { path = "../sawbones-netcheck" }

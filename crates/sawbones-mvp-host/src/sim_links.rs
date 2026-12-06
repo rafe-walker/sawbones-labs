@@ -8,6 +8,7 @@ use std::time::Duration;
 
 #[cfg(feature = "in-process-taps")]
 use sawbones_instrument::ListenLink;
+#[cfg(feature = "in-process-netcheck")]
 use sawbones_netcheck::{CommandLine, CommandRunner, Exit, RunError, RunLimits, RunOutput};
 #[cfg(feature = "in-process-taps")]
 use sawbones_serial_tap::synthetic;
@@ -82,9 +83,11 @@ pub const SIM_ETHTOOL_STATS: &str = "NIC statistics:\n     rx_packets: 1000\n   
 
 /// A command runner that answers the statistics read and refuses anything
 /// else, so a test sees at once if the host ever asked for more.
+#[cfg(feature = "in-process-netcheck")]
 #[derive(Debug, Clone, Default)]
 pub struct SimNetRunner;
 
+#[cfg(feature = "in-process-netcheck")]
 impl CommandRunner for SimNetRunner {
     fn run(&mut self, command: &CommandLine, _limits: &RunLimits) -> Result<RunOutput, RunError> {
         if command.program().name() == "ethtool"

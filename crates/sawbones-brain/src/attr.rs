@@ -4,7 +4,7 @@
 //! [`WorldText`] (in provenance and in errors). Nothing here puts file
 //! contents into an error message.
 
-use sawbones_instrument::sysfs::SysfsDir;
+use crate::tree::Dir;
 use sawbones_instrument::{InstrumentError, RAW_TEXT_MAX_BYTES};
 use sawbones_reading::WorldText;
 
@@ -15,7 +15,7 @@ pub(crate) struct Attr {
 
 impl Attr {
     /// Reads `attr` from `dir`, at most `ATTR_MAX_BYTES` bytes.
-    pub(crate) fn read(dir: &SysfsDir, attr: &str) -> Result<Self, InstrumentError> {
+    pub(crate) fn read(dir: &Dir, attr: &str) -> Result<Self, InstrumentError> {
         Ok(Self {
             raw: dir.read_bytes(attr)?,
         })

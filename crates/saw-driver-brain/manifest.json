@@ -1,0 +1,254 @@
+{
+ "schema": 1,
+ "driver": {
+  "name": "brain.health",
+  "version": "0.1.0",
+  "protocol_min": {
+   "major": 1,
+   "minor": 0
+  },
+  "protocol_max": {
+   "major": 1,
+   "minor": 0
+  },
+  "license": "Apache-2.0",
+  "source_repository": "https://github.com/rafe-walker/sawbones-labs",
+  "source_commit": "see the release attestation"
+ },
+ "families": [
+  {
+   "model": "Raspberry Pi Compute Module 4 on a Waveshare CM4-IO-BASE-B carrier",
+   "probe": "the SoC temperature file answers; the kernel release and the device-tree model are the identity, and the model string is the board's own label"
+  }
+ ],
+ "links": [
+  "sysfs"
+ ],
+ "channels": [
+  {
+   "name": "soc",
+   "quantity": "temp",
+   "unit": "°C",
+   "min": "-100",
+   "max": "300",
+   "resolution": "1 millidegree (the kernel reports thousandths)",
+   "accuracy": "the SoC's own sensor; zone 0 being the SoC on this image is to verify"
+  },
+  {
+   "name": "fan",
+   "quantity": "speed_rotational",
+   "unit": "rpm",
+   "min": "0",
+   "max": "1000000",
+   "resolution": "1 rpm",
+   "accuracy": "the fan controller's tachometer; to verify"
+  },
+  {
+   "name": "fan_pwm",
+   "quantity": "level",
+   "min": "0",
+   "max": "255",
+   "resolution": "1 step of the controller's 0 to 255 scale; no unit is claimed",
+   "accuracy": "to verify"
+  },
+  {
+   "name": "fan_present",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "one if a fan controller node answers",
+   "accuracy": "to verify"
+  },
+  {
+   "name": "fan_fault",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the controller's own fault flag",
+   "accuracy": "to verify"
+  },
+  {
+   "name": "rtc_present",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "one if the real-time clock node answers",
+   "accuracy": "to verify"
+  },
+  {
+   "name": "undervoltage_now",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the supply is below the firmware's threshold now",
+   "accuracy": "firmware flag, as the kernel exposes it; the file is unverified on the 6.12 kernel"
+  },
+  {
+   "name": "freq_capped_now",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the ARM frequency is capped now",
+   "accuracy": "firmware flag, as the kernel exposes it; the file is unverified on the 6.12 kernel"
+  },
+  {
+   "name": "throttled_now",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the SoC is throttled now",
+   "accuracy": "firmware flag, as the kernel exposes it; the file is unverified on the 6.12 kernel"
+  },
+  {
+   "name": "soft_temp_limit_now",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the soft temperature limit is active now",
+   "accuracy": "firmware flag, as the kernel exposes it; the file is unverified on the 6.12 kernel"
+  },
+  {
+   "name": "undervoltage_occurred",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the supply has been under voltage since boot (sticky)",
+   "accuracy": "firmware flag, as the kernel exposes it; the file is unverified on the 6.12 kernel"
+  },
+  {
+   "name": "freq_capped_occurred",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the ARM frequency has been capped since boot",
+   "accuracy": "firmware flag, as the kernel exposes it; the file is unverified on the 6.12 kernel"
+  },
+  {
+   "name": "throttled_occurred",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the SoC has been throttled since boot",
+   "accuracy": "firmware flag, as the kernel exposes it; the file is unverified on the 6.12 kernel"
+  },
+  {
+   "name": "soft_temp_limit_occurred",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "the soft temperature limit has been active since boot",
+   "accuracy": "firmware flag, as the kernel exposes it; the file is unverified on the 6.12 kernel"
+  }
+ ],
+ "settings": [],
+ "writes": [],
+ "sysfs": [
+  "class/thermal/thermal_zone0/temp",
+  "class/hwmon/hwmon0/name",
+  "class/hwmon/hwmon0/fan1_input",
+  "class/hwmon/hwmon0/pwm1",
+  "class/hwmon/hwmon0/fan1_fault",
+  "class/hwmon/hwmon0/in0_lcrit_alarm",
+  "class/hwmon/hwmon1/name",
+  "class/hwmon/hwmon1/fan1_input",
+  "class/hwmon/hwmon1/pwm1",
+  "class/hwmon/hwmon1/fan1_fault",
+  "class/hwmon/hwmon1/in0_lcrit_alarm",
+  "class/hwmon/hwmon2/name",
+  "class/hwmon/hwmon2/fan1_input",
+  "class/hwmon/hwmon2/pwm1",
+  "class/hwmon/hwmon2/fan1_fault",
+  "class/hwmon/hwmon2/in0_lcrit_alarm",
+  "class/hwmon/hwmon3/name",
+  "class/hwmon/hwmon3/fan1_input",
+  "class/hwmon/hwmon3/pwm1",
+  "class/hwmon/hwmon3/fan1_fault",
+  "class/hwmon/hwmon3/in0_lcrit_alarm",
+  "class/hwmon/hwmon4/name",
+  "class/hwmon/hwmon4/fan1_input",
+  "class/hwmon/hwmon4/pwm1",
+  "class/hwmon/hwmon4/fan1_fault",
+  "class/hwmon/hwmon4/in0_lcrit_alarm",
+  "class/hwmon/hwmon5/name",
+  "class/hwmon/hwmon5/fan1_input",
+  "class/hwmon/hwmon5/pwm1",
+  "class/hwmon/hwmon5/fan1_fault",
+  "class/hwmon/hwmon5/in0_lcrit_alarm",
+  "class/hwmon/hwmon6/name",
+  "class/hwmon/hwmon6/fan1_input",
+  "class/hwmon/hwmon6/pwm1",
+  "class/hwmon/hwmon6/fan1_fault",
+  "class/hwmon/hwmon6/in0_lcrit_alarm",
+  "class/hwmon/hwmon7/name",
+  "class/hwmon/hwmon7/fan1_input",
+  "class/hwmon/hwmon7/pwm1",
+  "class/hwmon/hwmon7/fan1_fault",
+  "class/hwmon/hwmon7/in0_lcrit_alarm",
+  "class/hwmon/hwmon8/name",
+  "class/hwmon/hwmon8/fan1_input",
+  "class/hwmon/hwmon8/pwm1",
+  "class/hwmon/hwmon8/fan1_fault",
+  "class/hwmon/hwmon8/in0_lcrit_alarm",
+  "class/hwmon/hwmon9/name",
+  "class/hwmon/hwmon9/fan1_input",
+  "class/hwmon/hwmon9/pwm1",
+  "class/hwmon/hwmon9/fan1_fault",
+  "class/hwmon/hwmon9/in0_lcrit_alarm",
+  "class/hwmon/hwmon10/name",
+  "class/hwmon/hwmon10/fan1_input",
+  "class/hwmon/hwmon10/pwm1",
+  "class/hwmon/hwmon10/fan1_fault",
+  "class/hwmon/hwmon10/in0_lcrit_alarm",
+  "class/hwmon/hwmon11/name",
+  "class/hwmon/hwmon11/fan1_input",
+  "class/hwmon/hwmon11/pwm1",
+  "class/hwmon/hwmon11/fan1_fault",
+  "class/hwmon/hwmon11/in0_lcrit_alarm",
+  "class/hwmon/hwmon12/name",
+  "class/hwmon/hwmon12/fan1_input",
+  "class/hwmon/hwmon12/pwm1",
+  "class/hwmon/hwmon12/fan1_fault",
+  "class/hwmon/hwmon12/in0_lcrit_alarm",
+  "class/hwmon/hwmon13/name",
+  "class/hwmon/hwmon13/fan1_input",
+  "class/hwmon/hwmon13/pwm1",
+  "class/hwmon/hwmon13/fan1_fault",
+  "class/hwmon/hwmon13/in0_lcrit_alarm",
+  "class/hwmon/hwmon14/name",
+  "class/hwmon/hwmon14/fan1_input",
+  "class/hwmon/hwmon14/pwm1",
+  "class/hwmon/hwmon14/fan1_fault",
+  "class/hwmon/hwmon14/in0_lcrit_alarm",
+  "class/hwmon/hwmon15/name",
+  "class/hwmon/hwmon15/fan1_input",
+  "class/hwmon/hwmon15/pwm1",
+  "class/hwmon/hwmon15/fan1_fault",
+  "class/hwmon/hwmon15/in0_lcrit_alarm",
+  "devices/platform/soc/soc:firmware/get_throttled",
+  "class/rtc/rtc0/name",
+  "sys/kernel/osrelease",
+  "device-tree/model"
+ ],
+ "failure_modes": [
+  {
+   "symptom": "no readings and the instrument is withheld as absent",
+   "cause": "the SoC temperature file is not there: the sys_root in the configuration is wrong, or the thermal zone is numbered differently on this image",
+   "check": "look for class/thermal/thermal_zone0/temp under the configured sys_root"
+  },
+  {
+   "symptom": "an identity change withholds the instrument",
+   "cause": "the kernel release or the board model changed between two polls (a kernel update without a restart, or a different board)",
+   "check": "restart the daemon after a kernel update; compare the model with the board in the unit"
+  },
+  {
+   "symptom": "no fan channels",
+   "cause": "no hwmon node among hwmon0 to hwmon15 is called emc2305, emc2301, emc2302 or emc2303 (the fan overlay is missing, or the node has another name or a higher number)",
+   "check": "list class/hwmon/*/name under the sys_root"
+  },
+  {
+   "symptom": "the kernel release or board model is missing",
+   "cause": "the proc_root hides the file (ProcSubset=pid in the unit) or is wrong",
+   "check": "read sys/kernel/osrelease and device-tree/model under the proc_root"
+  }
+ ]
+}

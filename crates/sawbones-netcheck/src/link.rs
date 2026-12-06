@@ -221,7 +221,18 @@ impl LinkState {
 /// Reads link state under an injectable root.
 #[derive(Debug, Clone)]
 pub struct LinkProbe {
-    root: PathBuf,
+    at: Where,
+}
+
+/// Where the interface's directory is.
+#[derive(Debug, Clone)]
+enum Where {
+    /// `<root>/<interface>` on this machine.
+    Root(PathBuf),
+    /// The interface's directory itself, read through a source (a driver
+    /// program's `sysfs` link): it cannot be told apart from another
+    /// interface's, so the daemon's link is made for the one interface.
+    Dir(SysfsDir),
 }
 
 impl Default for LinkProbe {
@@ -275,20 +286,43 @@ impl LinkProbe {
     /// A probe that looks under `net_root` (normally [`DEFAULT_NET_ROOT`]).
     pub fn new(net_root: impl Into<PathBuf>) -> Self {
         Self {
-            root: net_root.into(),
+            at: Where::Root(net_root.into()),
+        }
+    }
+
+    /// A probe that reads the interface's own directory through `dir` (the
+    /// four attribute files are plain names in it). The caller's link is
+    /// made for the one interface the check is about.
+    pub fn from_dir(dir: SysfsDir) -> Self {
+        Self {
+            at: Where::Dir(dir),
         }
     }
 
     /// Reads the four attributes. [`CheckError::Sysfs`] with
     /// [`InstrumentError::Absent`] if the interface directory does not exist.
     pub fn read(&self, interface: &Interface) -> Result<LinkState, CheckError> {
-        let path = self.root.join(interface.as_str());
-        if !path.is_dir() {
-            return Err(CheckError::Sysfs(InstrumentError::Absent(
-                "network interface".to_owned(),
-            )));
-        }
-        let dir = SysfsDir::new(&path);
+        let (dir, path) = match &self.at {
+            Where::Root(root) => {
+                let path = root.join(interface.as_str());
+                if !path.is_dir() {
+                    return Err(CheckError::Sysfs(InstrumentError::Absent(
+                        "network interface".to_owned(),
+                    )));
+                }
+                (SysfsDir::new(&path), path)
+            }
+            Where::Dir(dir) => {
+                // Every interface has an operstate file; a link that finds
+                // none has no such interface.
+                if matches!(dir.read_bytes("operstate"), Err(InstrumentError::Absent(_))) {
+                    return Err(CheckError::Sysfs(InstrumentError::Absent(
+                        "network interface".to_owned(),
+                    )));
+                }
+                (dir.clone(), PathBuf::from(interface.as_str()))
+            }
+        };
         let (operstate, _) = read_attr(&dir, "operstate", OperState::parse);
         let (carrier, raw_carrier) = read_attr(&dir, "carrier", parse_carrier);
         let (speed_mbit, raw_speed) = read_attr(&dir, "speed", parse_speed);
@@ -556,6 +590,8 @@ mod tests {
 
     #[test]
     fn the_default_probe_looks_under_sys_class_net() {
-        assert_eq!(LinkProbe::default().root, PathBuf::from("/sys/class/net"));
+        assert!(
+            matches!(LinkProbe::default().at, Where::Root(ref r) if *r == PathBuf::from("/sys/class/net"))
+        );
     }
 }
