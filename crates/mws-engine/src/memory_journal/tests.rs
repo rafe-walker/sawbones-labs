@@ -55,6 +55,7 @@ fn expect(p: &Principal, versions: &[(&str, &str)], fences: &[(&str, Option<Fenc
             .map(|(t, f)| FenceExpect {
                 target: (*t).to_owned(),
                 presented: *f,
+                tightens: false,
             })
             .collect(),
     }
