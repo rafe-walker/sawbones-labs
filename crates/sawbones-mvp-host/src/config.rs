@@ -1954,7 +1954,7 @@ max_skew_ms = 2000
     fn a_radar_may_name_a_driver_and_still_needs_its_port() {
         let six = all_six().replace("owon.xdm", "ld2410.radar");
         let text = format!(
-            "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nport = \"/dev/x\"\nline = \"256000-8N1\"\n{six}"
+            "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nport = \"/dev/x\"\nmark_set = \"2026-12-08\"\nline = \"256000-8N1\"\n{six}"
         );
         let c = parse(&text).unwrap();
         let d = c.instruments[0].driver.clone().unwrap();
@@ -1962,7 +1962,9 @@ max_skew_ms = 2000
             (d.name.as_str(), d.exe_sha256.as_str()),
             ("ld2410.radar", H1)
         );
-        let text = format!("[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\n{six}");
+        let text = format!(
+            "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nmark_set = \"2026-12-08\"\n{six}"
+        );
         assert!(message(&text).contains("needs 'port'"));
         let text = format!(
             "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nport = \"/dev/x\"\ntemp_unit = \"celsius\"\n{six}"

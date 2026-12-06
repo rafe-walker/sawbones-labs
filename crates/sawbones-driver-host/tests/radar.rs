@@ -308,7 +308,7 @@ fn a_port_that_went_away_is_absent_and_any_other_read_failure_is_io() {
 fn regression_534_the_host_withholds_a_driver_backed_radar_as_silent_or_noise_and_keeps_it() {
     let (clock, shared) = manual();
     let feed = Feed::default();
-    let text = "[host]\npoll_ms = 50\nhistory = 4\n[[instrument]]\nid = \"radar\"\nkind = \"ld2410\"\nport = \"/dev/null\"\n";
+    let text = "[host]\npoll_ms = 50\nhistory = 4\n[[instrument]]\nid = \"radar\"\nkind = \"ld2410\"\nport = \"/dev/null\"\nmark_set = \"2026-12-08\"\n";
     let cfg = config::parse(text).unwrap();
     let opener_feed = feed.clone();
     let opener_clock = Arc::clone(&shared);
