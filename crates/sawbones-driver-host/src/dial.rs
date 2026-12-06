@@ -139,9 +139,7 @@ impl DialTable {
     /// The function one reply line names. Unknown text is `None`.
     pub fn parse_reply(&self, line: &[u8]) -> Option<&DialFunction> {
         let text = normalised(line)?;
-        self.functions
-            .iter()
-            .find(|f| f.replies.iter().any(|r| *r == text))
+        self.functions.iter().find(|f| f.replies.contains(&text))
     }
 
     /// The function the raw replies of one poll agree on. No reply, an
