@@ -313,7 +313,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -1338,7 +1343,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -1860,7 +1870,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -2283,7 +2298,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -2842,7 +2862,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -3164,7 +3189,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -3638,7 +3668,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -4139,7 +4174,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -4509,6 +4549,11 @@
                         "journal_unavailable",
                         "timeout_out_of_range",
                         "bad_decimal",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job",
                         "unknown_source",
                         "cursor_not_built",
                         "invalid_band",
@@ -4550,6 +4595,11 @@
                         "journal_is_open",
                         "timeout_within_cap",
                         "value_is_decimal_string",
+                        "capture_limits_met",
+                        "within_covers_period",
+                        "conditions_within_four",
+                        "instrument_is_not_capturing",
+                        "job_is_yours",
                         "source_is_waitable",
                         "cursor_is_built",
                         "band_has_two_sides",
@@ -4591,6 +4641,11 @@
                         "journal_not_open",
                         "timeout_outside_cap",
                         "value_not_decimal_string",
+                        "capture_limit_exceeded",
+                        "within_below_period_and_latency",
+                        "more_than_four_conditions",
+                        "instrument_has_a_capture",
+                        "job_absent_or_not_yours",
                         "source_not_waitable",
                         "cursor_not_in_build",
                         "band_has_no_two_sides",
@@ -5194,7 +5249,7 @@
           "readOnlyHint": true,
           "title": "Plan a list of changes"
         },
-        "description": "plan, dry run, check before changing: ops (1 to 64 of op, target, args, if_version) and an optional guarantee floor (all_or_nothing, compensated or ordered_stop). Runs the real validation across the whole list with the effect stage removed and CHANGES NOTHING on the S.A.W. or in the journal. If every step would apply or be a no-op you get a plan id (pl-N, single use, yours alone, valid 600 s, void at a restart), the lane, the guarantee the S.A.W. can promise, each step's class, undo and proof, what the plan relies on, what will be different afterwards (after), and the exact next_call with a suggested idempotency_key. If any step would be refused you get no plan id: the first 8 refused steps are listed with their typed code and what would fix them (the rest are counted), and structuredContent.saw.steps gives every step's verdict and code. A guarantee the S.A.W. cannot meet is refused and names the strongest it can; compensated is not built, so a floor of compensated is always refused. Kinds: note.add, timemark.add, hold.acquire, hold.release, operator.request (asks the person at the bench to put a probe on a node or take it off; a job, class 0, no energy moves). The commit tool named by next_call for the safe lane is invoke_safe. Host-written lines only. Returns text and structuredContent.saw.",
+        "description": "plan, dry run, check before changing: ops (1 to 64 of op, target, args, if_version) and an optional guarantee floor (all_or_nothing, compensated or ordered_stop). Runs the real validation across the whole list with the effect stage removed and CHANGES NOTHING on the S.A.W. or in the journal. If every step would apply or be a no-op you get a plan id (pl-N, single use, yours alone, valid 600 s, void at a restart), the lane, the guarantee the S.A.W. can promise, each step's class, undo and proof, what the plan relies on, what will be different afterwards (after), and the exact next_call with a suggested idempotency_key. If any step would be refused you get no plan id: the first 8 refused steps are listed with their typed code and what would fix them (the rest are counted), and structuredContent.saw.steps gives every step's verdict and code. A guarantee the S.A.W. cannot meet is refused and names the strongest it can; compensated is not built, so a floor of compensated is always refused. Kinds: note.add, timemark.add, hold.acquire, hold.release, operator.request (asks the person at the bench to put a probe on a node or take it off; a job, class 0, no energy moves), capture.start (a job that records an instrument's numeric sources, with at most 4 stop_when and mark_when conditions; it reads only), capture.stop and job.cancel (end your own job; they go last in a plan). The commit tool named by next_call for the safe lane is invoke_safe. Host-written lines only. Returns text and structuredContent.saw.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -5213,7 +5268,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "args": {
-                    "description": "The kind's arguments: text for note.add, label for timemark.add; none for the holds; instruction, expect and timeout_s for operator.request.",
+                    "description": "The kind's arguments: text for note.add, label for timemark.add; none for the holds; instruction, expect and timeout_s for operator.request; mode, source, rate, duration, stop_when and mark_when for capture.start.",
                     "type": "object"
                   },
                   "if_version": {
@@ -5222,12 +5277,12 @@
                     "type": "string"
                   },
                   "op": {
-                    "description": "An operation kind: note.add, timemark.add, hold.acquire, hold.release or operator.request.",
+                    "description": "An operation kind: note.add, timemark.add, hold.acquire, hold.release, operator.request, capture.start, capture.stop or job.cancel.",
                     "maxLength": 48,
                     "type": "string"
                   },
                   "target": {
-                    "description": "What it acts on: bench for note.add, a handle (rd-N) for timemark.add, an instrument id for hold.acquire, a hold id (hd-N) for hold.release, a node name for operator.request.",
+                    "description": "What it acts on: bench for note.add, a handle (rd-N) for timemark.add, an instrument id for hold.acquire, a hold id (hd-N) for hold.release, a node name for operator.request, an instrument id for capture.start, a job handle (job-N) for capture.stop and job.cancel.",
                     "maxLength": 64,
                     "type": "string"
                   }
@@ -5260,6 +5315,7 @@
                     "enum": [
                       "records_added",
                       "holds_changed",
+                      "jobs_changed",
                       "requests_made",
                       "settings_changed",
                       "settings_unchanged"
@@ -5301,7 +5357,12 @@
                         "no_such_node",
                         "source_not_on_node",
                         "band_reaches_noise",
-                        "not_permitted"
+                        "not_permitted",
+                        "limit_out_of_range",
+                        "within_too_short",
+                        "too_many_conditions",
+                        "already_capturing",
+                        "no_such_job"
                       ],
                       "type": "string"
                     }
@@ -5511,7 +5572,12 @@
                           "no_such_node",
                           "source_not_on_node",
                           "band_reaches_noise",
-                          "not_permitted"
+                          "not_permitted",
+                          "limit_out_of_range",
+                          "within_too_short",
+                          "too_many_conditions",
+                          "already_capturing",
+                          "no_such_job"
                         ],
                         "type": [
                           "string",
@@ -5528,7 +5594,10 @@
                           "timemark.add",
                           "hold.acquire",
                           "hold.release",
-                          "operator.request"
+                          "operator.request",
+                          "capture.start",
+                          "capture.stop",
+                          "job.cancel"
                         ],
                         "type": "string"
                       },
@@ -5623,7 +5692,7 @@
           "readOnlyHint": false,
           "title": "Commit a safe change"
         },
-        "description": "Commit a change in the safe lane (class 0 to 1: holds on instruments and notes in the S.A.W. log). Send idempotency_key (8 to 128 of A-Z a-z 0-9 . _ : -) and exactly one of plan_id (a plan from plan, single use, valid 600 s) or ops (exactly one operation: op, target, args, if_version). A list of two or more operations goes through plan. The key is checked first: the same key and request again returns the first receipt (mws.replayed true) with no new effect; the same key with another request is idempotency_key_reused. if_version is required where the kind rejects stale writes (version_required). A plan above the safe lane is wrong_tool and names the right tool. The intent is journaled before the first effect; if the journal cannot be written nothing happens. A refusal before any effect changes nothing and frees the key. Returns the receipt (mws and saw) as a JSON line after the first line. Host-written; never returns outside text.",
+        "description": "Commit a change in the safe lane (class 0 to 1: holds on instruments, notes in the S.A.W. log, probe requests and captures). Send idempotency_key (8 to 128 of A-Z a-z 0-9 . _ : -) and exactly one of plan_id (a plan from plan, single use, valid 600 s) or ops (exactly one operation: op, target, args, if_version). A list of two or more operations goes through plan. The key is checked first: the same key and request again returns the first receipt (mws.replayed true) with no new effect; the same key with another request is idempotency_key_reused. if_version is required where the kind rejects stale writes (version_required). A plan above the safe lane is wrong_tool and names the right tool. The intent is journaled before the first effect; if the journal cannot be written nothing happens. A refusal before any effect changes nothing and frees the key. Returns the receipt (mws and saw) as a JSON line after the first line. Host-written; never returns outside text.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -5647,12 +5716,12 @@
                     "type": "string"
                   },
                   "op": {
-                    "description": "An operation kind: note.add, hold.acquire, hold.release, operator.request (timemark.add has no effect in this build).",
+                    "description": "An operation kind: note.add, hold.acquire, hold.release, operator.request, capture.start, capture.stop, job.cancel (timemark.add has no effect in this build).",
                     "maxLength": 48,
                     "type": "string"
                   },
                   "target": {
-                    "description": "What it acts on: bench for a note, an instrument id for a hold, a hold id (hd-N) to release, a node name for operator.request.",
+                    "description": "What it acts on: bench for a note, an instrument id for a hold, a hold id (hd-N) to release, a node name for operator.request, an instrument id for capture.start, a job handle (job-N) for capture.stop and job.cancel.",
                     "maxLength": 64,
                     "type": "string"
                   }

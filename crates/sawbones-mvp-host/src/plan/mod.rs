@@ -180,6 +180,30 @@ pub trait BenchView {
     fn node(&self, _name: &str) -> Option<crate::operator::NodeInfo> {
         None
     }
+    /// Reads `capture.start`'s arguments for instrument `target` against the
+    /// bench (its sources, periods and limits).
+    ///
+    /// # Errors
+    ///
+    /// The refusal, when the bench has no captures or the arguments fail.
+    fn capture_spec(
+        &self,
+        _target: &str,
+        _args: &Map<String, Value>,
+    ) -> Result<crate::capture::Spec, crate::capture::Refusal> {
+        Err(crate::capture::Refusal {
+            code: "not_in_this_phase",
+            reason: "this bench keeps no captures here",
+        })
+    }
+    /// The running capture on an instrument, if any.
+    fn capture_on(&self, _instrument: &str) -> Option<crate::capture::JobInfo> {
+        None
+    }
+    /// The capture `job-N`, if the bench holds it.
+    fn capture_job(&self, _id: &str) -> Option<crate::capture::JobInfo> {
+        None
+    }
 }
 
 /// What a step would do (design 9.2).
@@ -427,6 +451,14 @@ fn check_args(kind: OpKind, args: &Map<String, Value>) -> Result<Map<String, Val
             Ok(r) => out = r.args(),
             Err(r) => return Err(refused(r.code, r.fix)),
         },
+        // The arguments are read against the bench in `check_step`; here they
+        // are kept as sent, and the digest binds them.
+        OpKind::CaptureStart => out = args.clone(),
+        OpKind::CaptureStop | OpKind::JobCancel => {
+            if !args.is_empty() {
+                return bad("capture.stop and job.cancel take no arguments");
+            }
+        }
     }
     Ok(out)
 }
@@ -452,7 +484,7 @@ fn check_step(
     let Some(kind) = step.kind else {
         step.verdict = refused(
             "not_in_vocabulary",
-            "op: one of note.add, timemark.add, hold.acquire, hold.release, operator.request",
+            "op: one of note.add, timemark.add, hold.acquire, hold.release, operator.request, capture.start, capture.stop, job.cancel",
         );
         return step;
     };
@@ -570,6 +602,52 @@ fn check_step(
                 return step;
             }
             None
+        }
+        OpKind::CaptureStart => {
+            if !view.instrument_enrolled(&op.target) {
+                step.verdict = refused(
+                    "no_such_instrument",
+                    "target: an instrument id from inventory",
+                );
+                return step;
+            }
+            step.target_seen = true;
+            if let Err(r) = view.capture_spec(&op.target, &step.args) {
+                step.verdict = refused(r.code, r.reason);
+                return step;
+            }
+            if view.capture_on(&op.target).is_some() {
+                step.verdict = refused(
+                    "already_capturing",
+                    "that instrument is already capturing; stop the job first, or capture another instrument",
+                );
+                return step;
+            }
+            hold_fact = Some((op.target.clone(), "capture:none".to_owned()));
+            None
+        }
+        OpKind::CaptureStop | OpKind::JobCancel => {
+            if crate::jobs::job_number(&op.target).is_none() {
+                step.verdict = refused("invalid_arguments", "target: a job handle, job-N");
+                return step;
+            }
+            // Another principal's job reads as none, so job ids cannot be
+            // probed; a job that has ended is a no-op.
+            match view.capture_job(&op.target) {
+                Some(j) if j.owner == principal.as_str() => {
+                    step.target_seen = true;
+                    if !j.running {
+                        step.verdict = StepVerdict::NoOp;
+                    }
+                    let state = if j.running { "running" } else { "ended" };
+                    hold_fact = Some((op.target.clone(), format!("job:{}:{state}", j.id)));
+                    None
+                }
+                _ => {
+                    step.verdict = refused("no_such_job", "session_query lists your jobs");
+                    return step;
+                }
+            }
         }
     };
     // Only after the target is one the caller can see: another principal's

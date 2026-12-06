@@ -74,6 +74,8 @@ pub(crate) struct State<'a> {
     /// state with the journal and the holds left out, because it holds them
     /// itself.
     pub holds: Option<&'a HoldStore>,
+    /// The safe lane's captures, when the call should see them (as `holds`).
+    pub captures: Option<&'a crate::capture::CaptureLane>,
     /// The journal's unsettled targets and last settled sequences, read once
     /// per call and only if a step needs them (#489).
     pub journal_index: std::cell::OnceCell<crate::invoke::JournalIndex<'a>>,
@@ -130,11 +132,35 @@ impl crate::invoke::BenchFacts for State<'_> {
     fn seen(&self, source: &str) -> Option<crate::operator::Seen> {
         crate::operator::seen(self.host, source)
     }
+
+    fn capture_spec(
+        &self,
+        target: &str,
+        args: &serde_json::Map<String, Value>,
+    ) -> Result<crate::capture::Spec, crate::capture::Refusal> {
+        crate::capture::parse_for(target, args, &crate::capture::HostCatalog(self.host))
+    }
 }
 
 impl BenchView for State<'_> {
     fn node(&self, name: &str) -> Option<crate::operator::NodeInfo> {
         crate::operator::node_info(self.host, name)
+    }
+
+    fn capture_spec(
+        &self,
+        target: &str,
+        args: &serde_json::Map<String, Value>,
+    ) -> Result<crate::capture::Spec, crate::capture::Refusal> {
+        crate::capture::parse_for(target, args, &crate::capture::HostCatalog(self.host))
+    }
+
+    fn capture_on(&self, instrument: &str) -> Option<crate::capture::JobInfo> {
+        self.captures?.on(instrument)
+    }
+
+    fn capture_job(&self, id: &str) -> Option<crate::capture::JobInfo> {
+        self.captures?.job(id)
     }
 
     fn latch_clear(&self, _: &Principal) -> bool {
@@ -227,9 +253,9 @@ pub(crate) fn input_schema() -> Value {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "op": { "type": "string", "maxLength": 48, "description": "An operation kind: note.add, timemark.add, hold.acquire, hold.release or operator.request." },
-                        "target": { "type": "string", "maxLength": 64, "description": "What it acts on: bench for note.add, a handle (rd-N) for timemark.add, an instrument id for hold.acquire, a hold id (hd-N) for hold.release, a node name for operator.request." },
-                        "args": { "type": "object", "description": "The kind's arguments: text for note.add, label for timemark.add; none for the holds; instruction, expect and timeout_s for operator.request." },
+                        "op": { "type": "string", "maxLength": 48, "description": "An operation kind: note.add, timemark.add, hold.acquire, hold.release, operator.request, capture.start, capture.stop or job.cancel." },
+                        "target": { "type": "string", "maxLength": 64, "description": "What it acts on: bench for note.add, a handle (rd-N) for timemark.add, an instrument id for hold.acquire, a hold id (hd-N) for hold.release, a node name for operator.request, an instrument id for capture.start, a job handle (job-N) for capture.stop and job.cancel." },
+                        "args": { "type": "object", "description": "The kind's arguments: text for note.add, label for timemark.add; none for the holds; instruction, expect and timeout_s for operator.request; mode, source, rate, duration, stop_when and mark_when for capture.start." },
                         "if_version": { "type": "string", "maxLength": 64, "description": "The version of the target you read it at (from session_query), if the kind needs one." },
                     },
                     "required": ["op", "target"],
@@ -248,9 +274,10 @@ pub(crate) fn input_schema() -> Value {
 }
 
 /// What a plan says will be different afterwards, as closed words.
-const AFTER_WORDS: [&str; 5] = [
+const AFTER_WORDS: [&str; 6] = [
     "records_added",
     "holds_changed",
+    "jobs_changed",
     "requests_made",
     "settings_changed",
     "settings_unchanged",
@@ -432,12 +459,16 @@ const fn changes_a_setting(kind: OpKind) -> bool {
         | OpKind::TimemarkAdd
         | OpKind::HoldAcquire
         | OpKind::HoldRelease
-        | OpKind::OperatorRequest => false,
+        | OpKind::OperatorRequest
+        | OpKind::CaptureStart
+        | OpKind::CaptureStop
+        | OpKind::JobCancel => false,
     }
 }
 
 fn after_of(record: &PlanRecord) -> After {
-    let (mut records, mut holds, mut settings, mut requests) = (0_usize, 0_usize, 0_usize, 0_usize);
+    let (mut records, mut holds, mut settings, mut requests, mut jobs) =
+        (0_usize, 0_usize, 0_usize, 0_usize, 0_usize);
     for s in &record.steps {
         let (Some(kind), StepVerdict::WouldApply) = (s.kind, &s.verdict) else {
             continue;
@@ -446,6 +477,7 @@ fn after_of(record: &PlanRecord) -> After {
             OpKind::NoteAdd | OpKind::TimemarkAdd => records += 1,
             OpKind::HoldAcquire | OpKind::HoldRelease => holds += 1,
             OpKind::OperatorRequest => requests += 1,
+            OpKind::CaptureStart | OpKind::CaptureStop | OpKind::JobCancel => jobs += 1,
         }
         if changes_a_setting(kind) {
             settings += 1;
@@ -460,6 +492,10 @@ fn after_of(record: &PlanRecord) -> After {
     if holds > 0 {
         words.push("holds_changed");
         parts.push(format!("{holds} hold(s) changed"));
+    }
+    if jobs > 0 {
+        words.push("jobs_changed");
+        parts.push(format!("{jobs} capture job(s) started or ended"));
     }
     if requests > 0 {
         words.push("requests_made");

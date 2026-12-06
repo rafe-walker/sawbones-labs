@@ -141,6 +141,8 @@ The form is that of `checks` in D 11: a closed comparison on a bench-owned numer
 | `instrument_lost` | the instrument was unplugged | as above. After a replug identity is checked again and the configuration version is new | D 9.1 |
 | ended by duration or by `capture.stop` or `job.cancel` | the planned end, or the caller's own stop | the whole record | D 9.1, D 11. The word for a plain end is **open: owner question** (part of question 3) |
 
+**Built (#451).** `capture.start` takes the instrument as the operation's `target`; the arguments carry `mode` (`host_poll` only; `onboard_log` is refused `not_in_this_phase`), `source`, `rate`, `duration`, `stop_when` and `mark_when`. `cmp` is `lt`, `le`, `gt` or `ge`. A mark's name is made by the bench as `c<i>.<n>` (condition index, fire count); the agent supplies none. A plain end is `completed`; the others are `stop_condition`, `stopped`, `cancelled`, `changed_at_panel`, `instrument_lost`. A job's own record lives in memory: a restart forgets it (follow-up).
+
 ### 2d. What `plan` must show before the start
 
 The achieved rate, the points that will be kept, and the shortest event that could be missed (D 11). A running job holds its instrument's configuration and stores the configuration version with each sample (D 9.1).
@@ -316,7 +318,7 @@ There is no agent argument, field or tool path that moves a mark up (red-team ca
 
 | Code | When | Source |
 |---|---|---|
-| `not_in_vocabulary` | The operation kind is not in the compiled vocabulary (today `note.add`, `timemark.add`, `hold.acquire`, `hold.release`). | this file, question 1 |
+| `not_in_vocabulary` | The operation kind is not in the compiled vocabulary (today `note.add`, `timemark.add`, `hold.acquire`, `hold.release`, `operator.request`, `capture.start`, `capture.stop`, `job.cancel`). | this file, question 1 |
 | `invalid_arguments` | A target or argument is malformed, an argument is not one the kind takes, or the list is empty or longer than 64. | code (`tools.rs`) |
 | `version_required` | The kind's conflict policy is `reject_if_stale` and no `if_version` was sent. | D 9.4 |
 | `version_conflict` | The `if_version` sent is not the target's current version. | added |
@@ -330,6 +332,11 @@ There is no agent argument, field or tool path that moves a mark up (red-team ca
 | `conflicting_steps` | Two hold steps in one plan act on the same instrument; each step is judged against the bench as it is now. | added |
 | `too_many_plans` | The principal already has 32 live plans, or the daemon already holds 256 (`MAX_PLANS_PER_PRINCIPAL`, `MAX_LIVE_PLANS`), or this run has made a million. | added |
 | `journal_unavailable` | `session_query {idempotency_key}` on a bench with no intent journal (stdio and simulated modes) or whose daemon could not open it at start; `plan` on a daemon that could not open it (it cannot see unsettled intents). | added (D 9.5, 9.6) |
+| `limit_out_of_range` | A `capture.start` rate (1 to what host polling allows), duration (1 to 28,800 s), `within_ms` or `hold_ms` (at most 60,000) is outside its bound. Answers questions 2 and 3 with their suggested values. | added (#451) |
+| `within_too_short` | A condition's `within_ms` is below the source's period plus 250 ms (read as a plan-time reaction bound, lead's reading, open to veto). | added (#451, D 11) |
+| `too_many_conditions` | A capture has more than 4 `stop_when` and `mark_when` conditions together. | added (#451, D 11) |
+| `already_capturing` | `capture.start` on an instrument that has a running capture. | added (#451, D 9.1) |
+| `no_such_job` | `capture.stop` or `job.cancel` names a job that is not the caller's (another principal's job reads as none). | added (#451) |
 | `no_such_plan`, `plan_expired` | At commit: the plan id is unknown, used, void after a restart or another principal's; or its 600 s passed. | added (D 9.2) |
 
 Words of `plan`'s structured half (#501): a step's `verdict` is `would_apply`, `no_op` or `refused`, and its `code` is one of the codes above or null. A refusal carries `steps` with only `index`, `verdict` and `code` per step. A plan's `after` is a list of `records_added`, `holds_changed`, `settings_changed` and `settings_unchanged`.

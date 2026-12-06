@@ -157,6 +157,13 @@ pub enum OpKind {
     /// Asking the person at the bench to place or remove a probe (design
     /// 9.8). It starts a job; it moves no energy.
     OperatorRequest,
+    /// Starting a capture on an instrument (design 9.1, 11): a job that
+    /// records its sources and can carry stop and mark conditions.
+    CaptureStart,
+    /// Ending the caller's own capture, keeping what it recorded.
+    CaptureStop,
+    /// Cancelling the caller's own job.
+    JobCancel,
 }
 
 /// What a kind declares (design 9.1, "Every operation kind declares, in
@@ -187,12 +194,15 @@ pub struct OpDeclaration {
 
 impl OpKind {
     /// Every kind, in a fixed order.
-    pub const ALL: [OpKind; 5] = [
+    pub const ALL: [OpKind; 8] = [
         OpKind::NoteAdd,
         OpKind::TimemarkAdd,
         OpKind::HoldAcquire,
         OpKind::HoldRelease,
         OpKind::OperatorRequest,
+        OpKind::CaptureStart,
+        OpKind::CaptureStop,
+        OpKind::JobCancel,
     ];
 
     /// The kind's name in the vocabulary.
@@ -204,6 +214,9 @@ impl OpKind {
             OpKind::HoldAcquire => "hold.acquire",
             OpKind::HoldRelease => "hold.release",
             OpKind::OperatorRequest => "operator.request",
+            OpKind::CaptureStart => "capture.start",
+            OpKind::CaptureStop => "capture.stop",
+            OpKind::JobCancel => "job.cancel",
         }
     }
 
@@ -258,6 +271,18 @@ impl OpKind {
                 undo: UndoKind::Restorable,
                 ..base
             },
+            // A capture is a job in the daemon's own state and reads only:
+            // class 0. A plan that a later step overtakes cancels it, which
+            // keeps what it recorded so far and mixes nothing in after.
+            OpKind::CaptureStart => OpDeclaration {
+                undo: UndoKind::Restorable,
+                ..base
+            },
+            // Ending a job cannot be put back: it goes last, one per plan.
+            OpKind::CaptureStop | OpKind::JobCancel => OpDeclaration {
+                undo: UndoKind::Irreversible,
+                ..base
+            },
         }
     }
 }
@@ -283,7 +308,13 @@ mod tests {
             assert_eq!(d.class, HazardClass::Class0, "{}", k.name());
             assert_eq!(d.lane, Lane::Safe);
             assert!(!d.raises_approval);
-            assert_ne!(d.undo, UndoKind::Irreversible);
+            // Ending a job is the only thing the first kinds cannot put back.
+            assert_eq!(
+                d.undo == UndoKind::Irreversible,
+                matches!(k, OpKind::CaptureStop | OpKind::JobCancel),
+                "{}",
+                k.name()
+            );
         }
         assert!(OpKind::NoteAdd.declaration().staged_record);
         assert!(!OpKind::HoldAcquire.declaration().staged_record);
