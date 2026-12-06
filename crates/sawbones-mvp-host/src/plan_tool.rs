@@ -765,7 +765,7 @@ fn refused(refusal: &PlanRefusal) -> Envelope {
                 "guarantee_unavailable: the strongest this list can get is {} (compensated is not built); ask for {ask}, or split the list",
                 guarantee_word(*strongest),
             ));
-            env.host("needs now: a guarantee floor the bench can meet".to_owned());
+            env.host("needs now: a guarantee floor the S.A.W. can meet".to_owned());
             steps
         }
     };

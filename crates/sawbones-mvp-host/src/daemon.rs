@@ -362,10 +362,10 @@ impl Stopper {
         self.inner
             .tx
             .send(Req::Reload { reply })
-            .map_err(|_| "the bench thread is gone".to_owned())?;
+            .map_err(|_| "the unit thread is gone".to_owned())?;
         answer
             .recv_timeout(Duration::from_secs(120))
-            .map_err(|_| "the bench thread did not answer".to_owned())?
+            .map_err(|_| "the unit thread did not answer".to_owned())?
     }
 
     /// Asks the daemon to stop: the unit thread ends, connections close
@@ -526,7 +526,7 @@ impl Daemon {
             let inner = Arc::clone(&self.inner);
             let handle = self.bench.take();
             std::thread::Builder::new()
-                .name("bench-watch".to_owned())
+                .name("unit-watch".to_owned())
                 .spawn(move || {
                     if let Some(h) = handle {
                         let _ = h.join();
@@ -603,7 +603,7 @@ pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
             // The unit thread must never wait for the disk: syncs are made
             // by a thread of their own.
             if let Err(e) = store.start_background_sync() {
-                eprintln!("sawd: {e}; the reading store syncs on the bench thread");
+                eprintln!("sawd: {e}; the reading store syncs on the unit thread");
             }
             host.set_recorder(Box::new(StoreRecorder::new(store)));
         }

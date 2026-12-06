@@ -6767,7 +6767,7 @@ mod tests {
         let n_notes = NAMED_CONCISE + 2;
         assert!(
             ids.len() >= n_holds,
-            "the sim bench has {} instruments",
+            "the sim unit has {} instruments",
             ids.len()
         );
         for (n, id) in ids.iter().take(n_holds).enumerate() {
