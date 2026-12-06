@@ -1,9 +1,12 @@
 name: Main is red
 
 # main has no merge queue (it needs an organization), so two PRs that are each
-# green can still break main together. This alarm opens one issue labelled
-# `main-red` when the CI run of a push to main does not pass, comments on it
-# while main stays red, and closes it on the next green run.
+# green can still break main together, and since #581 pull requests run only
+# build, lint and unit tests while the heavy checks run on main and nightly.
+# This alarm opens one issue per workflow, labelled `main-red`, when a run of
+# that workflow on main (a push or the nightly schedule) does not pass,
+# comments on it while it stays red, and closes it on that workflow's next
+# green run. A red run is fixed forward.
 #
 # Safety: workflow_run runs with this repository's token, so this job never
 # checks out code, never reads a branch name, title or other text a pull
@@ -12,7 +15,7 @@ name: Main is red
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] reads only the run's conclusion and URL; no checkout, no PR-controlled text
-    workflows: [CI]
+    workflows: [CI, CodeQL, Coverage, Perf, Agent boundary, Pi OS stand-in brain]
     types: [completed]
     branches: [main]
 
@@ -27,7 +30,7 @@ jobs:
   alarm:
     name: open or close the main-red issue
     if: >-
-      github.event.workflow_run.event == 'push' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -37,33 +40,37 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      WORKFLOW: ${{ github.event.workflow_run.name }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}
       SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Open, update or close the issue
         run: |
           set -euo pipefail
-          open=$(gh issue list --label main-red --state open --json number --jq '.[0].number // empty')
+          title="main is red: ${WORKFLOW}"
+          # The older single issue was titled "main is red" and was about CI.
+          open=$(gh issue list --label main-red --state open --json number,title \
+            | jq -r --arg t "$title" '[.[] | select(.title == $t or (.title == "main is red" and $t == "main is red: CI"))][0].number // empty')
           case "$CONCLUSION" in
             success)
               if [ -n "$open" ]; then
-                gh issue close "$open" --comment "main is green again at ${SHA}: ${RUN_URL}"
+                gh issue close "$open" --comment "${WORKFLOW} is green again on main at ${SHA}: ${RUN_URL}"
               fi
               ;;
             failure|timed_out|startup_failure)
-              body="CI on main ended with \`${CONCLUSION}\` at ${SHA}: ${RUN_URL}"
+              body="${WORKFLOW} on main ended with \`${CONCLUSION}\` at ${SHA}: ${RUN_URL}"
               if [ -n "$open" ]; then
                 gh issue comment "$open" --body "Still red. ${body}"
               else
                 gh label create main-red --color B60205 \
                   --description "CI on main is failing" 2>/dev/null || true
-                gh issue create --label main-red --title "main is red" \
+                gh issue create --label main-red --title "$title" \
                   --body "${body}
 
-          Fix main before merging anything else. This issue closes itself on the next green CI run on main."
+          Fix forward: fix it on main as soon as you can. This issue closes itself on the next green ${WORKFLOW} run on main."
               fi
               ;;
             *)
-              echo "CI on main ended with ${CONCLUSION}; no change."
+              echo "${WORKFLOW} on main ended with ${CONCLUSION}; no change."
               ;;
           esac
