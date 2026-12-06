@@ -889,7 +889,7 @@ pub const NET_CHANNELS: [&str; 24] = [
 pub const NET_DROPPED_CHANNEL: &str = "counters_dropped";
 
 /// The passive network checks on `interface`, read under `net_root`, with
-/// commands run by `runner`. Only the [`Instrument`](sawbones_instrument::Instrument)
+/// commands run by `runner`. Only the [`Instrument`]
 /// side of the check is handed to the host, so the acting methods
 /// (`cable_test`, `iperf`, an active `wifi_survey`) cannot be called, and
 /// `runner` is wrapped in [`PassiveOnly`] besides.
