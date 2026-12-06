@@ -76,6 +76,11 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
    4. The approval helper on the owner's Mac (#452, #529): **on hold by the owner's decision of 6 December** (a program without Apple signing can set the prompt's words but cannot make a key only it can use; see `docs/DECISIONS.md`). Signing stays by hand with `ssh-keygen`. The brain-side switch (#582) waits for a signer.
    5. Phase B hardening that must land before phase C makes a signed mark sendable: journal rollback edges (#473, #474, #475) and phase C entry kinds (#507).
 
+4. **Instruments are separate driver programs** (owner decision of 5 December, #534; contract in `docs/driver-contract.md`). Every family runs as its own driver process: the OWON meter (#552), sensors (#604, #611), radar (#616), serial taps (#619), the Pinecil (#624), and the brain and network checks (#627). sawd's default build links no instrument crate, and the CI step `regression_534_sawd_links_no_instrument_crate` (#631) enforces that; the `in-process-meter` feature stays only for the simulator, fakes and CI. Drivers start through the root spawner `saw-driver-spawn` under the real systemd units, and the install-to-working job proves it (#623, review follow-ups #636). What is left:
+   - prove the spawner on the real Pi (#586: the owner runs the README "First power-up" list and posts both spawner-checks tables);
+   - step 9: take the `Kind` enum and the `MeterReader`/`SensorReader`/`TapReader` traits out of sawd (kind-specific host logic such as the dial check needs a design first), then a driver conformance suite and an authors' guide;
+   - known flaky tests listed on #586 (#630, #635).
+
    Then phase C (signed serial sends), D (remote screen, documents), E (switched rails, the physical press) and F (FlynnOS adopting the shared contract).
 
 ## Hard constraints (do not change without the owner)
