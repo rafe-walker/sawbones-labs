@@ -1134,7 +1134,14 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
 
     // ------------------------------------------------------- ordered mode
 
-    fn intent_for(&self, ctx: &Ctx<'_>, plan: &PlanRecord, key: &str, steps: Vec<Value>) -> Intent {
+    fn intent_for(
+        &mut self,
+        ctx: &Ctx<'_>,
+        plan: &PlanRecord,
+        key: &str,
+        steps: Vec<Value>,
+    ) -> Intent {
+        let meta = self.hook.intent_meta(ctx, plan);
         Intent {
             principal: ctx.principal.clone(),
             idempotency_key: key.to_owned(),
@@ -1142,6 +1149,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             plan_id: Some(plan.id()),
             steps,
             at_ms: ctx.now_ms,
+            meta,
         }
     }
 
@@ -1160,7 +1168,10 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         self.index.apply(&Record::Intent(seq, intent.clone()));
         let entry = ReceiptJournal {
             entry: format!("jr-{seq}"),
-            sha256: sha_hex(&serde_json::to_vec(&intent).unwrap_or_default()),
+            sha256: self
+                .journal
+                .entry_hash_hex(seq)
+                .unwrap_or_else(|| sha_hex(&serde_json::to_vec(&intent).unwrap_or_default())),
         };
 
         let mut items = Self::items_of(plan, ItemOutcome::NotAttempted);
@@ -1371,7 +1382,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
 
     #[allow(clippy::result_large_err)] // as for `precheck`
     fn batch_for(
-        &self,
+        &mut self,
         ctx: &Ctx<'_>,
         plan: &PlanRecord,
         key: &str,

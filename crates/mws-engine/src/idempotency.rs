@@ -330,6 +330,7 @@ mod tests {
             plan_id: Some("plan-1".into()),
             steps: vec![json!({"op": "set"})],
             at_ms: 1,
+            meta: None,
         }
     }
 

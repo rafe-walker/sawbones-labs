@@ -15,6 +15,7 @@
 //! every step passes, [`Domain::validate_batch`] sees the whole list once
 //! (cycle checks and the like).
 
+use crate::engine::PlanRecord;
 use crate::principal::Principal;
 use crate::step::Step;
 use crate::version::Version;
@@ -291,6 +292,14 @@ pub trait HostHook {
     /// Runs after a step was applied or prepared.
     fn after_step(&mut self, ctx: &Ctx<'_>, step: &Resolved, summary: &str) {
         let _ = (ctx, step, summary);
+    }
+
+    /// Opaque host data to journal with this commit's intent
+    /// ([`crate::journal::Intent::meta`]), asked once per commit that gets
+    /// as far as the journal. The engine never reads it. Default: `None`.
+    fn intent_meta(&mut self, ctx: &Ctx<'_>, plan: &PlanRecord) -> Option<Value> {
+        let _ = (ctx, plan);
+        None
     }
 }
 

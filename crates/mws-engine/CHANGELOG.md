@@ -4,6 +4,10 @@ The API is **provisional**. Breaking changes are listed here, and announced in a
 
 ## Unreleased
 
+- **Breaking (provisional API), only for a host that builds an `Intent` with a struct literal:** `Intent` gains `meta: Option<Value>`, opaque host-owned JSON the engine carries unchanged through `FileJournal`, `MemoryJournal` (both modes) and `Journal::records`/`unsettled`. It is serde-default and not written when `None`, so older journal lines parse and an entry without it keeps its bytes and chain hash. Add `meta: None` to such literals. Additive: `HostHook::intent_meta(&mut self, &Ctx, &PlanRecord) -> Option<Value>` (default `None`) supplies it per ordered or atomic commit.
+- Additive: `Journal::entry_hash_hex(seq) -> Option<String>` (default `None`; `FileJournal` returns its chain hash). In ordered mode a receipt's `journal.sha256` is now that chain hash when the journal has one, and the hash of the intent JSON otherwise (as before). Atomic receipts are unchanged.
+- Tests prove the engine already checks the idempotency key before the plan id: a replay with a consumed, lapsed or unknown plan id returns the stored receipt (no engine change).
+
 ## 0.1.0 (tag `mws-v0.1.0`)
 
 - A refusal from the re-check at commit (version conflict, lock) says the plan is used up and a new plan is needed, as S.A.W.'s invoke_safe does since #519 (#538).

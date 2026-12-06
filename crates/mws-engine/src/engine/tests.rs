@@ -833,3 +833,172 @@ fn atomic_tightening_step_mints_a_version_and_skips_the_hold() {
     let r = e.commit(&c(&me, 3), &later.id(), "key-tight-2");
     assert_eq!(refusal_code(&r), "version_conflict");
 }
+
+// ---------------------------------------------------------------- EC-3
+
+fn one_create(title: &str) -> Vec<Step> {
+    vec![step("item.create", None, json!({"title": title}), None)]
+}
+
+#[test]
+fn regression_ec3_key_is_checked_before_the_plan_id() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::OrderedStop)
+        .unwrap();
+    let first = e.commit(&c(&p, 1), &plan.id(), "key-ec3-0001");
+    assert_eq!(mws(&first)["outcome"], "applied");
+    let items = toy.st.borrow().items.len();
+
+    // The plan is consumed: the same key and the same plan id replay.
+    let r = e.commit(&c(&p, 2), &plan.id(), "key-ec3-0001");
+    assert_eq!(mws(&r)["replayed"], true);
+    assert_eq!(mws(&r)["handles"], mws(&first)["handles"]);
+    // An id that never existed replays too.
+    let r = e.commit(&c(&p, 3), "pl-987654", "key-ec3-0001");
+    assert_eq!(mws(&r)["replayed"], true);
+    assert_eq!(mws(&r)["outcome"], "applied");
+    // So does an id that is not a plan id at all.
+    let r = e.commit(&c(&p, 3), "garbage", "key-ec3-0001");
+    assert_eq!(mws(&r)["replayed"], true);
+
+    // Long after the plan would have lapsed.
+    let ttl = e.config().plan_ttl_ms;
+    let r = e.commit(&c(&p, ttl * 10), &plan.id(), "key-ec3-0001");
+    assert_eq!(mws(&r)["replayed"], true);
+
+    // A lapsed plan under its own key still replays; a fresh key does not.
+    let other = e
+        .plan(&c(&p, 10), one_create("y"), Guarantee::OrderedStop)
+        .unwrap();
+    assert_eq!(
+        mws(&e.commit(&c(&p, 11), &other.id(), "key-ec3-0002"))["outcome"],
+        "applied"
+    );
+    let _ = e
+        .plan(&c(&p, ttl + 100), one_create("z"), Guarantee::OrderedStop)
+        .unwrap();
+    let r = e.commit(&c(&p, ttl + 101), &other.id(), "key-ec3-0002");
+    assert_eq!(mws(&r)["replayed"], true);
+    let r = e.commit(&c(&p, ttl + 101), "pl-987654", "key-ec3-0003");
+    assert_eq!(refusal_code(&r), "no_such_plan");
+    // Nothing was applied again.
+    assert_eq!(toy.st.borrow().items.len(), items + 1);
+}
+
+#[test]
+fn regression_ec3_replay_with_a_dead_plan_id_in_atomic_mode() {
+    let (mut e, _) = atomic();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::AllOrNothing)
+        .unwrap();
+    let first = e.commit(&c(&p, 1), &plan.id(), "key-ec3-0010");
+    assert_eq!(mws(&first)["outcome"], "applied", "{first:?}");
+    let r = e.commit(&c(&p, 2), "pl-987654", "key-ec3-0010");
+    assert_eq!(mws(&r)["replayed"], true);
+    assert_eq!(mws(&r)["handles"], mws(&first)["handles"]);
+}
+
+// ---------------------------------------------------------------- EC-1
+
+struct MetaHook(Option<Value>);
+
+impl HostHook for MetaHook {
+    fn intent_meta(&mut self, ctx: &Ctx<'_>, plan: &PlanRecord) -> Option<Value> {
+        self.0
+            .clone()
+            .map(|m| json!({"host": m, "agent": ctx.principal.agent, "plan": plan.id()}))
+    }
+}
+
+fn first_intent(e: &Engine<Toy, MemoryJournal, MemoryHolds>) -> Intent {
+    match e.journal().records(1, 10).unwrap().remove(0) {
+        Record::Intent(_, i) | Record::Atomic(_, i, _, _) => i,
+        other => panic!("not an intent: {other:?}"),
+    }
+}
+
+#[test]
+fn intent_meta_defaults_to_none_and_comes_from_the_hook() {
+    let p = who("a", "s1");
+    let (mut e, _) = ordered();
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::OrderedStop)
+        .unwrap();
+    e.commit(&c(&p, 1), &plan.id(), "key-meta-0001");
+    assert_eq!(first_intent(&e).meta, None);
+
+    for atomic_mode in [false, true] {
+        let (e, _) = if atomic_mode { atomic() } else { ordered() };
+        let mut e = e.with_hook(MetaHook(Some(json!({"latch": 3}))));
+        let g = if atomic_mode {
+            Guarantee::AllOrNothing
+        } else {
+            Guarantee::OrderedStop
+        };
+        let plan = e.plan(&c(&p, 0), one_create("x"), g).unwrap();
+        let r = e.commit(&c(&p, 1), &plan.id(), "key-meta-0002");
+        assert_eq!(mws(&r)["outcome"], "applied");
+        let meta = first_intent(&e).meta.expect("meta journaled");
+        assert_eq!(meta["host"], json!({"latch": 3}));
+        assert_eq!(meta["agent"], "a");
+        assert_eq!(meta["plan"], plan.id());
+        // A replay returns the stored receipt and asks the hook for nothing.
+        let again = e.commit(&c(&p, 2), &plan.id(), "key-meta-0002");
+        assert_eq!(mws(&again)["replayed"], true);
+    }
+}
+
+// ---------------------------------------------------------------- EC-4
+
+#[cfg(unix)]
+#[test]
+fn ordered_receipt_carries_the_file_journals_chain_hash() {
+    use crate::file_journal::FileJournal;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = std::env::temp_dir().join(format!("mws-engine-ec4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let me = std::fs::metadata(&dir).unwrap().uid();
+    let cfg = EngineConfig::default();
+    let holds = MemoryHolds::from_config(&cfg);
+    let journal = FileJournal::open(&dir, me).unwrap();
+    let mut e = Engine::new(cfg, Toy::new(), journal, holds)
+        .unwrap()
+        .with_hook(MetaHook(Some(json!({"k": 1}))));
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::OrderedStop)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-ec4-0001");
+    let j = &r.to_json()["mws"]["journal"];
+    assert_eq!(j["entry"], "jr-1");
+    let chain = hex(&e.journal().entry_hash(1).unwrap());
+    assert_eq!(j["sha256"], chain.as_str());
+    // The chain hash is what the journal line starts with on disk.
+    let text = std::fs::read_to_string(
+        dir.join(crate::file_journal::JOURNAL_DIR)
+            .join(crate::file_journal::JOURNAL_FILE),
+    )
+    .unwrap();
+    assert!(text.starts_with(&chain), "{text}");
+    // Replayed, the receipt still says the same.
+    let again = e.commit(&c(&p, 2), "pl-987654", "key-ec4-0001");
+    assert_eq!(again.to_json()["mws"]["journal"]["sha256"], chain.as_str());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_journal_without_a_chain_hash_keeps_the_intent_hash() {
+    let (mut e, _) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::OrderedStop)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-ec4-0002");
+    let want = sha_hex(&serde_json::to_vec(&first_intent(&e)).unwrap());
+    assert_eq!(r.to_json()["mws"]["journal"]["sha256"], want.as_str());
+}
