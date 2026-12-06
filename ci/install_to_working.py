@@ -316,6 +316,13 @@ def run_session(cmd, settle_s=60, principal=None):
             except Broken as e:
                 if time.monotonic() > deadline:
                     print(f"session: last {tool} reply was:\n{text}", file=sys.stderr)
+                    # inventory prints each instrument's last start or identify
+                    # error ("last call: ..."), the reason a withheld one is withheld.
+                    if tool != "inventory":
+                        try:
+                            print(f"session: inventory at the deadline:\n{call('inventory', {})}", file=sys.stderr)
+                        except Broken as why:
+                            print(f"session: inventory failed too: {why}", file=sys.stderr)
                     raise Broken(f"{e} (after {tries} tries over {settle_s} s)")
                 time.sleep(1)
 
