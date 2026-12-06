@@ -179,6 +179,58 @@ else
     fi
 fi
 
+# 8b. Every syscall the launcher needs before its own filters (#629): the
+#    launcher and the drivers inherit the unit's SystemCallFilter, so each
+#    must be in the allow list (its sets expanded on this systemd) and in no
+#    deny entry. seccomp(2) is in @sandbox, which is in neither
+#    @system-service nor @privileged: a unit without it refuses every driver
+#    (launcher exit 74). Same positive control as 8.
+SC_ROW="the launcher's syscalls (seccomp, setresuid, setresgid, setgroups, prlimit64) are allowed by the unit"
+need='seccomp setresuid setresgid setgroups prlimit64'
+filters=$(systemctl cat --no-pager "$UNIT" 2>/dev/null | sed -n 's/^SystemCallFilter=//p')
+SEEN_SETS=' '
+expand() { # expand TOKEN...: syscall names; sets, and the sets inside them, expanded by systemd-analyze
+    local t inner
+    for t in "$@"; do
+        case $t in
+            @*)
+                case $SEEN_SETS in *" $t "*) continue ;; esac
+                SEEN_SETS="$SEEN_SETS$t "
+                inner=$(SYSTEMD_COLORS=0 systemd-analyze syscall-filter --no-pager "$t" 2>/dev/null \
+                    | sed 's/\x1b\[[0-9;]*m//g' | sed -n '2,$s/^ *\([@a-z0-9_-]*\)$/\1/p')
+                # shellcheck disable=SC2086 # one token per word
+                expand $inner
+                ;;
+            *) printf '%s\n' "$t" ;;
+        esac
+    done
+}
+if ! command -v systemd-analyze >/dev/null 2>&1; then
+    row SPAWN_SYSCALLS "$SC_ROW" "not present" "no systemd-analyze"
+elif [ -z "$filters" ]; then
+    row SPAWN_SYSCALLS "$SC_ROW" "not present" "no SystemCallFilter= read from the installed unit (run with sudo; is the unit installed?)"
+elif ! { SEEN_SETS=' '; expand @known; } | grep -qx 'seccomp'; then
+    row SPAWN_SYSCALLS "$SC_ROW" fail "systemd $sdver: syscall-filter @known does not list seccomp, so its sets cannot be trusted"
+else
+    # shellcheck disable=SC2046 # word splitting of the tokens is intended
+    SEEN_SETS=' '
+    allow=$(expand $(printf '%s\n' "$filters" | grep -v '^~' | tr ' ' '\n') | sort -u)
+    # shellcheck disable=SC2046
+    SEEN_SETS=' '
+    deny=$(expand $(printf '%s\n' "$filters" | sed -n 's/^~//p' | tr ' ' '\n') | sort -u)
+    missing=''
+    denied2=''
+    for c in $need; do
+        if [ -n "$allow" ] && ! printf '%s\n' "$allow" | grep -qx "$c"; then missing="$missing $c"; fi
+        if printf '%s\n' "$deny" | grep -qx "$c"; then denied2="$denied2 $c"; fi
+    done
+    if [ -n "$missing$denied2" ]; then
+        row SPAWN_SYSCALLS "$SC_ROW" fail "systemd $sdver: not allowed:${missing:- none}; denied:${denied2:- none} (add them to the unit's SystemCallFilter)"
+    else
+        row SPAWN_SYSCALLS "$SC_ROW" pass "systemd $sdver; all of: $need"
+    fi
+fi
+
 # 9. The sandbox score, for a person to read.
 score=$(systemd-analyze security --no-pager "$UNIT" 2>/dev/null | tail -n 1)
 row SPAWN_SECURITY "systemd-analyze security saw-driver-spawn" "needs a human" "${score:-not available}"

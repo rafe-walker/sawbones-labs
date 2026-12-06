@@ -492,7 +492,7 @@ fi
 section "spawner-checks.sh: prints every key once"
 out=$("$KIT/spawner-checks.sh" 2>/dev/null)
 check "spawner-checks: no key is used twice" unique_keys "$out"
-for k in SPAWN_CONTROLLERS SPAWN_ACTIVE SPAWN_DELEGATE SPAWN_CGROUP_KILL SPAWN_CAPS SPAWN_SOCKET SPAWN_USER SPAWN_PRLIMIT SPAWN_SECURITY DRIVER_RUNNING DRIVER_KILLED; do
+for k in SPAWN_CONTROLLERS SPAWN_ACTIVE SPAWN_DELEGATE SPAWN_CGROUP_KILL SPAWN_CAPS SPAWN_SOCKET SPAWN_USER SPAWN_PRLIMIT SPAWN_SYSCALLS SPAWN_SECURITY DRIVER_RUNNING DRIVER_KILLED; do
     check "spawner-checks: row $k" grep -qE "^[|] $k [|]" <<<"$out"
 done
 FAKE_CG="$WORK/cgroup"
