@@ -453,8 +453,14 @@ impl Tty {
         }
         let err = io::Error::last_os_error();
         match err.raw_os_error() {
-            // No modem lines (a pseudo-terminal): nothing to lower.
-            Some(libc::ENOTTY | libc::EINVAL | libc::EOPNOTSUPP) => Ok(()),
+            // A pseudo-terminal has no modem lines: nothing to lower. On any
+            // other device the same errors mean the driver cannot lower
+            // them, which on a bus is not safe to go on with: refuse.
+            Some(libc::ENOTTY | libc::EINVAL | libc::EOPNOTSUPP)
+                if self.device.starts_with("/dev/pts/") =>
+            {
+                Ok(())
+            }
             _ => Err(io_open_error(err)),
         }
     }
