@@ -1,4 +1,9 @@
-//! The intent journal (design `docs/triage-ax-design.md`, section 9.6).
+//! The **legacy** intent journal (design `docs/triage-ax-design.md`, section
+//! 9.6), kept only so that [`legacy::fence`] can read an old state directory
+//! and so that the value types the S.A.W. names things with ([`Principal`],
+//! [`IdemKey`], [`Guarantee`], [`Target`]) have one definition. No tool writes
+//! it: the write path is the engine's file journal (`crate::engine`, #538).
+//! What follows is the old format, as it was.
 //!
 //! An append-only, hash-chained file owned by the daemon. Every change the
 //! bench makes goes through it in three steps:
@@ -139,9 +144,6 @@ use crate::shape::hex;
 use crate::store::nofollow;
 
 pub mod legacy;
-
-#[cfg(test)]
-mod tests;
 
 /// The journal's directory under the state directory.
 pub const JOURNAL_DIR: &str = "journal";
@@ -976,11 +978,6 @@ pub struct Journal {
     settled: SettledIndex,
     poisoned: bool,
     stats: OpenStats,
-    #[cfg(test)]
-    fail_next: Option<FailAt>,
-    /// Appends to let through before `fail_next` applies (tests).
-    #[cfg(test)]
-    fail_skip: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -1267,18 +1264,6 @@ pub fn check_settlement(
     Ok(())
 }
 
-/// Tests only: where the next append fails.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FailAt {
-    /// Half the line is written, then the write fails.
-    HalfLine,
-    /// The line is written; its sync fails.
-    Sync,
-    /// The line is synced; the mirror write fails.
-    Mirror,
-}
-
 impl std::fmt::Debug for Journal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Journal")
@@ -1544,10 +1529,6 @@ impl Journal {
             settled,
             poisoned: false,
             stats,
-            #[cfg(test)]
-            fail_next: None,
-            #[cfg(test)]
-            fail_skip: 0,
         };
         if j.stats.mirror_lagged || mirrored.is_none() {
             j.write_mirror()?;
@@ -1617,11 +1598,6 @@ impl Journal {
     }
 
     fn write_mirror(&mut self) -> Result<(), JournalError> {
-        #[cfg(test)]
-        if self.fail_next == Some(FailAt::Mirror) {
-            self.fail_next = None;
-            return Err(JournalError::Io("write the head mirror"));
-        }
         let (seq, head) = self.head();
         let tmp = self.state_dir.join(format!("{MIRROR_FILE}.tmp"));
         let _ = fs::remove_file(&tmp);
@@ -1659,27 +1635,6 @@ impl Journal {
         line.push(b'\n');
 
         self.poisoned = true;
-        #[cfg(test)]
-        let armed = if self.fail_skip > 0 && self.fail_next.is_some() {
-            self.fail_skip -= 1;
-            None
-        } else {
-            self.fail_next
-        };
-        #[cfg(test)]
-        match armed {
-            Some(FailAt::HalfLine) => {
-                self.fail_next = None;
-                let _ = self.file.write_all(&line[..line.len() / 2]);
-                return Err(JournalError::Io("append to the journal"));
-            }
-            Some(FailAt::Sync) => {
-                self.fail_next = None;
-                let _ = self.file.write_all(&line);
-                return Err(JournalError::Io("sync the journal"));
-            }
-            _ => {}
-        }
         self.file
             .write_all(&line)
             .map_err(|_| JournalError::Io("append to the journal"))?;
@@ -1956,17 +1911,5 @@ impl Journal {
                 ..
             }) => KeyStatus::Replay { intent, outcome },
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fail_next(&mut self, at: FailAt) {
-        self.fail_next = Some(at);
-    }
-
-    /// Lets `skip` appends through, then fails the next one as `at` does.
-    #[cfg(test)]
-    pub(crate) fn fail_after(&mut self, skip: u32, at: FailAt) {
-        self.fail_skip = skip;
-        self.fail_next = Some(at);
     }
 }

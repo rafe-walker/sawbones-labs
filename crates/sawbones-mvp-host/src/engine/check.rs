@@ -1,56 +1,17 @@
-//! `plan`: the answer across the whole list, before anything moves (design
-//! `docs/triage-ax-design.md`, sections 9.2 and 9.3).
+//! The step check the S.A.W.'s engine path runs (design
+//! `docs/triage-ax-design.md`, sections 9.2 and 9.3): one operation judged
+//! against the S.A.W. as it is now, with the effect stage removed.
 //!
-//! [`Planner::plan`] runs the real validation path for a list of operations
-//! (kind, target, arguments, versions, latch, dependencies, limits, the
-//! guarantee) with the effect stage removed. It changes nothing: it reads
-//! the S.A.W. through a [`UnitView`] and, when every step would apply or be
-//! a no-op, keeps a [`PlanRecord`] under a short id, `pl-N`.
-//!
-//! - A list in which any step would be refused gets **no plan id**; each
-//!   step says what it would do, and a refused one carries its typed code
-//!   and what would fix it.
-//! - `guarantee` is a floor. The S.A.W. MVP builds `all_or_nothing` and
-//!   `ordered_stop`; `compensated` is on paper only (owner decision 2), so a
-//!   floor of `compensated` is always refused (`guarantee_unavailable`, 9.3),
-//!   even when the list would get `all_or_nothing`, and so is any other floor
-//!   the S.A.W. cannot meet; the refusal names the strongest it can. A
-//!   stronger guarantee meets a weaker floor.
-//! - In an `all_or_nothing` batch, records (notes, time marks) are staged
-//!   after every other step, so there is never a record to take back.
-//! - An irreversible step goes last, at most one per plan
-//!   (`irreversible_not_last`).
-//! - A target with an intent of unknown outcome in the journal is refused
-//!   until that outcome is settled (`outcome_unknown`).
-//! - A plan is single use, bound to its principal, valid 600 s on the
-//!   daemon's monotonic clock and void at restart (it lives in memory only).
-//!   Its digest covers the resolved steps in order, their arguments and
-//!   versions, the guarantee, the lane, each relied-on version and hold fact,
-//!   the principal's latch state when it was made and the vocabulary
-//!   version. It binds the versions of the objects it touches, not the
-//!   journal's head.
-//! - `next_call` is the exact commit, with a key the S.A.W. suggests from the
-//!   plan digest and the targets' last settled journal sequence.
-//!
-//! The commit (`invoke_safe`, #449) takes the record with [`Planner::take`],
-//! checks every relied-on version again, and journals the intent with the
-//! record's digest as its fingerprint (9.5).
-//!
-//! The `plan` tool serves this ([`crate::plan_tool`]) and `invoke_safe`
-//! ([`crate::invoke`], #449) commits what it plans, over the S.A.W.'s own
-//! planner, journal and holds.
+//! `check_step` is the one classifier. [`crate::engine::SawDomain`] runs it
+//! as the engine's `validate`, and the `plan` tool runs it again to say what
+//! every step of a list would do (a refused list lists every step). The
+//! engine owns the plan table, the digest, the idempotency key and the
+//! commit; nothing here keeps a plan.
 
-use std::collections::BTreeMap;
-
-use sawbones_policy::ops::{ConflictPolicy, Lane, LatchNeed, OpKind, UndoKind};
+use sawbones_policy::ops::{ConflictPolicy, LatchNeed, OpKind, UndoKind};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
-use crate::journal::{Digest32, Guarantee, Principal, Target};
-use crate::shape::hex;
-
-#[cfg(test)]
-mod tests;
+use crate::journal::{Guarantee, Principal, Target};
 
 /// How long a plan stays valid, in milliseconds of the monotonic clock.
 pub const PLAN_TTL_MS: u64 = 600_000;
@@ -68,20 +29,18 @@ pub const MAX_LAPSED_IDS: usize = 1024;
 /// The longest note, in bytes.
 pub const MAX_NOTE_BYTES: usize = 500;
 /// The most plans one run of the daemon makes. Ids of a run start above
-/// every id an earlier run could have made (see [`Planner::new`]).
+/// every id an earlier run could have made (see [`first_after`]).
 pub const MAX_PLANS_PER_RUN: u64 = 999_999;
 /// The vocabulary version every digest carries; a change to the kinds, their
 /// arguments or their declarations bumps it.
 pub const VOCAB_VERSION: &str = "saw-ops/1";
-/// The domain tag hashed in front of a plan's canonical form.
-const DIGEST_TAG: &str = "saw-plan/1";
 
 /// How many random starts there are: about 40 bits. The largest start plus
 /// [`MAX_PLANS_PER_RUN`] stays below 10^18, so every id is at most the 18
 /// digits `plan_number` and the schemas' `pl-` pattern accept (#489).
 pub const RANDOM_START_SLOTS: u64 = 999_999_999_999;
 
-/// The id a run's planner starts after (see [`Planner::new`]): the boot
+/// The id a run's planner starts after (see [`first_after`]): the boot
 /// count times `MAX_PLANS_PER_RUN + 1` when the boot counter is kept on disk
 /// and not negative, else a random slot (from [`crate::epoch::random_u64`],
 /// passed in, reduced below [`RANDOM_START_SLOTS`]) times the same. Stdio and
@@ -177,9 +136,6 @@ pub trait UnitView {
     fn hold(&self, id: &str) -> Option<HoldInfo>;
     /// Whether the journal has an intent of unknown outcome on `target`.
     fn outcome_unknown(&self, target: &str) -> bool;
-    /// The journal sequence of the last settled outcome on `target` (0 if
-    /// none).
-    fn last_settled(&self, target: &str) -> u64;
     /// The node `name` (the owner's signed `[[node]]` and the meter's state
     /// now), for `operator.request`. None: there is no such node.
     fn node(&self, _name: &str) -> Option<crate::operator::NodeInfo> {
@@ -256,49 +212,9 @@ pub struct PlannedStep {
     pub verdict: StepVerdict,
 }
 
-/// A plan the S.A.W. can commit (design 9.2).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlanRecord {
-    /// The plan's number: its id is `pl-<n>`.
-    pub n: u64,
-    /// Whose plan it is.
-    pub principal: Principal,
-    /// The steps, in the order they will run.
-    pub steps: Vec<PlannedStep>,
-    /// The guarantee it runs under.
-    pub guarantee: Guarantee,
-    /// The lane of its highest step.
-    pub lane: Lane,
-    /// The latch state of its principal when it was made.
-    pub latch: LatchStamp,
-    /// The digest over every field (the intent's fingerprint, 9.5).
-    pub digest: Digest32,
-    /// Monotonic milliseconds when it stops being valid.
-    pub expires_ms: u64,
-    /// The key the S.A.W. suggests for the commit.
-    pub suggested_key: String,
-}
-
-impl PlanRecord {
-    /// The plan's id, `pl-<n>`.
-    #[must_use]
-    pub fn id(&self) -> String {
-        format!("pl-{}", self.n)
-    }
-
-    /// The exact commit (`next_call`, 9.2).
-    #[must_use]
-    pub fn next_call(&self) -> Value {
-        serde_json::json!({
-            "tool": self.lane.tool(),
-            "arguments": { "plan_id": self.id(), "idempotency_key": self.suggested_key },
-        })
-    }
-}
-
 /// Why a list got no plan id.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlanRefusal {
+pub enum PlanRefused {
     /// The list as a whole is refused before any step is looked at.
     List {
         /// The typed code.
@@ -317,56 +233,22 @@ pub enum PlanRefusal {
     },
 }
 
-impl PlanRefusal {
+impl PlanRefused {
     /// The refusal's typed code.
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
-            PlanRefusal::List { code, .. } => code,
-            PlanRefusal::Steps(steps) => steps
+            PlanRefused::List { code, .. } => code,
+            PlanRefused::Steps(steps) => steps
                 .iter()
                 .find_map(|s| match s.verdict {
                     StepVerdict::Refused { code, .. } => Some(code),
                     _ => None,
                 })
                 .unwrap_or("invalid_arguments"),
-            PlanRefusal::Guarantee { .. } => "guarantee_unavailable",
+            PlanRefused::Guarantee { .. } => "guarantee_unavailable",
         }
     }
-}
-
-/// Why a plan id could not be taken for a commit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TakeError {
-    /// No such plan: never made, already used, or void after a restart.
-    NoSuchPlan,
-    /// Its 600 s passed.
-    Expired,
-    /// It belongs to another principal. Reported as `no_such_plan` to the
-    /// caller, so one principal cannot probe another's ids.
-    NotYours,
-}
-
-impl TakeError {
-    /// The typed code shown to the caller.
-    #[must_use]
-    pub const fn code(self) -> &'static str {
-        match self {
-            TakeError::NoSuchPlan | TakeError::NotYours => "no_such_plan",
-            TakeError::Expired => "plan_expired",
-        }
-    }
-}
-
-/// The daemon's live plans. In memory only: a restart voids every plan.
-#[derive(Debug)]
-pub struct Planner {
-    start: u64,
-    next: u64,
-    plans: BTreeMap<u64, PlanRecord>,
-    /// Ids of plans that expired unused, with their principal, so a late
-    /// commit is `plan_expired` (#489). At most [`MAX_LAPSED_IDS`].
-    lapsed: BTreeMap<u64, Principal>,
 }
 
 pub(crate) const fn strength(g: Guarantee) -> u8 {
@@ -398,16 +280,6 @@ fn is_id(s: &str, prefix: &str) -> bool {
             && !n.starts_with('0')
             && n.bytes().all(|b| b.is_ascii_digit())
     })
-}
-
-/// A plan id's number: `pl-` then 1 to 18 digits, no leading zero.
-fn plan_number(id: &str) -> Option<u64> {
-    let n = id.strip_prefix("pl-")?;
-    if n.is_empty() || n.len() > 18 || n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    n.parse().ok()
 }
 
 fn label_ok(s: &str) -> bool {
@@ -730,292 +602,58 @@ pub(crate) fn strongest(kinds: &[OpKind]) -> Result<Guarantee, (&'static str, &'
     }
 }
 
-fn digest_of(
+/// Every step of `ops` judged against the S.A.W. as it is now, in the
+/// caller's order, with the rule that two steps may not act on one
+/// instrument's hold, or start two captures on one instrument, in one plan:
+/// each step is judged against the S.A.W. as it is now, not as the earlier
+/// step leaves it. A refused step keeps its own refusal.
+pub(crate) fn verdicts(
+    ops: &[OpRequest],
     principal: &Principal,
-    guarantee: Guarantee,
-    lane: Lane,
-    latch: LatchStamp,
-    steps: &[PlannedStep],
-) -> Digest32 {
-    let steps: Vec<Value> = steps
+    view: &dyn UnitView,
+) -> Vec<PlannedStep> {
+    let mut steps: Vec<PlannedStep> = ops
         .iter()
-        .map(|s| {
-            serde_json::json!({
-                "op": s.kind.map(OpKind::name),
-                "target": s.target.as_ref().map(Target::as_str),
-                "args": Value::Object(s.args.clone()),
-                "if_version": s.if_version,
-                "relies_on": s.relies_on,
-                "staged": s.staged,
-                "verdict": match s.verdict {
-                    StepVerdict::NoOp => "no_op",
-                    _ => "would_apply",
-                },
-            })
-        })
+        .enumerate()
+        .map(|(i, op)| check_step(i, op, principal, view))
         .collect();
-    let canonical = serde_json::json!({
-        "vocab": VOCAB_VERSION,
-        "principal": principal.as_str(),
-        "guarantee": guarantee_word(guarantee),
-        "lane": lane.word(),
-        "latch": { "clear": latch.clear, "by": latch.by, "turn": latch.turn },
-        "steps": steps,
-    });
-    let mut h = Sha256::new();
-    h.update(DIGEST_TAG.as_bytes());
-    h.update([0]);
-    // serde_json's map is ordered by key, so this encoding is canonical.
-    h.update(serde_json::to_vec(&canonical).unwrap_or_default());
-    Digest32(h.finalize().into())
-}
-
-impl Planner {
-    /// An empty planner (every plan of an earlier run is void). Its ids
-    /// start above `first_after`: the daemon passes a value above every id
-    /// an earlier run could have made (its persisted boot count times
-    /// [`MAX_PLANS_PER_RUN`] + 1, or a random start when the count is not
-    /// kept), so an id kept from before a restart never names a new plan.
-    #[must_use]
-    pub fn new(first_after: u64) -> Self {
-        Planner {
-            start: first_after,
-            next: first_after,
-            plans: BTreeMap::new(),
-            lapsed: BTreeMap::new(),
+    let mut seen: Vec<String> = Vec::new();
+    let mut capturing: Vec<String> = Vec::new();
+    for (s, op) in steps.iter_mut().zip(ops) {
+        // Only the caller's own hold names an instrument, so this pass cannot
+        // reveal another principal's hold.
+        if matches!(s.verdict, StepVerdict::Refused { .. }) {
+            continue;
         }
-    }
-
-    fn prune(&mut self, now_ms: u64) {
-        let expired: Vec<u64> = self
-            .plans
-            .iter()
-            .filter(|(_, p)| p.expires_ms <= now_ms)
-            .map(|(n, _)| *n)
-            .collect();
-        for n in expired {
-            if let Some(p) = self.plans.remove(&n) {
-                self.lapsed.insert(n, p.principal);
+        if s.kind == Some(OpKind::CaptureStart) {
+            if capturing.contains(&op.target) {
+                s.verdict = refused(
+                    "conflicting_steps",
+                    "one capture.start per instrument in a plan; plan the next after this one commits",
+                );
+            } else {
+                capturing.push(op.target.clone());
             }
+            continue;
         }
-        while self.lapsed.len() > MAX_LAPSED_IDS {
-            self.lapsed.pop_first();
-        }
-    }
-
-    /// Plans `ops` for `principal` with an optional guarantee floor. Changes
-    /// nothing on the S.A.W.
-    ///
-    /// # Errors
-    ///
-    /// A [`PlanRefusal`]: then no plan id exists for this list.
-    pub fn plan(
-        &mut self,
-        principal: &Principal,
-        ops: &[OpRequest],
-        floor: Option<Guarantee>,
-        view: &dyn UnitView,
-        now_ms: u64,
-    ) -> Result<PlanRecord, PlanRefusal> {
-        self.plan_capped(principal, ops, floor, view, now_ms, true)
-    }
-
-    /// A plan that is taken back out of the table in the same call (the
-    /// direct path of `invoke_safe` and the check at commit). It never holds
-    /// a slot, so the live-plan caps do not apply: a table filled by other
-    /// principals cannot refuse this principal's direct writes (#489
-    /// review). The per-run id budget still applies.
-    pub fn plan_transient(
-        &mut self,
-        principal: &Principal,
-        ops: &[OpRequest],
-        floor: Option<Guarantee>,
-        view: &dyn UnitView,
-        now_ms: u64,
-    ) -> Result<PlanRecord, PlanRefusal> {
-        self.plan_capped(principal, ops, floor, view, now_ms, false)
-    }
-
-    fn plan_capped(
-        &mut self,
-        principal: &Principal,
-        ops: &[OpRequest],
-        floor: Option<Guarantee>,
-        view: &dyn UnitView,
-        now_ms: u64,
-        live_caps: bool,
-    ) -> Result<PlanRecord, PlanRefusal> {
-        self.prune(now_ms);
-        if ops.is_empty() || ops.len() > MAX_STEPS {
-            return Err(PlanRefusal::List {
-                code: "invalid_arguments",
-                fix: "ops: 1 to 64 operations",
-            });
-        }
-        if (live_caps
-            && (self
-                .plans
-                .values()
-                .filter(|p| &p.principal == principal)
-                .count()
-                >= MAX_PLANS_PER_PRINCIPAL
-                || self.plans.len() >= MAX_LIVE_PLANS))
-            || self.next - self.start >= MAX_PLANS_PER_RUN
-        {
-            return Err(PlanRefusal::List {
-                code: "too_many_plans",
-                fix: "commit or let earlier plans expire (600 s); a principal holds 32 live plans, the daemon 256, and after a million plans it needs a restart",
-            });
-        }
-        let mut steps: Vec<PlannedStep> = ops
-            .iter()
-            .enumerate()
-            .map(|(i, op)| check_step(i, op, principal, view))
-            .collect();
-        // Each step is judged against the S.A.W. as it is now, so two steps
-        // on one instrument's hold would be judged against a state the
-        // first changes. Such a list is refused: one hold step per
-        // instrument per plan.
-        let mut seen: Vec<String> = Vec::new();
-        // The same for captures: a second `capture.start` on one instrument
-        // would be judged as free, since the first has not started (#451).
-        let mut capturing: Vec<String> = Vec::new();
-        for (s, op) in steps.iter_mut().zip(ops) {
-            // A refused step keeps its own refusal, and only the caller's own
-            // hold names an instrument, so this pass cannot reveal another
-            // principal's hold.
-            if matches!(s.verdict, StepVerdict::Refused { .. }) {
-                continue;
-            }
-            if s.kind == Some(OpKind::CaptureStart) {
-                if capturing.contains(&op.target) {
-                    s.verdict = refused(
-                        "conflicting_steps",
-                        "one capture.start per instrument in a plan; plan the next after this one commits",
-                    );
-                } else {
-                    capturing.push(op.target.clone());
-                }
-                continue;
-            }
-            let instrument = match s.kind {
-                Some(OpKind::HoldAcquire) => Some(op.target.clone()),
-                Some(OpKind::HoldRelease) => view
-                    .hold(&op.target)
-                    .filter(|h| &h.principal == principal)
-                    .map(|h| h.instrument),
-                _ => None,
-            };
-            if let Some(i) = instrument {
-                if seen.contains(&i) {
-                    s.verdict = refused(
-                        "conflicting_steps",
-                        "one hold step per instrument in a plan; plan the next after this one commits",
-                    );
-                } else {
-                    seen.push(i);
-                }
-            }
-        }
-        if steps
-            .iter()
-            .any(|s| matches!(s.verdict, StepVerdict::Refused { .. }))
-        {
-            return Err(PlanRefusal::Steps(steps));
-        }
-        let kinds: Vec<OpKind> = steps.iter().filter_map(|s| s.kind).collect();
-        let best = strongest(&kinds).map_err(|(code, fix)| PlanRefusal::List { code, fix })?;
-        // `compensated` is on paper only (9.3): a floor of it is refused even
-        // when the list would get `all_or_nothing`.
-        let guarantee = match floor {
-            None => best,
-            Some(f) if f != Guarantee::Compensated && strength(best) >= strength(f) => best,
-            Some(_) => {
-                return Err(PlanRefusal::Guarantee {
-                    strongest: best,
-                    steps,
-                })
-            }
+        let instrument = match s.kind {
+            Some(OpKind::HoldAcquire) => Some(op.target.clone()),
+            Some(OpKind::HoldRelease) => view
+                .hold(&op.target)
+                .filter(|h| &h.principal == principal)
+                .map(|h| h.instrument),
+            _ => None,
         };
-        // Records are staged after every other step under all_or_nothing,
-        // keeping each group's own order.
-        if guarantee == Guarantee::AllOrNothing {
-            steps.sort_by_key(|s| s.staged);
-        } else {
-            for s in &mut steps {
-                s.staged = false;
+        if let Some(i) = instrument {
+            if seen.contains(&i) {
+                s.verdict = refused(
+                    "conflicting_steps",
+                    "one hold step per instrument in a plan; plan the next after this one commits",
+                );
+            } else {
+                seen.push(i);
             }
         }
-        let lane = kinds
-            .iter()
-            .map(|k| k.declaration().lane)
-            .max()
-            .unwrap_or(Lane::Safe);
-        let latch = view.latch_stamp(principal);
-        let digest = digest_of(principal, guarantee, lane, latch, &steps);
-        let settled = steps
-            .iter()
-            .filter_map(|s| s.target.as_ref())
-            .map(|t| view.last_settled(t.as_str()))
-            .max()
-            .unwrap_or(0);
-        self.next += 1;
-        let record = PlanRecord {
-            n: self.next,
-            principal: principal.clone(),
-            steps,
-            guarantee,
-            lane,
-            latch,
-            digest,
-            expires_ms: now_ms.saturating_add(PLAN_TTL_MS),
-            suggested_key: format!("p-{}-{settled}", &hex(&digest.0)[..16]),
-        };
-        self.plans.insert(record.n, record.clone());
-        Ok(record)
     }
-
-    /// Looks at a live plan of `principal` without using it.
-    #[must_use]
-    pub fn peek(&self, id: &str, principal: &Principal, now_ms: u64) -> Option<&PlanRecord> {
-        let n = plan_number(id)?;
-        self.plans
-            .get(&n)
-            .filter(|p| &p.principal == principal && p.expires_ms > now_ms)
-    }
-
-    /// Takes a plan for its one commit. Single use: it is gone afterwards,
-    /// whatever the commit's outcome.
-    ///
-    /// # Errors
-    ///
-    /// [`TakeError`].
-    pub fn take(
-        &mut self,
-        id: &str,
-        principal: &Principal,
-        now_ms: u64,
-    ) -> Result<PlanRecord, TakeError> {
-        let n = plan_number(id).ok_or(TakeError::NoSuchPlan)?;
-        // A plan the planner already dropped as expired is still expired.
-        if self.lapsed.get(&n) == Some(principal) {
-            self.lapsed.remove(&n);
-            return Err(TakeError::Expired);
-        }
-        let p = self.plans.get(&n).ok_or(TakeError::NoSuchPlan)?;
-        if &p.principal != principal {
-            return Err(TakeError::NotYours);
-        }
-        let p = self.plans.remove(&n).ok_or(TakeError::NoSuchPlan)?;
-        if p.expires_ms <= now_ms {
-            return Err(TakeError::Expired);
-        }
-        Ok(p)
-    }
-
-    /// How many plans are live.
-    #[must_use]
-    pub fn live(&self) -> usize {
-        self.plans.len()
-    }
+    steps
 }

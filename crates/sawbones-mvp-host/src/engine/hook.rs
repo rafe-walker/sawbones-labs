@@ -22,7 +22,7 @@
 //! engine's; the view is made again on every answer.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use mws_engine::domain::{Ctx, HostHook, Problem, Resolved};
 use mws_engine::engine::PlanRecord;
@@ -39,6 +39,7 @@ pub const SAW_KEY: &str = "saw";
 pub struct SawHook {
     facts: Arc<dyn SawFacts>,
     direct: Arc<AtomicBool>,
+    notices: Arc<Mutex<Vec<String>>>,
 }
 
 impl std::fmt::Debug for SawHook {
@@ -49,10 +50,20 @@ impl std::fmt::Debug for SawHook {
 
 impl SawHook {
     /// A hook over `facts`. `direct` is set by the one-step shim while it
-    /// commits, so the journaled intent says the call was direct.
+    /// commits, so the journaled intent says the call was direct. `notices`
+    /// collects what the person at the S.A.W. is to be asked (the text a
+    /// landed `operator.request` carries), for the reply.
     #[must_use]
-    pub fn new(facts: Arc<dyn SawFacts>, direct: Arc<AtomicBool>) -> Self {
-        Self { facts, direct }
+    pub fn new(
+        facts: Arc<dyn SawFacts>,
+        direct: Arc<AtomicBool>,
+        notices: Arc<Mutex<Vec<String>>>,
+    ) -> Self {
+        Self {
+            facts,
+            direct,
+            notices,
+        }
     }
 }
 
@@ -90,6 +101,12 @@ impl HostHook for SawHook {
     }
 
     fn after_step(&mut self, ctx: &Ctx<'_>, step: &Resolved, summary: &str) {
+        if OpKind::parse(&step.step.kind) == Some(OpKind::OperatorRequest) {
+            self.notices
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(summary.to_owned());
+        }
         if let Ok(who) = SawPrincipal::new(&ctx.principal.agent) {
             self.facts
                 .after_step(&who, OpKind::parse(&step.step.kind), summary);
@@ -116,6 +133,12 @@ fn pointer(step: &str, id: &str) -> String {
     match OpKind::parse(step) {
         Some(OpKind::NoteAdd) => format!("/notes/{id}"),
         Some(OpKind::HoldAcquire | OpKind::HoldRelease) => format!("/holds/{id}"),
+        Some(
+            OpKind::OperatorRequest
+            | OpKind::CaptureStart
+            | OpKind::CaptureStop
+            | OpKind::JobCancel,
+        ) => format!("/jobs/{id}"),
         _ => format!("/{id}"),
     }
 }

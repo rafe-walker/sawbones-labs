@@ -3,7 +3,7 @@
 //!
 //! These tests drive `plan`, `invoke_safe` and `session_query` through the
 //! same entry point the daemon uses (`Bench::call_tool_result_as`, a simulated
-//! unit, a real journal in a scratch directory) and record what comes back as
+//! unit, the engine's file journal in a scratch directory) and record what comes back as
 //! a normalised transcript. The transcripts are pinned in
 //! `tests/golden/oracle_*.json`. A later change that moves the write path
 //! must leave them as they are, or list each difference in its pull request.
@@ -18,8 +18,7 @@
 //! Not reachable from outside the crate, so not here: an expired plan (the
 //! planner's clock is a private `Instant`) and an `ordered_stop` partial (it
 //! needs a step to fail after an earlier one landed). Both stay covered by the
-//! unit tests in `src/invoke/tests.rs` (`regression_489_...expired...` and
-//! `regression_519_...partial`).
+//! tests of the engine path (`src/engine/tests.rs`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -30,7 +29,7 @@ use serde_json::{json, Map, Value};
 
 use sawbones_mcp::store::Store;
 use sawbones_mcp::{Latch as _, ToolResult};
-use sawbones_mvp_host::journal::Journal;
+use sawbones_mvp_host::engine::startup;
 use sawbones_mvp_host::latch::HostLatch;
 use sawbones_mvp_host::peer::current_uid;
 use sawbones_mvp_host::sim::SimWorld;
@@ -185,7 +184,13 @@ impl Rig {
     /// A unit with an intent journal in `dir`.
     fn open(dir: &Path) -> Rig {
         let mut bench = bench();
-        bench.set_journal(Ok(Journal::open(dir, current_uid()).unwrap()));
+        let state = startup::start(dir, current_uid(), 0, 0);
+        assert!(
+            state.is_ready(),
+            "{}",
+            state.orient_line().unwrap_or_default()
+        );
+        bench.set_engine_journal(state);
         Rig::with(bench)
     }
 

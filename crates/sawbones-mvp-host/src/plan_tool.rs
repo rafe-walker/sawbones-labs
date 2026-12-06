@@ -1,15 +1,15 @@
-//! The `plan` tool and the journal lookup of `session_query`
-//! (T.R.I.A.G.E. design, sections 9.2, 9.5 and 9.6): the S.A.W.'s side of
-//! [`crate::plan`].
+//! The `plan` tool and the key lookup of `session_query` (T.R.I.A.G.E.
+//! design, sections 9.2, 9.5 and 9.6): the S.A.W.'s side of the engine path
+//! ([`crate::engine`]).
 //!
-//! - `State` is the planner's [`UnitView`] over the S.A.W.: the principal's
-//!   latch, the enrolled instruments, the stored sets of readings and the
-//!   intent journal. It only reads.
+//! - `State` is the call's [`World`]: the principal's latch, the enrolled
+//!   instruments, the stored sets of readings, the nodes and captures. It
+//!   only reads.
 //! - `run` is `plan {ops, guarantee?}`. It changes nothing on the S.A.W.: the
-//!   only state it touches is the planner's own table of live plans, which
+//!   only state it touches is the engine's own table of live plans, which
 //!   lives in memory and is void at restart.
 //! - `query_key` is `session_query {idempotency_key}`: what a principal's key
-//!   did, from the journal's key index.
+//!   did, from the engine's idempotency index over its journal.
 //!
 //! **What reaches the caller.** Every line is host-written. A refused list
 //! never repeats the caller's text: an op name or a target is printed only
@@ -18,9 +18,7 @@
 //! named by its position and its typed code. The structured half is built
 //! only from closed words, counts and ids that passed those checks.
 //!
-//! A plan's `next_call` is served by `invoke_safe` ([`crate::invoke`], #449),
-//! which uses the S.A.W.'s own planner and journal. `State` gives the planner
-//! the safe lane's holds, so `hold.*` steps are planned against them.
+//! A plan's `next_call` is served by `invoke_safe` ([`crate::engine`], #449).
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -31,18 +29,14 @@ use sawbones_mcp::{Envelope, Latch as _};
 use sawbones_policy::class_rank;
 use sawbones_policy::ops::{LatchNeed, OpKind};
 
+use crate::engine::{
+    guarantee_word, LatchStamp, OpRequest, PlanRefused, Planned, PlannedStep, SawEngine,
+    StepVerdict, World, WriteJournal, MAX_STEPS, PLAN_TTL_MS,
+};
 use crate::handles::{HandleBackend, Resolved};
 use crate::host::Host;
-use crate::invoke::HoldStore;
-use crate::journal::{
-    Body, Code, Guarantee, IdemKey, Journal, JournalError, LatchState as JournalLatch, Outcome,
-    Principal, Settlement,
-};
+use crate::journal::{Guarantee, IdemKey, Principal};
 use crate::latch::HostLatch;
-use crate::plan::{
-    guarantee_word, HoldInfo, LatchStamp, OpRequest, PlanRecord, PlanRefusal, PlannedStep, Planner,
-    StepVerdict, UnitView, MAX_STEPS, PLAN_TTL_MS,
-};
 use crate::shape::{token, VersionLedger};
 use crate::tools::{
     count, failure, n, obj, output_schema, s_array, s_id, s_object, s_uint, s_word, s_word_or_null,
@@ -52,7 +46,7 @@ use crate::tools::{
 /// The principal name of stdio and simulated modes, which have one caller.
 pub const LOCAL_PRINCIPAL: &str = "local";
 
-/// What the planner reads of the S.A.W. for one call.
+/// What one call reads of the S.A.W.
 pub(crate) struct State<'a> {
     /// The host: its enrolled instruments.
     pub host: &'a Host,
@@ -65,20 +59,8 @@ pub(crate) struct State<'a> {
     pub handles: &'a dyn HandleBackend,
     /// The version epoch, for handle version tokens.
     pub ledger: &'a dyn VersionLedger,
-    /// The journal, when one is open. Reads only.
-    pub journal: Option<&'a Journal>,
     /// The caller's name in served mode; `None` in stdio and simulated modes.
     pub who: Option<&'a str>,
-    /// The safe lane's holds (`hold.acquire`, `hold.release`), when the call
-    /// should see them. `invoke_safe` reads the S.A.W. through this same
-    /// state with the journal and the holds left out, because it holds them
-    /// itself.
-    pub holds: Option<&'a HoldStore>,
-    /// The safe lane's captures, when the call should see them (as `holds`).
-    pub captures: Option<&'a crate::capture::CaptureLane>,
-    /// The journal's unsettled targets and last settled sequences, read once
-    /// per call and only if a step needs them (#489).
-    pub journal_index: std::cell::OnceCell<crate::invoke::JournalIndex<'a>>,
 }
 
 impl State<'_> {
@@ -91,6 +73,10 @@ impl State<'_> {
         }
     }
 
+    /// The version of a stored set of readings is the token `session_query`
+    /// gives the whole handle (`v:` and 16 hex digits, bound to the content
+    /// hash, subject = the handle), so a caller's `if_version` copied from
+    /// `session_query` matches.
     fn version_of(&self, handle: &str) -> Option<String> {
         let h = Handle::parse(handle).filter(|h| h.kind() == HandleKind::Read)?;
         let hash = if let Some((_, s)) = self.store.get(h) {
@@ -106,13 +92,7 @@ impl State<'_> {
     }
 }
 
-/// What `invoke_safe` reads of the S.A.W.: the same latch, enrolment and
-/// versions `plan` reads, so a plan's versions are the ones its commit checks.
-impl crate::invoke::UnitFacts for State<'_> {
-    fn latch_state(&self) -> JournalLatch {
-        JournalLatch::from(self.latch.tripped())
-    }
-
+impl World for State<'_> {
     fn latch_stamp(&self) -> LatchStamp {
         self.stamp()
     }
@@ -144,91 +124,21 @@ impl crate::invoke::UnitFacts for State<'_> {
     ) -> Result<crate::capture::Spec, crate::capture::Refusal> {
         crate::capture::parse_for(target, args, &crate::capture::HostCatalog(self.host))
     }
-}
 
-impl UnitView for State<'_> {
-    fn node(&self, name: &str) -> Option<crate::operator::NodeInfo> {
-        crate::operator::node_info(self.host, name)
-    }
-
-    fn capture_spec(
-        &self,
-        target: &str,
-        args: &serde_json::Map<String, Value>,
-    ) -> Result<crate::capture::Spec, crate::capture::Refusal> {
-        crate::capture::parse_for(target, args, &crate::capture::HostCatalog(self.host))
-    }
-
-    fn capture_on(&self, instrument: &str) -> Option<crate::capture::JobInfo> {
-        self.captures?.on(instrument)
-    }
-
-    fn capture_job(&self, id: &str) -> Option<crate::capture::JobInfo> {
-        self.captures?.job(id)
-    }
-
-    fn latch_clear(&self, _: &Principal) -> bool {
-        // The latch the S.A.W. holds for this call is the caller's own: the
-        // daemon swaps in the principal's, stdio has the one. Today's
-        // `HostLatch` starts tripped and nothing clears it, so this is false
-        // until a clear exists; no kind needs a clear latch yet.
-        !self.latch.view().tripped
-    }
-
-    /// The latch state the S.A.W. holds for this call: clear or tripped, by
-    /// what, and in which turn. There is no arm-cycle counter yet (design 8's
-    /// latch epoch), so these stand in for it.
-    fn latch_stamp(&self, _: &Principal) -> LatchStamp {
-        self.stamp()
-    }
-
-    fn instrument_enrolled(&self, id: &str) -> bool {
-        self.host.slot(id).is_some()
-    }
-
-    fn instrument_detached(&self, id: &str) -> bool {
-        self.host.slot(id).is_some_and(|s| s.is_detached())
-    }
-
-    /// The version of a stored set of readings is the token `session_query`
-    /// gives the whole handle (`v:` and 16 hex digits, bound to the content
-    /// hash, subject = the handle), so a caller's `if_version` copied from
-    /// `session_query` matches.
-    fn handle_version(&self, _: &Principal, handle: &str) -> Option<String> {
-        self.version_of(handle)
-    }
-
-    fn hold_on(&self, instrument: &str) -> Option<HoldInfo> {
-        self.holds?.on(instrument).cloned()
-    }
-
-    fn hold(&self, id: &str) -> Option<HoldInfo> {
-        self.holds?.get(id).cloned()
-    }
-
-    fn outcome_unknown(&self, target: &str) -> bool {
-        self.journal.is_some_and(|j| {
-            self.journal_index
-                .get_or_init(|| crate::invoke::JournalIndex::of(j))
-                .outcome_unknown(target)
-        })
-    }
-
-    /// The highest outcome sequence among settled intents with a step on
-    /// `target`, from one pass over the journal's in-memory entries per call,
-    /// shared with the commit's re-check ([`crate::invoke`]).
-    fn last_settled(&self, target: &str) -> u64 {
-        self.journal.map_or(0, |j| {
-            self.journal_index
-                .get_or_init(|| crate::invoke::JournalIndex::of(j))
-                .last_settled(target)
-        })
+    fn now(&self) -> sawbones_reading::UtcNanos {
+        self.host.now()
     }
 }
 
 /// The caller as the journal names it.
 fn principal_of(who: Option<&str>) -> Option<Principal> {
     Principal::new(who.unwrap_or(LOCAL_PRINCIPAL)).ok()
+}
+
+/// The caller's name as the engine knows it.
+#[must_use]
+pub(crate) fn caller(who: Option<&str>) -> &str {
+    who.unwrap_or(LOCAL_PRINCIPAL)
 }
 
 /// A vocabulary of ids the host has just checked, so they may go into the
@@ -375,7 +285,7 @@ fn parse_floor(s: &str) -> Option<Guarantee> {
 /// when every step would apply or be a no-op, keeps a plan under a short id.
 /// Changes nothing on the S.A.W.
 pub(crate) fn run(
-    planner: &mut Planner,
+    engine: &mut SawEngine<WriteJournal>,
     state: &State<'_>,
     now_ms: u64,
     arguments: Value,
@@ -387,7 +297,7 @@ pub(crate) fn run(
         .and_then(Value::as_array)
         .is_some_and(|ops| ops.len() > MAX_STEPS)
     {
-        return refused(&PlanRefusal::List {
+        return refused(&PlanRefused::List {
             code: "invalid_arguments",
             fix: "ops: 1 to 64 operations",
         });
@@ -412,7 +322,7 @@ pub(crate) fn run(
             }
         },
     };
-    let Some(principal) = principal_of(state.who) else {
+    let Some(_principal) = principal_of(state.who) else {
         return failure(
             "plan",
             "invalid_arguments",
@@ -429,8 +339,8 @@ pub(crate) fn run(
             if_version: o.if_version,
         })
         .collect();
-    match planner.plan(&principal, &ops, floor, state, now_ms) {
-        Ok(record) => success(&record),
+    match engine.plan_for(state, caller(state.who), now_ms, &ops, floor) {
+        Ok(planned) => success(&planned),
         Err(refusal) => refused(&refusal),
     }
 }
@@ -474,10 +384,10 @@ const fn changes_a_setting(kind: OpKind) -> bool {
     }
 }
 
-fn after_of(record: &PlanRecord) -> After {
+fn after_of(steps: &[PlannedStep]) -> After {
     let (mut records, mut holds, mut settings, mut requests, mut jobs) =
         (0_usize, 0_usize, 0_usize, 0_usize, 0_usize);
-    for s in &record.steps {
+    for s in steps {
         let (Some(kind), StepVerdict::WouldApply) = (s.kind, &s.verdict) else {
             continue;
         };
@@ -527,9 +437,8 @@ fn after_of(record: &PlanRecord) -> After {
 /// What must be true at commit that is not true now, from the steps'
 /// verdicts and declarations. A step that would apply and needs a clear latch
 /// needs it still clear at commit.
-fn needs_now(record: &PlanRecord) -> String {
-    let latch = record
-        .steps
+fn needs_now(steps: &[PlannedStep]) -> String {
+    let latch = steps
         .iter()
         .filter(|s| matches!(s.verdict, StepVerdict::WouldApply))
         .filter(|s| {
@@ -544,22 +453,23 @@ fn needs_now(record: &PlanRecord) -> String {
     }
 }
 
-fn success(record: &PlanRecord) -> Envelope {
+fn success(planned: &Planned) -> Envelope {
     let mut env = Envelope::default();
+    let record = &planned.record;
     let id = record.id();
-    let steps = record.steps.len();
+    let steps = planned.steps.len();
     env.host(format!(
         "plan {id} | {steps} step{} | lane: {} | guarantee: {} | valid {} s",
         if steps == 1 { "" } else { "s" },
-        record.lane.word(),
-        guarantee_word(record.guarantee),
+        planned.lane.word(),
+        guarantee_word(planned.guarantee),
         PLAN_TTL_MS / 1000,
     ));
     // A long plan gets compact lines, so that the `next_call` line is never
     // the one the host's byte budget cuts.
     let compact = steps > 16;
     let mut rows = Vec::with_capacity(steps);
-    for s in &record.steps {
+    for s in &planned.steps {
         let Some((kind, target)) = step_parts(s) else {
             continue;
         };
@@ -591,7 +501,7 @@ fn success(record: &PlanRecord) -> Envelope {
         env.host(line);
         rows.push((s, kind, target, class, d.undo, d.proof));
     }
-    let relies: Vec<&(String, String)> = record
+    let relies: Vec<&(String, String)> = planned
         .steps
         .iter()
         .filter_map(|s| s.relies_on.as_ref())
@@ -615,10 +525,10 @@ fn success(record: &PlanRecord) -> Envelope {
             }
         ));
     }
-    let after = after_of(record);
+    let after = after_of(&planned.steps);
     env.host(after.line);
-    env.host(needs_now(record));
-    let next = record.next_call();
+    env.host(needs_now(&planned.steps));
+    let next = &record.next_call;
     env.host(format!("next_call: {next}"));
 
     // The structured half. Targets, versions and the plan's ids are admitted
@@ -665,8 +575,8 @@ fn success(record: &PlanRecord) -> Envelope {
     env.structured_host(obj(vec![
         ("view", w("plan")),
         ("plan_id", id_of(&vocab, &id)),
-        ("lane", w(record.lane.word())),
-        ("guarantee", w(guarantee_word(record.guarantee))),
+        ("lane", w(planned.lane.word())),
+        ("guarantee", w(guarantee_word(planned.guarantee))),
         ("valid_s", n(PLAN_TTL_MS / 1000)),
         ("steps", Sterile::list(steps_typed)),
         ("relies_on", Sterile::list(relies_typed)),
@@ -677,7 +587,7 @@ fn success(record: &PlanRecord) -> Envelope {
         (
             "next_call",
             obj(vec![
-                ("tool", w(record.lane.tool())),
+                ("tool", w(planned.lane.tool())),
                 (
                     "arguments",
                     obj(vec![
@@ -723,7 +633,7 @@ const fn verdict_key(v: &StepVerdict) -> &'static str {
     }
 }
 
-fn refused(refusal: &PlanRefusal) -> Envelope {
+fn refused(refusal: &PlanRefused) -> Envelope {
     let code = refusal.code();
     let mut env = failure(
         "plan",
@@ -731,11 +641,11 @@ fn refused(refusal: &PlanRefusal) -> Envelope {
         &format!("plan refused ({code}): nothing was changed and no plan id was made"),
     );
     let steps: &[PlannedStep] = match refusal {
-        PlanRefusal::List { fix, .. } => {
+        PlanRefused::List { fix, .. } => {
             env.host(format!("list: {code}: {fix}"));
             &[]
         }
-        PlanRefusal::Steps(steps) => {
+        PlanRefused::Steps(steps) => {
             let refused_steps: Vec<&PlannedStep> = steps
                 .iter()
                 .filter(|s| matches!(s.verdict, StepVerdict::Refused { .. }))
@@ -755,7 +665,7 @@ fn refused(refusal: &PlanRefusal) -> Envelope {
             ));
             steps
         }
-        PlanRefusal::Guarantee { strongest, steps } => {
+        PlanRefused::Guarantee { strongest, steps } => {
             let ask = if *strongest == Guarantee::OrderedStop {
                 guarantee_word(*strongest).to_owned()
             } else {
@@ -810,30 +720,13 @@ fn refused(refusal: &PlanRefusal) -> Envelope {
 
 // ---- session_query {idempotency_key} ------------------------------------------
 
-/// The outcome word (design 9.4).
-const fn outcome_word(o: Outcome) -> &'static str {
-    match o {
-        Outcome::Applied => "applied",
-        Outcome::NotApplied => "not_applied",
-        Outcome::Partial => "partial",
-        Outcome::Unknown => "unknown",
-    }
-}
+/// The outcome words (design 9.4), for the output schema.
+pub(crate) const OUTCOME_WORDS: [&str; 4] = ["applied", "not_applied", "partial", "unknown"];
 
-/// The settlement word (design 9.6).
-const fn settlement_word(s: Settlement) -> &'static str {
-    match s {
-        Settlement::Live => "live",
-        Settlement::ReadAtRestart => "read_at_restart",
-        Settlement::SettledByDriver => "settled_by_driver",
-        Settlement::NotSent => "not_sent",
-        Settlement::OwnerAssumedSent => "owner_assumed_sent",
-        Settlement::OwnerAssumedNotSent => "owner_assumed_not_sent",
-        Settlement::IntermediateState => "intermediate_state",
-    }
-}
-
-/// The settlement words, for the output schema.
+/// The settlement words, for the output schema. The engine's journal settles
+/// an intent in the run (`live`) or at a restart (`read_at_restart`); the
+/// other words are for entry kinds the S.A.W. does not write yet (serial
+/// sends, #538 gap 12).
 pub(crate) const SETTLEMENT_WORDS: [&str; 7] = [
     "live",
     "read_at_restart",
@@ -844,17 +737,18 @@ pub(crate) const SETTLEMENT_WORDS: [&str; 7] = [
     "intermediate_state",
 ];
 
-/// The outcome words, for the output schema.
-pub(crate) const OUTCOME_WORDS: [&str; 4] = ["applied", "not_applied", "partial", "unknown"];
+/// Where `session_query {idempotency_key}` looks.
+pub(crate) enum KeyLookup<'a> {
+    /// No journal on this connection (stdio and simulated modes).
+    NoJournal,
+    /// The daemon could not open its journal.
+    Unopened,
+    /// The engine, over its journal.
+    Engine(&'a SawEngine<WriteJournal>),
+}
 
-/// What a principal's idempotency key did (design 9.5, 9.6). `journal` is
-/// `None` where no journal exists (stdio and simulated modes) and an error
-/// where the daemon could not open it.
-pub(crate) fn query_key(
-    journal: Option<&Result<Journal, JournalError>>,
-    who: Option<&str>,
-    key: &str,
-) -> Envelope {
+/// What a principal's idempotency key did (design 9.5, 9.6).
+pub(crate) fn query_key(lookup: &KeyLookup<'_>, who: Option<&str>, key: &str) -> Envelope {
     let Ok(key) = IdemKey::new(key) else {
         return failure(
             "session_query",
@@ -862,16 +756,16 @@ pub(crate) fn query_key(
             "idempotency_key is 8 to 128 characters of A-Z, a-z, 0-9, '.', '_', ':' and '-'",
         );
     };
-    let journal = match journal {
-        Some(Ok(j)) => j,
-        None => {
+    let engine = match lookup {
+        KeyLookup::Engine(e) => e,
+        KeyLookup::NoJournal => {
             return failure(
                 "session_query",
                 "journal_unavailable",
                 "this S.A.W. keeps no intent journal in this mode, so no key can be looked up",
             )
         }
-        Some(Err(_)) => {
+        KeyLookup::Unopened => {
             return failure(
                 "session_query",
                 "journal_unavailable",
@@ -887,7 +781,11 @@ pub(crate) fn query_key(
         );
     };
     let mut env = Envelope::default();
-    let Some(binding) = journal.key_binding(&principal, &key) else {
+    let view = engine.query_key(
+        &crate::engine::engine_principal(principal.as_str()),
+        key.as_str(),
+    );
+    let Some(intent) = view.intent.clone().filter(|_| view.bound) else {
         env.host(
             "key: never bound by you; nothing was attempted through this journal since its recorded head (that says nothing about a person at the front panel, another program on the same port, a restored storage card, or storage that lost a sync)"
                 .to_owned(),
@@ -898,26 +796,25 @@ pub(crate) fn query_key(
         ]));
         return env;
     };
-    let intent = format!("jr-{}", binding.intent);
-    let outcome_entry = binding.outcome.and_then(|o| journal.get(o));
     let mut ids = vec![intent.clone()];
     let mut line = format!("key: bound by you to intent {intent}");
     let mut outcome_typed = Sterile::null();
-    match outcome_entry.map(|e| (e.handle(), &e.body)) {
-        Some((
-            handle,
-            Body::Outcome {
-                outcome,
-                code,
-                settlement,
-                ..
-            },
-        )) => {
-            let code_text: Option<&str> = code.as_ref().map(Code::as_str);
+    match &view.outcome {
+        Some(out) => {
+            let handle = out.handle.clone().unwrap_or_default();
+            let word = OUTCOME_WORDS
+                .iter()
+                .find(|o| **o == out.word)
+                .copied()
+                .unwrap_or("unknown");
+            let settlement = if out.at_restart {
+                "read_at_restart"
+            } else {
+                "live"
+            };
+            let code_text: Option<&str> = out.code.as_deref();
             line.push_str(&format!(
-                " | settled: yes, outcome {} at {handle}, settlement {}{}",
-                outcome_word(*outcome),
-                settlement_word(*settlement),
+                " | settled: yes, outcome {word} at {handle}, settlement {settlement}{}",
                 code_text.map_or(String::new(), |c| format!(", code {c}")),
             ));
             ids.push(handle.clone());
@@ -925,50 +822,38 @@ pub(crate) fn query_key(
             let vocab = checked(ids.clone());
             outcome_typed = obj(vec![
                 ("handle", id_of(&vocab, &handle)),
-                ("word", w(outcome_word(*outcome))),
+                ("word", w(word)),
                 (
                     "code",
                     code_text.map_or_else(Sterile::null, |c| id_of(&vocab, c)),
                 ),
-                ("settlement", w(settlement_word(*settlement))),
+                ("settlement", w(settlement)),
             ]);
         }
-        _ => line.push_str(
+        None => line.push_str(
             " | settled: no, the intent has no outcome yet (it is unknown, not failed, and it is never retried here)",
         ),
     }
-    line.push_str(if binding.released {
-        " | key released: yes, a refusal before any effect freed it and it may be used again"
-    } else {
-        " | key released: no"
-    });
+    line.push_str(" | key released: no");
     env.host(line);
     let vocab = checked(ids);
     env.structured_host(obj(vec![
         ("view", w("key")),
         ("bound", Sterile::flag(true)),
         ("intent", id_of(&vocab, &intent)),
-        ("settled", Sterile::flag(binding.outcome.is_some())),
+        ("settled", Sterile::flag(view.settled)),
         ("outcome", outcome_typed),
-        ("key_released", Sterile::flag(binding.released)),
+        ("key_released", Sterile::flag(false)),
     ]));
     env
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
-
     use sawbones_mcp::{Backend, ToolResult};
     use sawbones_reading::UtcNanos;
 
     use super::*;
-    use crate::journal::{
-        Digest32, Effect, Intent, LatchState, OpKind as JournalOp, Step, TaintOrigin, Target,
-        Verdict,
-    };
     use crate::sim::SimWorld;
     use crate::tools::Bench;
 
@@ -977,58 +862,12 @@ mod tests {
         Bench::sim_seeded(SimWorld::new().unwrap(), UtcNanos::from_unix_nanos(5)).unwrap()
     }
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("saw-plan-tool-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-        dir
-    }
-
-    fn at(s: i64) -> UtcNanos {
-        UtcNanos::from_unix_nanos(s * 1_000_000_000)
-    }
-
     fn saw(r: &ToolResult) -> Value {
         r.structured.clone().expect("a structured half")["saw"].clone()
     }
 
     fn note_plan() -> Value {
         json!({ "ops": [{ "op": "note.add", "target": "unit", "args": { "text": "before the change" } }] })
-    }
-
-    fn intent(key: &str, target: &str) -> Intent {
-        Intent {
-            key: IdemKey::new(key).unwrap(),
-            principal: Principal::new(LOCAL_PRINCIPAL).unwrap(),
-            plan_digest: Digest32([3; 32]),
-            guarantee: Guarantee::AllOrNothing,
-            steps: vec![Step {
-                op: JournalOp::new("note.add").unwrap(),
-                target: Target::new(target).unwrap(),
-            }],
-            latch: LatchState::Tripped {
-                origin: TaintOrigin::HostStart,
-            },
-        }
-    }
-
-    /// Settles `tok` as applied the way a real commit would: the started
-    /// marker, a proof, then the outcome (#499 refuses `applied` without a
-    /// proof). Uses three sequence numbers after the intent.
-    fn applied(j: &mut Journal, tok: crate::journal::IntentToken, t: i64) {
-        j.record_effect(&tok, 0, Effect::WriteStarted, at(t))
-            .unwrap();
-        let proof = Effect::Proof {
-            verdict: Verdict::VerifiedIndependent,
-            source: None,
-            age_ms: 0,
-            from: None,
-            to: None,
-        };
-        j.record_effect(&tok, 0, proof, at(t)).unwrap();
-        j.record_outcome(tok, Outcome::Applied, None, at(t))
-            .unwrap();
     }
 
     #[test]
@@ -1243,119 +1082,12 @@ mod tests {
         assert!(!r.is_error, "{}", r.text);
         let id = saw(&r)["plan_id"].as_str().unwrap().to_owned();
         let n: u64 = id.strip_prefix("pl-").unwrap().parse().unwrap();
-        assert!(n > crate::plan::MAX_PLANS_PER_RUN, "{id}");
+        assert!(n > crate::engine::MAX_PLANS_PER_RUN, "{id}");
         let r2 = b.call_tool_result("plan", note_plan());
         assert_eq!(
             saw(&r2)["plan_id"].as_str().unwrap(),
             format!("pl-{}", n + 1)
         );
-    }
-
-    #[test]
-    fn an_unsettled_intent_on_a_target_refuses_a_plan_on_it() {
-        let dir = scratch("unknown");
-        let mut j = Journal::open(&dir, crate::peer::current_uid()).unwrap();
-        let tok = j
-            .record_intent(intent("key-0000-aaaa", "unit"), at(1))
-            .unwrap();
-        let mut b = bench();
-        b.set_journal(Ok(j));
-        let r = b.call_tool_result("plan", note_plan());
-        assert!(r.is_error, "{}", r.text);
-        assert_eq!(saw(&r)["error"]["code"], "outcome_unknown");
-        // Settled, the target is free, and the suggested key carries the
-        // outcome's sequence (4: marker 2, proof 3, outcome 4).
-        let Some(Ok(j)) = b.journal_mut_for_test() else {
-            panic!("journal")
-        };
-        applied(j, tok, 2);
-        let r = b.call_tool_result("plan", note_plan());
-        assert!(!r.is_error, "{}", r.text);
-        let key = saw(&r)["next_call"]["arguments"]["idempotency_key"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert!(key.ends_with("-4"), "{key}");
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn session_query_by_key_reads_the_journal_for_this_principal() {
-        let dir = scratch("key");
-        let mut j = Journal::open(&dir, crate::peer::current_uid()).unwrap();
-        let tok = j
-            .record_intent(intent("key-0000-aaaa", "unit"), at(1))
-            .unwrap();
-        applied(&mut j, tok, 2);
-        // A second key: an intent with no outcome yet.
-        let _open = j
-            .record_intent(intent("key-0000-bbbb", "dmm1"), at(3))
-            .unwrap();
-        // A key bound by another principal is not seen.
-        let mut other = intent("key-0000-cccc", "unit");
-        other.principal = Principal::new("someone-else").unwrap();
-        let _other = j.record_intent(other, at(4)).unwrap();
-        let mut b = bench();
-        b.set_journal(Ok(j));
-
-        let r = b.call_tool_result(
-            "session_query",
-            json!({ "idempotency_key": "key-0000-aaaa" }),
-        );
-        assert!(!r.is_error, "{}", r.text);
-        assert!(r.text.contains("intent jr-1"), "{}", r.text);
-        assert!(
-            r.text.contains("settled: yes, outcome applied at jr-4"),
-            "{}",
-            r.text
-        );
-        assert!(r.text.contains("key released: no"), "{}", r.text);
-        assert!(!r.text.contains("key-0000-aaaa"), "the key is not echoed");
-        let d = saw(&r);
-        assert_eq!(d["view"], "key");
-        assert_eq!(d["bound"], true);
-        assert_eq!(d["intent"], "jr-1");
-        assert_eq!(d["settled"], true);
-        assert_eq!(d["outcome"]["handle"], "jr-4");
-        assert_eq!(d["outcome"]["word"], "applied");
-        assert_eq!(d["outcome"]["code"], Value::Null);
-        assert_eq!(d["outcome"]["settlement"], "live");
-        assert_eq!(d["key_released"], false);
-
-        let r = b.call_tool_result(
-            "session_query",
-            json!({ "idempotency_key": "key-0000-bbbb" }),
-        );
-        assert!(r.text.contains("settled: no"), "{}", r.text);
-        let d = saw(&r);
-        assert_eq!(d["settled"], false);
-        assert_eq!(d["outcome"], Value::Null);
-
-        for never in ["key-0000-cccc", "key-0000-zzzz"] {
-            let r = b.call_tool_result("session_query", json!({ "idempotency_key": never }));
-            assert!(!r.is_error, "{}", r.text);
-            assert!(
-                r.text.contains("never bound by you; nothing was attempted through this journal since its recorded head"),
-                "{}",
-                r.text
-            );
-            let d = saw(&r);
-            assert_eq!(d["view"], "key");
-            assert_eq!(d["bound"], false);
-        }
-
-        // The key is asked alone, and is checked.
-        for args in [
-            json!({ "idempotency_key": "key-0000-aaaa", "handle": "rd-1" }),
-            json!({ "idempotency_key": "key-0000-aaaa", "from": 0 }),
-            json!({ "idempotency_key": "short" }),
-            json!({ "idempotency_key": "has a space in it" }),
-        ] {
-            let r = b.call_tool_result("session_query", args);
-            assert!(r.is_error);
-            assert_eq!(saw(&r)["error"]["code"], "invalid_arguments");
-        }
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1369,7 +1101,13 @@ mod tests {
         assert!(r.is_error);
         assert_eq!(saw(&r)["error"]["code"], "journal_unavailable");
         // The daemon keeps an open error and still serves reads.
-        b.set_journal(Err(JournalError::StateDir));
+        b.set_engine_journal(crate::engine::startup::EngineJournal::Refused(
+            crate::engine::startup::Refused {
+                why: "engine_journal_unavailable",
+                sentence: "the engine journal could not be opened",
+                unsettled: Vec::new(),
+            },
+        ));
         let r = b.call_tool_result(
             "session_query",
             json!({ "idempotency_key": "key-0000-aaaa" }),
@@ -1388,7 +1126,13 @@ mod tests {
         assert!(!r.is_error, "{}", r.text);
         // A daemon whose journal failed to open cannot see unsettled intents,
         // so plan refuses instead of planning as if there were none.
-        b.set_journal(Err(JournalError::StateDir));
+        b.set_engine_journal(crate::engine::startup::EngineJournal::Refused(
+            crate::engine::startup::Refused {
+                why: "engine_journal_unavailable",
+                sentence: "the engine journal could not be opened",
+                unsettled: Vec::new(),
+            },
+        ));
         let r = b.call_tool_result("plan", note_plan());
         assert!(r.is_error, "{}", r.text);
         assert_eq!(saw(&r)["error"]["code"], "journal_unavailable");
@@ -1463,26 +1207,6 @@ mod tests {
         assert!(r.is_error);
         assert_eq!(saw(&r)["error"]["code"], "invalid_arguments");
         assert!(r.text.contains("ops: 1 to 64 operations"), "{}", r.text);
-    }
-
-    #[test]
-    fn regression_489_the_journal_index_reads_unsettled_targets_and_last_settled_once() {
-        let dir = scratch("index489");
-        let mut j = Journal::open(&dir, crate::peer::current_uid()).unwrap();
-        let done = j
-            .record_intent(intent("key-0000-aaaa", "unit"), at(1))
-            .unwrap();
-        applied(&mut j, done, 2);
-        let _open = j
-            .record_intent(intent("key-0000-bbbb", "rd-9"), at(3))
-            .unwrap();
-        let idx = crate::invoke::JournalIndex::of(&j);
-        assert!(!idx.outcome_unknown("unit"));
-        assert!(idx.outcome_unknown("rd-9"));
-        assert_eq!(idx.last_settled("unit"), 4);
-        assert_eq!(idx.last_settled("rd-9"), 0);
-        assert_eq!(idx.last_settled("nothing"), 0);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

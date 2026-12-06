@@ -58,14 +58,13 @@ use crate::budget::{BucketBudget, BUCKET_BUDGET_PER_SOURCE_PER_HOUR};
 use crate::changes::{epoch_tag, make_cursor, parse_cursor, ChangeLog, Changes, CursorError};
 use crate::config::{Endpoint, OpenResets, PortMark};
 use crate::config_sig::{ConfigSigned, UnsignedReason};
+use crate::engine::{SawEngine, WriteJournal};
 use crate::handles::{Fact, HandleBackend, MemoryHandles, Resolved, WHY_UNKNOWN};
 use crate::host::{DriverRun, Host, PairSide, PairVerdict, Slot, SlotState, Withheld};
-use crate::journal::{Journal, JournalError};
 use crate::latch::{HostLatch, Tripped};
 use crate::outbox::{OutboxSink, StatedClock};
-use crate::plan::Planner;
 use crate::shape::{
-    content_digest, evidence_hash, format_decimal_marked, hex, token, MemoryLedger, VersionLedger,
+    content_digest, evidence_hash, format_decimal_marked, hex, ledger_at, token, VersionLedger,
     Vocab, EVIDENCE_TAG, QUANTITIES, UNITS,
 };
 use crate::sim::SimWorld;
@@ -142,16 +141,18 @@ pub struct Bench {
     /// Served mode: every principal's latch state, set by the daemon before
     /// each call so `orient` can show them all. Host data only.
     principals: Vec<(String, Tripped)>,
-    /// The daemon's live plans (`plan`, #448). In memory only.
-    planner: Planner,
-    /// The intent journal: `None` in stdio and simulated modes, and in the
-    /// daemon until it installs one; `Some(Err)` when the daemon could not
-    /// open it (reads continue; the journal refuses writes).
-    journal: Option<Result<Journal, JournalError>>,
-    /// The engine's file journal, when the daemon was started with
-    /// `--engine-journal` (switch stage 4): constructed and checked, reported
-    /// by `orient`, and used by no tool yet. `None` otherwise.
-    engine_journal: Option<crate::engine::startup::EngineJournal>,
+    /// The write path: plans, the idempotency keys and the commit of
+    /// `invoke_safe`, over the engine's journal, and the S.A.W.'s holds,
+    /// notes, requests and captures (in memory; a restart forgets them).
+    engine: SawEngine<WriteJournal>,
+    /// Whether the engine's journal is open: none on this connection, or the
+    /// daemon could not start it (reads continue; writes are refused).
+    journal_state: JournalState,
+    /// What `orient` says of the engine journal's start, when there is
+    /// something to say, and the legacy handles it names.
+    journal_note: Option<(String, Vec<u64>)>,
+    /// The driver lifecycle record, when the daemon opened one.
+    driver_log: Option<crate::driver_log::DriverLog>,
     /// The monotonic clock a plan's 600 s runs on.
     started: std::time::Instant,
     /// Each principal's bucket budget for `render` (design 7.3, #418), the
@@ -162,10 +163,23 @@ pub struct Bench {
     /// Whether the owner's signature on the configuration verified, as the
     /// daemon checked it at start. Unsigned until told otherwise.
     config_signed: ConfigSigned,
-    /// The safe lane: plans, journal, holds and notes (`invoke_safe`, #449).
-    safe: crate::invoke::SafeLane,
-    /// The one allocator of `job-N` handles, for every kind of job.
-    job_ids: crate::jobs::JobIds,
+}
+
+/// Whether the engine's journal is there to write to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JournalState {
+    /// None on this connection (stdio and simulated modes): plans only.
+    None,
+    /// The daemon could not start it: reads continue, writes are refused.
+    Refused,
+    /// Open.
+    Ready,
+}
+
+/// A fresh write path with no journal: plans, and refuses every commit.
+fn no_write_path(first_after: u64) -> SawEngine<WriteJournal> {
+    // An in-memory ordered journal cannot fail to rebuild.
+    SawEngine::live(WriteJournal::none(), first_after).expect("an in-memory ordered journal")
 }
 
 impl std::fmt::Debug for Bench {
@@ -181,7 +195,7 @@ impl Bench {
     /// A live backend on `host`. The caller ticks the host between calls.
     #[must_use]
     pub fn live(host: Host) -> Self {
-        let ledger = Box::new(MemoryLedger::new(host.now()));
+        let ledger = Box::new(ledger_at(host.now()));
         let vocab = Vocab::for_host(&host);
         Bench {
             host,
@@ -199,14 +213,13 @@ impl Bench {
             principals: Vec::new(),
             // Stdio mode keeps no boot counter: plan ids start at a random
             // value above zero, so they never restart at pl-1 (#501).
-            planner: Planner::new(crate::plan::random_start()),
-            journal: None,
-            engine_journal: None,
+            engine: no_write_path(crate::engine::random_start()),
+            journal_state: JournalState::None,
+            journal_note: None,
+            driver_log: None,
             started: std::time::Instant::now(),
             budgets: BTreeMap::new(),
             config_signed: ConfigSigned::unsigned(UnsignedReason::NoAllowedSigners),
-            safe: crate::invoke::SafeLane::new(),
-            job_ids: crate::jobs::JobIds::starting_after(crate::plan::random_start()),
         }
     }
 
@@ -214,7 +227,7 @@ impl Bench {
     /// Calls go through [`Bench::call_tool_as`]; the daemon ticks the host.
     #[must_use]
     pub fn served(host: Host) -> Self {
-        let ledger = Box::new(MemoryLedger::new(host.now()));
+        let ledger = Box::new(ledger_at(host.now()));
         let vocab = Vocab::for_host(&host);
         Bench {
             host,
@@ -230,14 +243,13 @@ impl Bench {
             vocab,
             changes: ChangeLog::new(),
             principals: Vec::new(),
-            planner: Planner::new(0),
-            journal: None,
-            engine_journal: None,
+            engine: no_write_path(0),
+            journal_state: JournalState::None,
+            journal_note: None,
+            driver_log: None,
             started: std::time::Instant::now(),
             budgets: BTreeMap::new(),
             config_signed: ConfigSigned::unsigned(UnsignedReason::NoAllowedSigners),
-            safe: crate::invoke::SafeLane::new(),
-            job_ids: crate::jobs::JobIds::starting_after(crate::plan::random_start()),
         }
     }
 
@@ -250,7 +262,7 @@ impl Bench {
     pub fn sim(world: SimWorld) -> Result<Self, crate::config::ConfigError> {
         let mut bench = Self::sim_seeded(world, crate::shape::process_epoch())?;
         // Like the version epoch, plan ids of two runs never repeat (#501).
-        bench.set_plan_start(crate::plan::random_start());
+        bench.set_plan_start(crate::engine::random_start());
         Ok(bench)
     }
 
@@ -274,7 +286,7 @@ impl Bench {
         if let Ok(sink) = OutboxSink::open(&world.state_dir(), clock, heartbeat) {
             host.set_sink(Box::new(sink));
         }
-        let ledger = Box::new(MemoryLedger::new(epoch));
+        let ledger = Box::new(ledger_at(epoch));
         let vocab = Vocab::for_host(&host);
         Ok(Bench {
             host,
@@ -290,21 +302,20 @@ impl Bench {
             vocab,
             changes: ChangeLog::new(),
             principals: Vec::new(),
-            planner: Planner::new(0),
-            journal: None,
-            engine_journal: None,
+            engine: no_write_path(0),
+            journal_state: JournalState::None,
+            journal_note: None,
+            driver_log: None,
             started: std::time::Instant::now(),
             budgets: BTreeMap::new(),
             config_signed: ConfigSigned::unsigned(UnsignedReason::NoAllowedSigners),
-            safe: crate::invoke::SafeLane::new(),
-            job_ids: crate::jobs::JobIds::starting_after(crate::plan::random_start()),
         })
     }
 
-    /// The safe lane's state (holds and notes), read only.
+    /// The safe lane's state (holds, notes, requests and captures), read only.
     #[must_use]
-    pub fn safe_lane(&self) -> &crate::invoke::SafeLane {
-        &self.safe
+    pub fn safe_lane(&self) -> &crate::engine::Lane {
+        self.engine.lane()
     }
 
     /// Replaces the in-memory version ledger. **The seam for the persistent
@@ -321,12 +332,35 @@ impl Bench {
         self.handles = handles;
     }
 
-    /// Installs the intent journal the daemon opened in its state directory,
-    /// or the error it met (kept, so reads continue and the journal refuses
-    /// writes). Stdio and simulated modes never call this and have no
-    /// journal.
-    pub fn set_journal(&mut self, journal: Result<Journal, JournalError>) {
-        self.journal = Some(journal);
+    /// Installs the engine's journal state, as the daemon started it
+    /// ([`crate::engine::startup::start`]): the write path over it, or why
+    /// writes stay refused (reads continue). Stdio and simulated modes never
+    /// call this and have no journal: they plan and refuse every commit.
+    pub fn set_engine_journal(&mut self, state: crate::engine::startup::EngineJournal) {
+        self.journal_note = state
+            .orient_line()
+            .map(|line| (line, state.named_handles()));
+        match state {
+            crate::engine::startup::EngineJournal::Ready(ready) => {
+                self.engine = ready.engine;
+                self.journal_state = JournalState::Ready;
+            }
+            crate::engine::startup::EngineJournal::Refused(_) => {
+                self.journal_state = JournalState::Refused;
+            }
+        }
+    }
+
+    /// Whether commits can write: a journal is open and has not failed a write.
+    #[must_use]
+    pub fn writes_on(&self) -> bool {
+        self.journal_state == JournalState::Ready && self.engine.engine().journal().writes_on()
+    }
+
+    /// Where the host's driver lifecycle events go (the daemon opens it in
+    /// its state directory). Without one they are dropped, as before.
+    pub fn set_driver_log(&mut self, log: crate::driver_log::DriverLog) {
+        self.driver_log = Some(log);
     }
 
     /// Applies a reloaded, already verified configuration to the host
@@ -356,14 +390,14 @@ impl Bench {
     }
 
     /// Writes the host's driver lifecycle events (attach, detach, swap, failed
-    /// swap, crash) to the journal, if there is one that works. A journal that
+    /// swap, crash) to the driver log, if there is one that works. A log that
     /// cannot take them loses them: they are a record, not a guard, and the
     /// state they describe is already in the inventory.
     pub fn record_driver_events(&mut self) {
         use crate::host::LifecycleKind;
         use crate::journal::{Code, DriverEvent, DriverRecord, DriverRef, Target, Widened};
         let events = self.host.take_events();
-        let Some(Ok(journal)) = self.journal.as_mut() else {
+        let Some(journal) = self.driver_log.as_mut() else {
             return;
         };
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
@@ -393,44 +427,20 @@ impl Bench {
                 widened,
                 code: e.detail.and_then(|d| Code::new(d).ok()),
             };
-            if journal.record_driver(record, e.at).is_err() {
+            if journal.record(record, e.at).is_err() {
                 break;
             }
         }
     }
 
-    /// Installs the state of the engine's journal (daemon started with
-    /// `--engine-journal`). The old journal is then not opened (the engine's
-    /// uses the same files), so the caller installs `Err(JournalError::Locked)`
-    /// with [`Bench::set_journal`]: the old path refuses writes until the
-    /// switch routes the tools to the engine.
-    pub fn set_engine_journal(&mut self, state: crate::engine::startup::EngineJournal) {
-        self.engine_journal = Some(state);
-    }
-
-    /// The engine journal's state, if the option is on.
-    #[must_use]
-    pub const fn engine_journal(&self) -> Option<&crate::engine::startup::EngineJournal> {
-        self.engine_journal.as_ref()
-    }
-
-    /// The journal, if one was installed.
-    #[must_use]
-    pub const fn journal(&self) -> Option<&Result<Journal, JournalError>> {
-        self.journal.as_ref()
-    }
-
-    /// The journal, mutably, for tests that settle an intent.
-    #[cfg(test)]
-    pub(crate) fn journal_mut_for_test(&mut self) -> Option<&mut Result<Journal, JournalError>> {
-        self.journal.as_mut()
-    }
-
-    /// Starts the planner's ids above `first_after` ([`Planner::new`]; the
-    /// daemon passes [`crate::plan::first_after`]). Plans made before are
-    /// dropped; call it before the first call.
+    /// Starts the plan ids above `first_after` ([`crate::engine::first_after`];
+    /// the daemon passes it to [`crate::engine::startup::start`], which builds
+    /// the write path). Plans made before are dropped; call it before the
+    /// first call. Changes nothing once an engine journal is installed.
     pub fn set_plan_start(&mut self, first_after: u64) {
-        self.planner = Planner::new(first_after);
+        if self.journal_state == JournalState::None {
+            self.engine = no_write_path(first_after);
+        }
     }
 
     /// Mints an `rd-N` for a span of recorded readings, as a finished capture
@@ -449,11 +459,12 @@ impl Bench {
         source: &str,
         at_ns: i64,
     ) -> Option<String> {
-        self.safe
+        self.engine
+            .lane_mut()
             .jobs_mut()
             .push_completed_for_test(who, source, at_ns);
         self.observe();
-        self.safe.jobs().rd_of("job-9", who)
+        self.engine.lane().jobs().rd_of("job-9", who)
     }
 
     /// Handle housekeeping (pruning handles whose readings are past
@@ -493,12 +504,12 @@ impl Bench {
             vocab,
             changes,
             config_signed,
-            safe,
+            engine,
             handles,
             ..
         } = self;
         let at = host.now();
-        safe.observe_jobs(host, handles.as_mut());
+        engine.lane_mut().observe_jobs(host, handles.as_mut());
         let mut seen: Vec<(String, Value)> = Vec::with_capacity(host.slots().len() + 6);
         let bench_fields = unit_stable(host, vocab, config_signed.is_signed());
         seen.push(("unit".to_owned(), unit_content(host, &bench_fields)));
@@ -1187,12 +1198,12 @@ fn render_schema() -> Value {
     })
 }
 
-/// `invoke_safe` (design 9.4, #449): see [`crate::invoke`]. It commits through
-/// the same planner and journal `plan` uses, and reads the S.A.W. through the
-/// same state `plan` does (with the journal and the holds left out of that
-/// state, because the lane holds them itself).
+/// `invoke_safe` (design 9.4, #449): see [`crate::engine`]. It commits through
+/// the same engine, journal and plan table `plan` uses, and reads the S.A.W.
+/// through the same state `plan` does.
 fn invoke_safe(bench: &mut Bench, arguments: Value) -> Envelope {
     let now_ms = u64::try_from(bench.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let writes_on = bench.writes_on();
     let Bench {
         host,
         latch,
@@ -1200,39 +1211,24 @@ fn invoke_safe(bench: &mut Bench, arguments: Value) -> Envelope {
         handles,
         principal,
         ledger,
-        journal,
-        planner,
-        safe,
-        job_ids,
+        engine,
         ..
     } = bench;
-    // No journal (stdio and simulated modes), or one that could not be
-    // opened: `None`, and the lane refuses every call and changes nothing.
-    let journal = match journal.as_mut() {
-        Some(Ok(j)) => Some(j),
-        _ => None,
-    };
-    let facts = crate::plan_tool::State {
+    let world = crate::plan_tool::State {
         host,
         latch,
         store,
         handles: &**handles,
         ledger: &**ledger,
-        journal: None,
         who: principal.as_deref(),
-        holds: None,
-        captures: None,
-        journal_index: std::cell::OnceCell::new(),
     };
-    let call = crate::invoke::Call {
-        who: principal
-            .as_deref()
-            .unwrap_or(crate::plan_tool::LOCAL_PRINCIPAL),
-        facts: &facts,
+    let reply = engine.invoke(
+        &world,
+        crate::plan_tool::caller(principal.as_deref()),
         now_ms,
-        at: host.now(),
-    };
-    let reply = safe.invoke(planner, journal, job_ids, &call, arguments);
+        writes_on,
+        arguments,
+    );
     let mut env = Envelope::default();
     env.host(reply.line);
     if let Some(r) = reply.receipt {
@@ -2703,16 +2699,6 @@ fn who_of(v: &Vocab, s: &str) -> Sterile {
     }
 }
 
-/// The closed word of a journal outcome.
-const fn outcome_word(o: crate::journal::Outcome) -> &'static str {
-    match o {
-        crate::journal::Outcome::Applied => "applied",
-        crate::journal::Outcome::NotApplied => "not_applied",
-        crate::journal::Outcome::Partial => "partial",
-        crate::journal::Outcome::Unknown => "unknown",
-    }
-}
-
 /// One note in the `notes:` line: its id, writer and size, and whether it
 /// was written under taint. Never its text.
 fn note_entry_text(id: &str, who: &str, bytes: usize, taint: bool) -> String {
@@ -2825,7 +2811,7 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
     };
     // A journal that failed a write is poisoned and refuses every write
     // until it is opened again, so `invoke_safe` would refuse too.
-    let writes_on = matches!(&bench.journal, Some(Ok(j)) if !j.is_poisoned());
+    let writes_on = bench.writes_on();
     let writes_word = if writes_on { "on" } else { "read-only" };
     env.host(format!(
         "unit: sawd ({mode}) at {}: {} instrument(s), {serving} serving, {starting} starting, {withheld} withheld | withheld: {withheld_text} | identity changed: {identity_text} | clock: {} | writes: {writes_word}",
@@ -3283,15 +3269,15 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
     ));
 
     // unfinished: the journal's intents with no outcome, and the live plans.
-    let plans = bench.planner.live();
-    let (unsettled, none_text, known): (Vec<u64>, Option<&str>, bool) = match &bench.journal {
-        Some(Ok(j)) => (j.unsettled().iter().map(|u| u.seq).collect(), None, true),
-        None => (
+    let plans = bench.engine.engine().live_plans();
+    let (unsettled, none_text, known): (Vec<u64>, Option<&str>, bool) = match bench.journal_state {
+        JournalState::Ready => (bench.engine.unsettled_seqs(), None, true),
+        JournalState::None => (
             Vec::new(),
             Some("none (no intent journal on this connection)"),
             true,
         ),
-        Some(Err(_)) => (
+        JournalState::Refused => (
             Vec::new(),
             Some("unknown (the intent journal could not be opened)"),
             false,
@@ -3337,46 +3323,31 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         ]),
     ));
 
-    // The engine journal (switch stage 4), only when the daemon was started
-    // with it: whether it is ready, or why writes stay refused. Host-written.
-    if let Some(state) = &bench.engine_journal {
-        for s in state.named_handles() {
+    // What became of the legacy journal and of intents a restart left open,
+    // or why the engine journal did not start. Host-written.
+    if let Some((line, named)) = &bench.journal_note {
+        for s in named {
             ids.add_operator_name(&format!("jr-{s}"));
         }
-        env.host(state.orient_line());
+        env.host(line.clone());
     }
 
     // your last receipts: this principal's settled outcomes, newest first.
     // Only the handle and the outcome's closed word are printed. The
     // idempotency key is the agent's own text (charset-checked, but free
     // words), so orient, which never returns outside text, does not echo it.
-    let mut receipts: Vec<(u64, &'static str)> = Vec::new();
+    let mut receipts: Vec<(u64, String)> = Vec::new();
     let mut n_receipts = 0;
     let receipts_cap = if detailed { NAMED_DETAILED } else { 3 };
-    if let Some(Ok(j)) = &bench.journal {
-        for e in j.entries().iter().rev() {
-            let crate::journal::Body::Outcome {
-                intent, outcome, ..
-            } = &e.body
-            else {
-                continue;
-            };
-            let Some(crate::journal::Body::Intent(i)) = j.get(*intent).map(|x| &x.body) else {
-                continue;
-            };
-            if i.principal.as_str() != me {
-                continue;
-            }
-            n_receipts += 1;
-            if receipts.len() < receipts_cap {
-                receipts.push((e.seq, outcome_word(*outcome)));
-            }
-        }
+    if bench.journal_state == JournalState::Ready {
+        let all = bench.engine.outcomes_of(me);
+        n_receipts = all.len();
+        receipts = all.into_iter().take(receipts_cap).collect();
     }
     let receipts_left = n_receipts - receipts.len();
-    env.host(match &bench.journal {
-        Some(Ok(_)) if receipts.is_empty() => "your last receipts: none".to_owned(),
-        Some(Ok(_)) => format!(
+    env.host(match bench.journal_state {
+        JournalState::Ready if receipts.is_empty() => "your last receipts: none".to_owned(),
+        JournalState::Ready => format!(
             "your last receipts: {}{}",
             receipts
                 .iter()
@@ -3385,8 +3356,10 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
                 .join(" | "),
             more_text(receipts_left)
         ),
-        None => "your last receipts: none (no intent journal on this connection)".to_owned(),
-        Some(Err(_)) => {
+        JournalState::None => {
+            "your last receipts: none (no intent journal on this connection)".to_owned()
+        }
+        JournalState::Refused => {
             "your last receipts: unknown (the intent journal could not be opened)".to_owned()
         }
     });
@@ -3406,7 +3379,7 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
                         .map(|(seq, word)| {
                             obj(vec![
                                 ("handle", id_of(&rv, &format!("jr-{seq}"))),
-                                ("outcome", w(word)),
+                                ("outcome", w(outcome_static(word))),
                             ])
                         })
                         .collect(),
@@ -4534,9 +4507,10 @@ fn read(bench: &mut Bench, arguments: Value) -> Envelope {
         ledger,
         vocab,
         config_signed,
-        safe,
+        engine,
         ..
     } = bench;
+    let safe = engine.lane();
     // `pair_config` is the same signature state `orient` reports (#502).
     let pair_config = if config_signed.is_signed() {
         "signed"
@@ -5326,9 +5300,10 @@ fn render(bench: &mut Bench, arguments: Value) -> Envelope {
         principal,
         vocab,
         budgets,
-        safe,
+        engine,
         ..
     } = bench;
+    let safe = engine.lane();
     let now = host.now();
     let budget = budgets.entry(principal.clone()).or_default();
     let who = principal
@@ -5379,8 +5354,8 @@ fn render(bench: &mut Bench, arguments: Value) -> Envelope {
 fn explain(bench: &mut Bench, arguments: Value) -> Envelope {
     let jobs = crate::explain::Jobs {
         who: bench.principal.as_deref(),
-        operator: bench.safe.jobs(),
-        captures: bench.safe.captures(),
+        operator: bench.engine.lane().jobs(),
+        captures: bench.engine.lane().captures(),
     };
     crate::explain::run(
         &bench.host,
@@ -5405,10 +5380,28 @@ pub(crate) fn window_digest(hash: &[u8; 32], from: Option<u32>, to: Option<u32>)
     content_digest(&bound)
 }
 
+/// The closed word of a journal outcome, as the schema lists them.
+fn outcome_static(word: &str) -> &'static str {
+    ["applied", "not_applied", "partial", "unknown"]
+        .into_iter()
+        .find(|w| *w == word)
+        .unwrap_or("unknown")
+}
+
 /// `plan` (design 9.2): see [`crate::plan_tool`]. Changes nothing on the
-/// S.A.W.; the planner's own table of live plans is the only state it touches.
+/// S.A.W.; the engine's own table of live plans is the only state it touches.
 fn plan(bench: &mut Bench, arguments: Value) -> Envelope {
     let now_ms = u64::try_from(bench.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    // No journal (stdio and simulated modes) plans without one. A daemon whose
+    // journal could not start cannot tell which targets have an unsettled
+    // intent, so it refuses rather than plan as if none had (#448).
+    if bench.journal_state == JournalState::Refused {
+        return failure(
+            "plan",
+            "journal_unavailable",
+            "the intent journal could not be opened when the daemon started, so no target's unsettled intent can be checked; the daemon's log says why",
+        );
+    }
     let Bench {
         host,
         latch,
@@ -5416,38 +5409,18 @@ fn plan(bench: &mut Bench, arguments: Value) -> Envelope {
         handles,
         principal,
         ledger,
-        journal,
-        planner,
-        safe,
+        engine,
         ..
     } = bench;
-    // No journal (stdio and simulated modes) plans without one. A daemon whose
-    // journal failed to open cannot tell which targets have an unsettled
-    // intent, so it refuses rather than plan as if none had (#448).
-    let journal = match journal.as_ref() {
-        None => None,
-        Some(Ok(j)) => Some(j),
-        Some(Err(_)) => {
-            return failure(
-                "plan",
-                "journal_unavailable",
-                "the intent journal could not be opened when the daemon started, so no target's unsettled intent can be checked; the daemon's log says why",
-            )
-        }
-    };
     let state = crate::plan_tool::State {
         host,
         latch,
         store,
         handles: &**handles,
         ledger: &**ledger,
-        journal,
         who: principal.as_deref(),
-        holds: Some(safe.holds()),
-        captures: Some(safe.captures()),
-        journal_index: std::cell::OnceCell::new(),
     };
-    crate::plan_tool::run(planner, &state, now_ms, arguments)
+    crate::plan_tool::run(engine, &state, now_ms, arguments)
 }
 
 fn session_query(bench: &mut Bench, arguments: Value) -> Envelope {
@@ -5468,7 +5441,8 @@ fn session_query(bench: &mut Bench, arguments: Value) -> Envelope {
         principal,
         ledger,
         vocab,
-        journal,
+        engine,
+        journal_state,
         ..
     } = bench;
     if let Some(key) = &a.idempotency_key {
@@ -5479,7 +5453,12 @@ fn session_query(bench: &mut Bench, arguments: Value) -> Envelope {
                 "idempotency_key is asked alone: not with handle, from or to",
             );
         }
-        return crate::plan_tool::query_key(journal.as_ref(), principal.as_deref(), key);
+        let lookup = match journal_state {
+            JournalState::None => crate::plan_tool::KeyLookup::NoJournal,
+            JournalState::Refused => crate::plan_tool::KeyLookup::Unopened,
+            JournalState::Ready => crate::plan_tool::KeyLookup::Engine(engine),
+        };
+        return crate::plan_tool::query_key(&lookup, principal.as_deref(), key);
     }
     let Some(text) = a.handle else {
         if a.from.is_some() || a.to.is_some() {
@@ -5629,11 +5608,14 @@ mod tests {
     /// A ledger that counts what it is asked, and shares its state with the
     /// test that installed it.
     #[derive(Clone)]
-    struct Spy(Arc<Mutex<(MemoryLedger, u64)>>);
+    struct Spy(Arc<Mutex<(crate::shape::MemoryLedger, u64)>>);
 
     impl Spy {
         fn new() -> Self {
-            Spy(Arc::new(Mutex::new((MemoryLedger::with_epoch(7), 0))))
+            Spy(Arc::new(Mutex::new((
+                crate::shape::MemoryLedger::with_epoch(7),
+                0,
+            ))))
         }
         /// How many observations were recorded, and the generation of each
         /// subject.
@@ -5849,7 +5831,7 @@ mod tests {
         let mut reopened = content.clone();
         reopened["opens"] = json!(slot.opens() + 1);
         assert_eq!(content["content"], reopened["content"]);
-        let mut ledger = MemoryLedger::with_epoch(1);
+        let mut ledger = crate::shape::MemoryLedger::with_epoch(1);
         ledger.observe(&subject, &stable_digest(&content));
         let (t0, _) = live_version(&ledger, vocab, &subject, &content, true);
         // The host observes the reopened reader: a new generation.
@@ -6263,7 +6245,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut bench = Bench::sim(SimWorld::new().unwrap()).unwrap();
-        bench.set_journal(Ok(Journal::open(&dir, crate::peer::current_uid()).unwrap()));
+        let state = crate::engine::startup::start(&dir, crate::peer::current_uid(), 0, 0);
+        assert!(state.is_ready());
+        bench.set_engine_journal(state);
         bench
     }
 
@@ -6305,7 +6289,13 @@ mod tests {
             .text
             .contains("unfinished: none (no intent journal on this connection) | live plans: 0"));
         // A journal that could not be opened.
-        bench.set_journal(Err(JournalError::StateDir));
+        bench.set_engine_journal(crate::engine::startup::EngineJournal::Refused(
+            crate::engine::startup::Refused {
+                why: "engine_journal_unavailable",
+                sentence: "the engine journal could not be opened; the daemon's log says why",
+                unsettled: Vec::new(),
+            },
+        ));
         let r = orient_as(&mut bench, "x", &mut HostLatch::new(), json!({}));
         assert!(r
             .text
@@ -6703,68 +6693,32 @@ mod tests {
         assert_eq!(saw_of(&other)["receipts"]["count"], 0);
     }
 
-    /// #477 (review): a journal that failed a write refuses every write, so
-    /// `orient` says read-only and does not offer `invoke_safe`.
-    #[test]
-    fn regression_477_orient_says_read_only_when_the_journal_is_poisoned() {
-        let mut bench = journaled("poisoned");
-        let id = bench.host().slots()[0].id().as_str().to_owned();
-        let Some(Ok(j)) = bench.journal_mut_for_test() else {
-            panic!("the journal opened")
-        };
-        j.fail_next(crate::journal::FailAt::Sync);
-        let mut latch = HostLatch::new();
-        let mut store = Store::default();
-        let _ = bench.call_tool_result_as(
-            "agent-1",
-            &mut latch,
-            &mut store,
-            "invoke_safe",
-            hold_args(&id, "key-00000001"),
-        );
-        let Some(Ok(j)) = bench.journal_mut_for_test() else {
-            panic!("the journal is still open")
-        };
-        assert!(j.is_poisoned());
-        let r = orient_as(&mut bench, "agent-1", &mut HostLatch::new(), json!({}));
-        let lines = orient_text(&r);
-        assert!(lines[0].ends_with("writes: read-only"), "{}", lines[0]);
-        assert_eq!(saw_of(&r)["writes"], "read_only");
-        assert!(!lines[1].contains("invoke_safe"), "{}", lines[1]);
-        conforms_to_orient_schema(&r);
-    }
-
     /// #544: an intent with no outcome is listed by its `jr-N` handle in the
     /// `unfinished:` line and in `structuredContent.saw.unfinished`.
     #[test]
     fn regression_544_orient_lists_unsettled_intents() {
-        use crate::journal::{
-            Digest32, Guarantee, IdemKey, Intent, LatchState as JLatch, OpKind as JOp,
-            Principal as JPrincipal, Step, TaintOrigin, Target,
-        };
+        use mws_engine::journal::{Intent, Journal as _};
+        use mws_engine::principal::{Assurance, Principal};
         let mut bench = journaled("unsettled");
-        let Some(Ok(j)) = bench.journal_mut_for_test() else {
-            panic!("the journal opened")
-        };
-        let tok = j
-            .record_intent(
-                Intent {
-                    key: IdemKey::new("key-0000-aaaa").unwrap(),
-                    principal: JPrincipal::new("agent-1").unwrap(),
-                    plan_digest: Digest32([3; 32]),
-                    guarantee: Guarantee::AllOrNothing,
-                    steps: vec![Step {
-                        op: JOp::new("note.add").unwrap(),
-                        target: Target::new("unit").unwrap(),
-                    }],
-                    latch: JLatch::Tripped {
-                        origin: TaintOrigin::HostStart,
-                    },
+        let seq = bench
+            .engine
+            .engine_mut()
+            .journal_mut()
+            .append_intent(&Intent {
+                principal: Principal {
+                    agent: "agent-1".into(),
+                    session: crate::engine::SESSION.into(),
+                    assurance: Assurance::Authenticated,
                 },
-                UtcNanos::from_unix_nanos(1_000_000_000),
-            )
+                idempotency_key: "key-0000-aaaa".into(),
+                request_digest: "d1".into(),
+                plan_id: None,
+                steps: vec![json!({"kind": "note.add", "target": "unit"})],
+                at_ms: 1,
+                meta: None,
+            })
             .unwrap();
-        let handle = format!("jr-{}", tok.seq());
+        let handle = format!("jr-{seq}");
         let r = orient_as(&mut bench, "agent-2", &mut HostLatch::new(), json!({}));
         let want = format!("unfinished: {handle} without an outcome | live plans: 0\n");
         assert!(r.text.contains(&want), "{}", r.text);
