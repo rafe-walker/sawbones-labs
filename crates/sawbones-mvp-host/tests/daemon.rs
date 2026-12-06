@@ -274,6 +274,7 @@ fn try_start_signed(
             allowed_signers,
             unit_id: unit_id.map(str::to_owned),
             allow_own_uid,
+            engine_journal: false,
         },
         move || real_host(config, &state),
     )?;
@@ -1786,6 +1787,7 @@ fn review_369_5_a_panic_on_the_bench_thread_ends_the_daemon_and_cuts_every_conne
             allowed_signers: None,
             unit_id: None,
             allow_own_uid: true,
+            engine_journal: false,
         },
         move || {
             let mut h = real_host(config, &state)?;
@@ -2684,6 +2686,7 @@ fn regression_498_a_mark_dated_after_the_bench_clock_stops_the_daemon_starting()
             allowed_signers: None,
             unit_id: None,
             allow_own_uid: true,
+            engine_journal: false,
         },
         move || real_host(config, &state),
     );
@@ -2699,4 +2702,300 @@ fn regression_498_a_mark_dated_after_the_bench_clock_stops_the_daemon_starting()
             other.map(|_| ())
         ),
     }
+}
+
+// ---- Switch stage 4 (#538): the legacy-journal fence and the engine journal,
+// behind `--engine-journal` (`Settings::engine_journal`), off by default. ----
+
+/// [`try_start`] with the engine journal on.
+fn start_with_engine_journal(world: &World) -> Running {
+    let text = world.config_text("", &[("mac-1", current_uid())]);
+    std::fs::write(world.config_path(), text).unwrap();
+    let (config, daemon) = daemon_config::load(&world.config_path()).expect("configuration");
+    let state = world.state.clone();
+    let daemon = Daemon::start(
+        Settings {
+            config: daemon,
+            state_dir: world.state.clone(),
+            tuning: fast(),
+            config_path: Some(world.config_path()),
+            allowed_signers: None,
+            unit_id: None,
+            allow_own_uid: true,
+            engine_journal: true,
+        },
+        move || real_host(config, &state),
+    )
+    .expect("daemon starts");
+    let stopper = daemon.stopper();
+    let join = std::thread::spawn(move || daemon.serve());
+    Running {
+        stopper,
+        join: Some(join),
+    }
+}
+
+fn legacy_intent(key: &str, agent: &str) -> sawbones_mvp_host::journal::Intent {
+    use sawbones_mvp_host::journal::{
+        Digest32, Guarantee, IdemKey, Intent, LatchState, OpKind, Principal, Step, Target,
+    };
+    Intent {
+        key: IdemKey::new(key).unwrap(),
+        principal: Principal::new(agent).unwrap(),
+        plan_digest: Digest32([7; 32]),
+        guarantee: Guarantee::AllOrNothing,
+        steps: vec![Step {
+            op: OpKind::new("meter.configure").unwrap(),
+            target: Target::new("dmm0").unwrap(),
+        }],
+        latch: LatchState::Clear,
+    }
+}
+
+/// A legacy journal in `state` with `settled` settled intents and, if
+/// `open`, one more with no outcome.
+fn write_legacy_journal(state: &Path, settled: usize, open: bool) {
+    use sawbones_mvp_host::journal::{Journal, Outcome};
+    use sawbones_reading::UtcNanos;
+    let t = |s: i64| UtcNanos::from_unix_nanos(s * 1_000_000_000);
+    let mut j = Journal::open(state, current_uid()).unwrap();
+    for i in 0..settled {
+        let tok = j
+            .record_intent(
+                legacy_intent(&format!("settled-key-{i:04}"), "agent-1"),
+                t(1),
+            )
+            .unwrap();
+        j.record_outcome(tok, Outcome::Unknown, None, t(2)).unwrap();
+    }
+    if open {
+        let _ = j
+            .record_intent(legacy_intent("open-key-0000", "agent-1"), t(3))
+            .unwrap();
+    }
+}
+
+fn legacy_file(state: &Path) -> PathBuf {
+    state.join("journal").join("intents.jrn")
+}
+
+fn legacy_mirror(state: &Path) -> PathBuf {
+    state.join("journal-head")
+}
+
+/// Files in `dir` whose names start with `prefix`.
+fn named(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(prefix))
+        })
+        .collect()
+}
+
+fn first_line_of(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    text.lines().next().unwrap_or("").to_owned()
+}
+
+/// A refused start leaves every file as it was and reports why.
+fn assert_fenced(w: &World, why: &str, before: &[u8], mirror_before: Option<&[u8]>) -> String {
+    let d = start_with_engine_journal(w);
+    let text = orient_text(w);
+    assert!(
+        text.contains(&format!("engine journal: refused, {why}")),
+        "{text}"
+    );
+    assert!(text.contains("writes: read-only"), "{text}");
+    assert_eq!(std::fs::read(legacy_file(&w.state)).unwrap(), before);
+    match mirror_before {
+        Some(m) => assert_eq!(std::fs::read(legacy_mirror(&w.state)).unwrap(), m),
+        None => assert!(!legacy_mirror(&w.state).exists()),
+    }
+    assert!(
+        named(&w.state.join("journal"), "intents.jrn.saw1").is_empty()
+            && named(&w.state, "journal-head.saw1").is_empty(),
+        "nothing is set aside when the fence refuses"
+    );
+    d.stop();
+    text
+}
+
+#[test]
+fn regression_538_engine_journal_is_off_by_default_and_leaves_a_legacy_journal_alone() {
+    let w = World::new("ej-off");
+    write_legacy_journal(&w.state, 1, false);
+    let before = std::fs::read(legacy_file(&w.state)).unwrap();
+    let d = start(&w, &[("mac-1", current_uid())]);
+    let text = orient_text(&w);
+    assert!(!text.contains("engine journal"), "{text}");
+    assert!(text.contains("writes: on"), "{text}");
+    d.stop();
+    assert_eq!(std::fs::read(legacy_file(&w.state)).unwrap(), before);
+    assert!(named(&w.state.join("journal"), "intents.jrn.saw1").is_empty());
+}
+
+#[test]
+fn regression_538_fresh_state_starts_an_empty_engine_journal() {
+    let w = World::new("ej-fresh");
+    let d = start_with_engine_journal(&w);
+    let text = orient_text(&w);
+    assert!(
+        text.contains(
+            "engine journal: ready (0 entries; settled at restart: 0; old journal: none)"
+        ),
+        "{text}"
+    );
+    // The old path has no journal beside it: it refuses writes.
+    assert!(text.contains("writes: read-only"), "{text}");
+    d.stop();
+    assert_eq!(
+        first_line_of(&legacy_mirror(&w.state)),
+        "mws/journal-head/1"
+    );
+    assert!(legacy_file(&w.state).exists());
+    assert!(named(&w.state.join("journal"), "intents.jrn.saw1").is_empty());
+}
+
+#[test]
+fn regression_538_settled_legacy_journal_is_set_aside_and_a_fresh_one_starts() {
+    let w = World::new("ej-settled");
+    write_legacy_journal(&w.state, 2, false);
+    let journal = std::fs::read(legacy_file(&w.state)).unwrap();
+    let mirror = std::fs::read(legacy_mirror(&w.state)).unwrap();
+    let d = start_with_engine_journal(&w);
+    let text = orient_text(&w);
+    assert!(
+        text.contains(
+            "engine journal: ready (0 entries; settled at restart: 0; old journal: set aside, 4 entries)"
+        ),
+        "{text}"
+    );
+    d.stop();
+    // The old files are kept, byte for byte, under their new names.
+    let aside = named(&w.state.join("journal"), "intents.jrn.saw1.");
+    let aside_mirror = named(&w.state, "journal-head.saw1.");
+    assert_eq!((aside.len(), aside_mirror.len()), (1, 1), "{aside:?}");
+    assert_eq!(std::fs::read(&aside[0]).unwrap(), journal);
+    assert_eq!(std::fs::read(&aside_mirror[0]).unwrap(), mirror);
+    // And the engine's journal stands where they were.
+    assert_eq!(
+        first_line_of(&legacy_mirror(&w.state)),
+        "mws/journal-head/1"
+    );
+    // A second start sees the engine's own file, not a legacy one: nothing
+    // more is set aside.
+    let d = start_with_engine_journal(&w);
+    let text = orient_text(&w);
+    assert!(text.contains("engine journal: ready"), "{text}");
+    assert!(text.contains("old journal: none"), "{text}");
+    d.stop();
+    assert_eq!(
+        named(&w.state.join("journal"), "intents.jrn.saw1.").len(),
+        1
+    );
+}
+
+#[test]
+fn regression_538_legacy_journal_with_an_unsettled_intent_refuses_writes_and_orient_says_why() {
+    let w = World::new("ej-unsettled");
+    write_legacy_journal(&w.state, 1, true);
+    let before = std::fs::read(legacy_file(&w.state)).unwrap();
+    let mirror = std::fs::read(legacy_mirror(&w.state)).unwrap();
+    // One settled intent is entries 1 and 2; the open one is entry 3.
+    let text = assert_fenced(
+        &w,
+        "legacy_journal_unsettled [jr-3]",
+        &before,
+        Some(&mirror),
+    );
+    assert!(
+        text.contains("settle them or remove the old journal"),
+        "{text}"
+    );
+    // Still the old format: the fence never wrote an engine line.
+    assert!(!std::fs::read_to_string(legacy_file(&w.state))
+        .unwrap()
+        .contains("at_ms"));
+}
+
+#[test]
+fn regression_538_damaged_legacy_journal_refuses_writes_and_is_not_touched() {
+    let w = World::new("ej-damaged");
+    write_legacy_journal(&w.state, 2, false);
+    // Change a byte inside the first line's JSON: it still reads as a legacy
+    // line, and its hash no longer chains.
+    let mut bytes = std::fs::read(legacy_file(&w.state)).unwrap();
+    let at = bytes.windows(7).position(|win| win == b"agent-1").unwrap();
+    bytes[at + 6] = b'2';
+    std::fs::write(legacy_file(&w.state), &bytes).unwrap();
+    let mirror = std::fs::read(legacy_mirror(&w.state)).unwrap();
+    assert_fenced(&w, "legacy_journal_damaged", &bytes, Some(&mirror));
+}
+
+#[test]
+fn regression_538_legacy_journal_with_its_mirror_missing_refuses_writes() {
+    let w = World::new("ej-mirror");
+    write_legacy_journal(&w.state, 1, false);
+    let before = std::fs::read(legacy_file(&w.state)).unwrap();
+    std::fs::remove_file(legacy_mirror(&w.state)).unwrap();
+    assert_fenced(&w, "legacy_journal_mirror_missing", &before, None);
+}
+
+#[test]
+fn regression_538_restart_settles_an_engine_intent_with_no_outcome_as_unknown() {
+    use mws_engine::file_journal::FileJournal;
+    use mws_engine::journal::{Intent, Journal as _};
+    use mws_engine::principal::{Assurance, Principal};
+    let w = World::new("ej-restart");
+    {
+        let mut j = FileJournal::open(&w.state, current_uid()).unwrap();
+        let seq = j
+            .append_intent(&Intent {
+                principal: Principal {
+                    agent: "agent-1".into(),
+                    session: "s1".into(),
+                    assurance: Assurance::Authenticated,
+                },
+                idempotency_key: "restart-key-0001".into(),
+                request_digest: "d1".into(),
+                plan_id: Some("pl-9".into()),
+                steps: vec![json!({"kind": "note.add", "target": "n1"})],
+                at_ms: 1_000,
+                meta: None,
+            })
+            .unwrap();
+        assert_eq!(seq, 1);
+        assert_eq!(j.unsettled().unwrap().len(), 1);
+    }
+    let d = start_with_engine_journal(&w);
+    let text = orient_text(&w);
+    assert!(
+        text.contains("engine journal: ready (1 entries; settled at restart: 1;"),
+        "{text}"
+    );
+    d.stop();
+    // The outcome is journaled, unknown, never failed; the key stays bound.
+    let bytes = std::fs::read_to_string(legacy_file(&w.state)).unwrap();
+    assert_eq!(bytes.lines().count(), 2, "{bytes}");
+    let last: Value =
+        serde_json::from_str(bytes.lines().last().unwrap().split_once(' ').unwrap().1).unwrap();
+    assert_eq!(last["body"]["kind"], "outcome");
+    assert_eq!(last["body"]["intent"], 1);
+    assert_eq!(last["body"]["receipt"]["mws"]["outcome"], "unknown");
+    // A second start has nothing left to settle.
+    let d = start_with_engine_journal(&w);
+    let text = orient_text(&w);
+    assert!(
+        text.contains("(2 entries; settled at restart: 0;"),
+        "{text}"
+    );
+    d.stop();
+    assert!(!FileJournal::open(&w.state, current_uid())
+        .unwrap()
+        .idempotency()
+        .is_empty());
 }

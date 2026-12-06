@@ -251,6 +251,7 @@ impl World {
                 allowed_signers: Some(w.allowed.clone()),
                 unit_id: Some(BENCH.to_owned()),
                 allow_own_uid: true,
+                engine_journal: false,
             },
             move || {
                 let mut host = real_host(config, &state)?;
