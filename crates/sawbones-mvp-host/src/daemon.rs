@@ -270,6 +270,14 @@ pub struct Settings {
     /// be both the daemon and its client. The unit never sets it; a check in
     /// `ci/check_systemd_unit.sh` fails if it does.
     pub allow_own_uid: bool,
+    /// `--engine-journal` (switch stage 4, #538): start the engine's file
+    /// journal in the state directory, behind the legacy-journal fence
+    /// ([`crate::journal::legacy`]), and report it in `orient`. Off by
+    /// default; with it off the daemon is exactly what it was. With it on the
+    /// engine is only built and checked: no tool uses it yet, and the old
+    /// journal is not opened (the two share their files), so writes are
+    /// refused until the switch.
+    pub engine_journal: bool,
 }
 
 /// What a [`Req::Call`] asks of the unit thread.
@@ -439,6 +447,7 @@ impl Daemon {
             unit_id: settings.unit_id.clone(),
             principal_entries: settings.config.principal_entries(),
             me,
+            engine_journal: settings.engine_journal,
             sweep: settings.tuning.state_sweep,
             closed: Arc::clone(&closed),
             held: Arc::clone(&stores),
@@ -851,6 +860,7 @@ struct UnitCtx {
     unit_id: Option<String>,
     principal_entries: Vec<(String, u32)>,
     me: u32,
+    engine_journal: bool,
     sweep: Duration,
     closed: Arc<Mutex<Vec<u64>>>,
     held: Arc<AtomicUsize>,
@@ -872,6 +882,7 @@ fn unit_thread<F>(
         unit_id,
         principal_entries,
         me,
+        engine_journal,
         sweep,
         closed,
         held,
@@ -934,11 +945,29 @@ fn unit_thread<F>(
     // fence as the reading store. If it cannot be opened the daemon still
     // starts: reads continue, the error is kept, and the journal refuses
     // every write (`session_query {idempotency_key}` says it is unavailable).
-    let journal = crate::journal::Journal::open(state_dir, me);
-    if let Err(e) = &journal {
-        eprintln!("sawd: the intent journal could not be opened ({e}); reads continue and the journal refuses writes");
+    //
+    // With `--engine-journal` (switch stage 4) the engine's file journal owns
+    // those files instead: the legacy journal is fenced first (a settled one
+    // is set aside, anything else keeps writes refused) and is never opened
+    // beside it. The old path then has no journal and refuses writes, as for
+    // an unopenable one, until the tools are routed to the engine (stage 5).
+    if *engine_journal {
+        let state = crate::engine::startup::start(
+            state_dir,
+            me,
+            boot.epoch,
+            crate::plan::first_after(boot.epoch, boot.persisted, crate::epoch::random_u64()),
+        );
+        eprintln!("sawd: {}", state.orient_line());
+        bench.set_journal(Err(crate::journal::JournalError::Locked));
+        bench.set_engine_journal(state);
+    } else {
+        let journal = crate::journal::Journal::open(state_dir, me);
+        if let Err(e) = &journal {
+            eprintln!("sawd: the intent journal could not be opened ({e}); reads continue and the journal refuses writes");
+        }
+        bench.set_journal(journal);
     }
-    bench.set_journal(journal);
     bench.observe();
     // `rd-N` handles are kept in the state directory and resolved from the
     // reading store, so they survive a restart and a number is never reused

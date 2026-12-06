@@ -138,6 +138,8 @@ use crate::peer::{check_state_tree, PathProblem};
 use crate::shape::hex;
 use crate::store::nofollow;
 
+pub mod legacy;
+
 #[cfg(test)]
 mod tests;
 

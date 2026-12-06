@@ -148,6 +148,10 @@ pub struct Bench {
     /// daemon until it installs one; `Some(Err)` when the daemon could not
     /// open it (reads continue; the journal refuses writes).
     journal: Option<Result<Journal, JournalError>>,
+    /// The engine's file journal, when the daemon was started with
+    /// `--engine-journal` (switch stage 4): constructed and checked, reported
+    /// by `orient`, and used by no tool yet. `None` otherwise.
+    engine_journal: Option<crate::engine::startup::EngineJournal>,
     /// The monotonic clock a plan's 600 s runs on.
     started: std::time::Instant,
     /// Each principal's bucket budget for `render` (design 7.3, #418), the
@@ -197,6 +201,7 @@ impl Bench {
             // value above zero, so they never restart at pl-1 (#501).
             planner: Planner::new(crate::plan::random_start()),
             journal: None,
+            engine_journal: None,
             started: std::time::Instant::now(),
             budgets: BTreeMap::new(),
             config_signed: ConfigSigned::unsigned(UnsignedReason::NoAllowedSigners),
@@ -227,6 +232,7 @@ impl Bench {
             principals: Vec::new(),
             planner: Planner::new(0),
             journal: None,
+            engine_journal: None,
             started: std::time::Instant::now(),
             budgets: BTreeMap::new(),
             config_signed: ConfigSigned::unsigned(UnsignedReason::NoAllowedSigners),
@@ -286,6 +292,7 @@ impl Bench {
             principals: Vec::new(),
             planner: Planner::new(0),
             journal: None,
+            engine_journal: None,
             started: std::time::Instant::now(),
             budgets: BTreeMap::new(),
             config_signed: ConfigSigned::unsigned(UnsignedReason::NoAllowedSigners),
@@ -390,6 +397,21 @@ impl Bench {
                 break;
             }
         }
+    }
+
+    /// Installs the state of the engine's journal (daemon started with
+    /// `--engine-journal`). The old journal is then not opened (the engine's
+    /// uses the same files), so the caller installs `Err(JournalError::Locked)`
+    /// with [`Bench::set_journal`]: the old path refuses writes until the
+    /// switch routes the tools to the engine.
+    pub fn set_engine_journal(&mut self, state: crate::engine::startup::EngineJournal) {
+        self.engine_journal = Some(state);
+    }
+
+    /// The engine journal's state, if the option is on.
+    #[must_use]
+    pub const fn engine_journal(&self) -> Option<&crate::engine::startup::EngineJournal> {
+        self.engine_journal.as_ref()
     }
 
     /// The journal, if one was installed.
@@ -3314,6 +3336,15 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
             ("plans", count(plans)),
         ]),
     ));
+
+    // The engine journal (switch stage 4), only when the daemon was started
+    // with it: whether it is ready, or why writes stay refused. Host-written.
+    if let Some(state) = &bench.engine_journal {
+        for s in state.named_handles() {
+            ids.add_operator_name(&format!("jr-{s}"));
+        }
+        env.host(state.orient_line());
+    }
 
     // your last receipts: this principal's settled outcomes, newest first.
     // Only the handle and the outcome's closed word are printed. The
