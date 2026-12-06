@@ -108,11 +108,13 @@ fake_boot() {
         printf 'synthetic\n' >"$1/$f"
     done
     printf '# Synthetic stock config\ndtparam=audio=on\n\n[cm4]\notg_mode=1\n\n[all]\n' >"$1/config.txt"
+    printf 'console=serial0,115200 console=tty1 root=PARTUUID=0-02 rootfstype=ext4 fsck.repair=yes rootwait\n' >"$1/cmdline.txt"
 }
 
 BOOT="$WORK/boot"
 fake_boot "$BOOT"
 ORIG_CONFIG=$(cat "$BOOT/config.txt")
+ORIG_CMDLINE=$(cat "$BOOT/cmdline.txt")
 
 section "prepare-sd.sh: first run, second run, dry run"
 before=$(tree_sum "$BOOT")
@@ -130,12 +132,16 @@ check "the original config.txt is kept" test "$(cat "$BOOT/config.txt.sawbones-o
 check "config.txt has the block once" test "$(grep -cxF '# >>> sawbones bench brain >>>' "$BOOT/config.txt")" = 1
 check "config.txt keeps the stock otg_mode=1" grep -qx 'otg_mode=1' "$BOOT/config.txt"
 check "the dwc2 line stays off" grep -qx '#dtoverlay=dwc2,dr_mode=host' "$BOOT/config.txt"
+check "first run writes cmdline.txt" grep -qx 'wrote      cmdline.txt' <<<"$out"
+check "cmdline.txt keeps its words and ends with cgroup_enable=memory" test "$(cat "$BOOT/cmdline.txt")" = "$ORIG_CMDLINE cgroup_enable=memory"
+check "cmdline.txt stays one line" test "$(wc -l <"$BOOT/cmdline.txt" | tr -d ' ')" = 1
+check "the original cmdline.txt is kept" test "$(cat "$BOOT/cmdline.txt.sawbones-orig")" = "$ORIG_CMDLINE"
 check "no temporary file left" no_temp_files "$BOOT"
 AFTER_FIRST=$(tree_sum "$BOOT")
 CONFIG_FIRST=$(cat "$BOOT/config.txt")
 
 out=$("$PREPARE" "$BOOT" saw-brain "$KEY")
-check "second run reports every file unchanged" test "$(grep -c '^unchanged ' <<<"$out")" = 3
+check "second run reports every file unchanged" test "$(grep -c '^unchanged ' <<<"$out")" = 4
 check "second run changes nothing" test "$(tree_sum "$BOOT")" = "$AFTER_FIRST"
 
 section "prepare-sd.sh: --usb-dwc2 on and off"
@@ -247,9 +253,28 @@ fresh_card
 printf '# >>> sawbones bench brain >>>\ndtparam=i2c_arm=on\n' >>"$CARD/config.txt"
 refuse "an unmatched marker in config.txt" "unmatched sawbones marker" "$CARD" "$CARD" saw-brain "$KEY"
 fresh_card
+printf 'console=tty1 root=PARTUUID=0-02\nquiet\n' >"$CARD/cmdline.txt"
+refuse "a cmdline.txt of two lines" "cmdline.txt has more than one line" "$CARD" "$CARD" saw-brain "$KEY"
+fresh_card
+rm "$CARD/cmdline.txt"
+printf 'outside\n' >"$WORK/cmdline-target.txt"
+ln -s "$WORK/cmdline-target.txt" "$CARD/cmdline.txt"
+refuse "cmdline.txt as a symbolic link" "cmdline.txt is a symbolic link" "$CARD" "$CARD" saw-brain "$KEY"
+check "cmdline.txt link: the target is untouched" test "$(cat "$WORK/cmdline-target.txt")" = outside
+fresh_card
+printf 'console=tty1 cgroup_enable=memory rootwait\n' >"$CARD/cmdline.txt"
+"$PREPARE" "$CARD" saw-brain "$KEY" >/dev/null
+check "cmdline.txt that already has cgroup_enable=memory is left as it was" test "$(cat "$CARD/cmdline.txt")" = 'console=tty1 cgroup_enable=memory rootwait'
+fresh_card
 status=0
 "$PREPARE" "$CARD" saw-brain >/dev/null 2>&1 || status=$?
 check "two arguments print the usage and exit 2" test "$status" = 2
+
+# lacks_unprefixed_install OUTPUT: every install, useradd and systemctl line of
+# a dry run is a "would run:" line.
+lacks_unprefixed_install() {
+    ! grep -E '^(install|useradd|systemctl) ' <<<"$1" >/dev/null
+}
 
 # ---- arrival-checks.sh -------------------------------------------------------
 
@@ -422,6 +447,62 @@ for want in "USB_HOST fail" "RTC not present" "I2C_FAN not present" "FAN_RPM not
     "ALFA_MONITOR not present" "RPI_VOLT not present" "W1_PROBES not present" "BT_ADAPTER not present"; do
     expect_row "empty tree" "$out" "${want%% *}" "${want#* }"
 done
+
+# ---- install-drivers.sh and spawner-checks.sh (#534, #586) -------------------
+
+section "install-drivers.sh: dry run and refusals"
+INSTALL="$KIT/install-drivers.sh"
+BINS="$WORK/bins"
+mkdir -p "$BINS"
+for b in saw-driver-spawn saw-driver-launch saw-driver-owon-xdm saw-driver-sysfs-sensors; do
+    printf 'synthetic %s\n' "$b" >"$BINS/$b"
+done
+before=$(tree_sum "$BINS")
+out=$("$INSTALL" --dry-run --repo "$ROOT" "$BINS" 2>&1)
+check "dry run exits 0" quiet "$INSTALL" --dry-run --repo "$ROOT" "$BINS"
+check "dry run changes nothing in BIN_DIR" test "$(tree_sum "$BINS")" = "$before"
+check "dry run prints no real action" lacks_unprefixed_install "$out"
+METER_SUM=$(sha256sum "$BINS/saw-driver-owon-xdm" | cut -d' ' -f1)
+METER_MAN=$(sha256sum "$ROOT/crates/saw-driver-owon-xdm/manifest.json" | cut -d' ' -f1)
+check "the meter's exe hash is printed" grep -qxF "driver_exe_sha256 = \"$METER_SUM\"" <<<"$out"
+check "the meter's manifest hash is printed" grep -qxF "driver_manifest_sha256 = \"$METER_MAN\"" <<<"$out"
+check "the meter's path is under the drivers folder" grep -qxF 'driver_exe = "/usr/local/lib/sawbones/drivers/owon.xdm/0.1.0/saw-driver-owon-xdm"' <<<"$out"
+check "two drivers are printed" test "$(grep -c '^driver_manifest_sha256 = ' <<<"$out")" = 2
+rm "$BINS/saw-driver-launch"
+status=0
+"$INSTALL" --dry-run --repo "$ROOT" "$BINS" >/dev/null 2>"$WORK/install.err" || status=$?
+check "a missing binary is refused" test "$status" != 0
+check "a missing binary is named" grep -qF 'saw-driver-launch missing' "$WORK/install.err"
+printf 'synthetic\n' >"$BINS/saw-driver-launch"
+FAKE_REPO="$WORK/repo"
+mkdir -p "$FAKE_REPO/deploy/brain" "$FAKE_REPO/crates/saw-driver-owon-xdm" "$FAKE_REPO/crates/saw-driver-sysfs-sensors"
+cp "$KIT/saw-driver-spawn.service" "$FAKE_REPO/deploy/brain/"
+cp "$ROOT/crates/saw-driver-sysfs-sensors/manifest.json" "$FAKE_REPO/crates/saw-driver-sysfs-sensors/"
+printf '{"driver": {"name": "../../etc", "version": "0.1.0"}}\n' >"$FAKE_REPO/crates/saw-driver-owon-xdm/manifest.json"
+status=0
+"$INSTALL" --dry-run --repo "$FAKE_REPO" "$BINS" >/dev/null 2>"$WORK/install.err" || status=$?
+check "a driver name that leaves the folder is refused" test "$status" != 0
+check "the bad name is named" grep -qF "driver name '../../etc'" "$WORK/install.err"
+status=0
+"$INSTALL" --repo "$ROOT" "$BINS" >/dev/null 2>&1 || status=$?
+if [ "$(id -u)" != 0 ]; then
+    check "without root and without --dry-run it refuses" test "$status" != 0
+fi
+
+section "spawner-checks.sh: prints every key once"
+out=$("$KIT/spawner-checks.sh" 2>/dev/null)
+check "spawner-checks: no key is used twice" unique_keys "$out"
+for k in SPAWN_CONTROLLERS SPAWN_ACTIVE SPAWN_DELEGATE SPAWN_CGROUP_KILL SPAWN_CAPS SPAWN_SOCKET SPAWN_USER SPAWN_PRLIMIT SPAWN_SECURITY DRIVER_RUNNING DRIVER_KILLED; do
+    check "spawner-checks: row $k" grep -qE "^[|] $k [|]" <<<"$out"
+done
+FAKE_CG="$WORK/cgroup"
+mkdir -p "$FAKE_CG"
+printf 'cpuset cpu io pids\n' >"$FAKE_CG/cgroup.controllers"
+out=$(SAWBONES_CGROUP="$FAKE_CG" "$KIT/spawner-checks.sh" 2>/dev/null)
+expect_row "no memory controller" "$out" SPAWN_CONTROLLERS fail
+printf 'cpuset cpu io memory hugetlb pids rdma misc\n' >"$FAKE_CG/cgroup.controllers"
+out=$(SAWBONES_CGROUP="$FAKE_CG" "$KIT/spawner-checks.sh" 2>/dev/null)
+expect_row "all controllers" "$out" SPAWN_CONTROLLERS pass
 
 # ---- agent access kit (#328) -------------------------------------------------
 

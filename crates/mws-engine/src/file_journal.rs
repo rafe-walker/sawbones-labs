@@ -896,6 +896,10 @@ impl Journal for FileJournal {
             .collect())
     }
 
+    fn entry_hash_hex(&self, seq: Seq) -> Option<String> {
+        self.entry_hash(seq).map(|h| hex(&h))
+    }
+
     fn records(&self, from: Seq, limit: usize) -> Result<Vec<Record>, JournalError> {
         let start = usize::try_from(from.max(1) - 1).unwrap_or(usize::MAX);
         Ok(self

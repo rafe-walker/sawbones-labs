@@ -1582,6 +1582,7 @@ dependencies = [
 name = "sawbones-mvp-host"
 version = "0.0.0"
 dependencies = [
+ "mws-engine",
  "rustix",
  "sawbones-brain",
  "sawbones-capture",

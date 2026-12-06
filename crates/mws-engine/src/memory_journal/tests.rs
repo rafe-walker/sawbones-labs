@@ -22,6 +22,7 @@ fn intent(p: &Principal, key: &str, digest: &str) -> Intent {
         plan_id: None,
         steps: vec![json!({"op": "set"})],
         at_ms: 10,
+        meta: None,
     }
 }
 
