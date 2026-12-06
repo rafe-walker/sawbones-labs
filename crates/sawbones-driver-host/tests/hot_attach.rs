@@ -48,15 +48,14 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// What the sim driver is started as, by the version the configuration names:
 /// `0.1.0` and `0.2.0` are the same driver at two versions, `0.3.0` asks for
-/// one more write frame (a widening), `0.9.0` is a build that crashes at
-/// start (a swap to it must fail and leave the old version serving).
+/// one more write frame (a widening), `0.9.0` is a build whose manifest is not the admitted one (a swap to it must fail and leave the old version serving).
 fn spawn_args(version: &str) -> Vec<String> {
     let mut a = vec!["--version".to_owned(), version.to_owned()];
     match version {
         "0.3.0" => a.push("--widen".to_owned()),
         "0.9.0" => {
             a.push("--mode".to_owned());
-            a.push("crash".to_owned());
+            a.push("wrong_manifest".to_owned());
         }
         _ => {}
     }
@@ -341,8 +340,12 @@ impl World {
 
     /// The text of the journal file of the daemon.
     fn journal(&self) -> String {
-        std::fs::read_to_string(self.state.join(sawbones_mvp_host::journal::JOURNAL_FILE))
-            .unwrap_or_default()
+        std::fs::read_to_string(
+            self.state
+                .join(sawbones_mvp_host::journal::JOURNAL_DIR)
+                .join(sawbones_mvp_host::journal::JOURNAL_FILE),
+        )
+        .unwrap_or_default()
     }
 
     fn journal_lines(&self, event: &str) -> Vec<String> {
@@ -595,7 +598,7 @@ fn regression_534_a_failed_swap_gives_the_link_back_to_the_old_driver_and_says_w
     c.row_in_state("sim1", "serving");
     let epoch = c.epoch();
 
-    // 0.9.0 is a build that crashes at start.
+    // 0.9.0 is a build whose manifest is not the admitted one.
     let (applied, lines) = w.reload_to(3, &[("sim1", "0.9.0")]);
     assert!(
         applied,
