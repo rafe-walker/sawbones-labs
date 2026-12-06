@@ -762,8 +762,11 @@ impl Job {
         }
         let v = self.kept.entry(fact.source.clone()).or_default();
         if v.len() >= MAX_KEPT_PER_SOURCE {
-            v.remove(0);
-            self.kept_dropped += 1;
+            // A tenth at once, so the cost of dropping is spread over many
+            // readings and not paid on each one.
+            let n = MAX_KEPT_PER_SOURCE / 10;
+            v.drain(..n);
+            self.kept_dropped += n as u64;
         }
         v.push(fact);
     }
@@ -1058,8 +1061,26 @@ impl JobStore {
 
     /// Keeps a reading in one running job.
     pub fn keep_job(&mut self, id: u64, fact: Fact) {
+        // The table-wide bound holds for running jobs too: past it, the
+        // kept readings of the oldest ended job go first, and then the new
+        // reading is not kept (and is counted).
+        let total = |t: &Self| t.jobs.values().map(Job::kept_len).sum::<usize>();
+        if total(self) >= MAX_KEPT_TOTAL {
+            if let Some(old) = self
+                .jobs
+                .values_mut()
+                .find(|j| !j.running() && j.kept_len() > 0)
+            {
+                old.kept.clear();
+            }
+        }
+        let full = total(self) >= MAX_KEPT_TOTAL;
         if let Some(j) = self.jobs.get_mut(&id) {
-            j.keep(fact);
+            if full {
+                j.kept_dropped += 1;
+            } else {
+                j.keep(fact);
+            }
         }
     }
 
@@ -1413,6 +1434,37 @@ mod tests {
         assert_eq!(spec.conds[0].role, Role::Stop);
         assert_eq!(spec.conds[1].role, Role::Mark);
         assert_eq!(spec.conds[1].hold_ms, 0);
+    }
+
+    #[test]
+    fn the_kept_readings_are_bounded_per_source_and_in_the_table() {
+        let fact = |t: i64| Fact {
+            source: "pwr1/ibus".into(),
+            quantity: "current".into(),
+            unit: None,
+            value: sawbones_reading::DecimalValue::parse("1.0").unwrap(),
+            trust: sawbones_reading::Trust::Measured,
+            received_at: sawbones_reading::UtcNanos::from_unix_nanos(t),
+        };
+        let mut j = job();
+        for t in 0..(MAX_KEPT_PER_SOURCE as i64 + 5) {
+            j.keep(fact(t));
+        }
+        assert!(j.kept()[0].len() <= MAX_KEPT_PER_SOURCE);
+        assert!(j.kept_dropped >= 1);
+        // The newest reading is always kept.
+        let last = j.kept()[0].last().unwrap().received_at.as_unix_nanos();
+        assert_eq!(last, MAX_KEPT_PER_SOURCE as i64 + 4);
+        // A reading for a source the job does not record is ignored.
+        let mut other = fact(0);
+        other.source = "pwr1/vbus".into();
+        let before = j.kept()[0].len();
+        j.keep(other);
+        assert_eq!(j.kept()[0].len(), before);
+        // After the end nothing is kept.
+        j.end(Ended::Stopped, 1);
+        j.keep(fact(99));
+        assert_eq!(j.kept()[0].len(), before);
     }
 
     #[test]
