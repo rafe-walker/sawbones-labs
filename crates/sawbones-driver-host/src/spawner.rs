@@ -318,6 +318,18 @@ impl Cgroup {
             .map_err(|e| cgroup_step("cgroup.subtree_control", &e))?;
         let dir = root.join(&leaf);
         std::fs::create_dir(&dir).map_err(|e| cgroup_step("mkdir", &e))?;
+        // The spawner's umask (0177, for its socket) leaves a new folder at
+        // 0600, and root without CAP_DAC_OVERRIDE cannot enter that: its
+        // limit files then refuse with EACCES. chmod ignores the umask.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(
+                |e| {
+                    let _ = std::fs::remove_dir(&dir);
+                    cgroup_step("chmod", &e)
+                },
+            )?;
+        }
         let made = Cgroup {
             dir,
             leaf,
