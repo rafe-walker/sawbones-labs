@@ -129,7 +129,7 @@ impl HoldStore {
         self.holds.values().collect()
     }
 
-    fn acquire(&mut self, instrument: &str, who: &Principal) -> Option<HoldInfo> {
+    pub(crate) fn acquire(&mut self, instrument: &str, who: &Principal) -> Option<HoldInfo> {
         if self.holds.len() >= MAX_HOLDS {
             return None;
         }
@@ -143,7 +143,7 @@ impl HoldStore {
         Some(h)
     }
 
-    fn release(&mut self, id: &str) -> Option<HoldInfo> {
+    pub(crate) fn release(&mut self, id: &str) -> Option<HoldInfo> {
         self.holds.remove(&number(id, "hd-")?)
     }
 
@@ -182,7 +182,7 @@ impl NoteLog {
         &self.notes
     }
 
-    fn add(&mut self, who: &Principal, text: &str, tainted: bool) -> Option<String> {
+    pub(crate) fn add(&mut self, who: &Principal, text: &str, tainted: bool) -> Option<String> {
         if self.notes.len() >= MAX_NOTES {
             return None;
         }
@@ -746,7 +746,7 @@ struct Executed {
 }
 
 /// What a landed step left, to undo it.
-enum Undo {
+pub(crate) enum Undo {
     None,
     ReleaseHold(String),
     RestoreHold(HoldInfo),
@@ -756,12 +756,12 @@ enum Undo {
     CancelCapture(String),
 }
 
-struct Landed {
-    id: Option<String>,
-    pointer: Option<String>,
-    undo: Undo,
+pub(crate) struct Landed {
+    pub(crate) id: Option<String>,
+    pub(crate) pointer: Option<String>,
+    pub(crate) undo: Undo,
     /// Host-written text the reply carries (the instruction for the person).
-    notice: Option<String>,
+    pub(crate) notice: Option<String>,
 }
 
 /// What an operation that starts a job needs besides the lane's stores: the
@@ -826,6 +826,66 @@ fn unit_proof() -> Effect {
     }
 }
 
+/// The effect of a kind that lives in the unit's own memory (a hold or a
+/// note), or `None` for any other kind. `run_step` and the engine path's
+/// domain (`crate::engine`) both run it, so the two cannot drift.
+pub(crate) fn run_unit_step(
+    holds: &mut HoldStore,
+    notes: &mut NoteLog,
+    kind: Option<OpKind>,
+    target: &str,
+    args: &Map<String, Value>,
+    who: &Principal,
+    tripped: bool,
+) -> Option<Result<Landed, &'static str>> {
+    Some(match kind {
+        Some(OpKind::HoldAcquire) => match holds.on(target) {
+            Some(h) if &h.principal == who => Ok(Landed {
+                id: Some(h.id.clone()),
+                pointer: None,
+                undo: Undo::None,
+                notice: None,
+            }),
+            Some(_) => Err("held"),
+            None => match holds.acquire(target, who) {
+                None => Err("store_full"),
+                Some(h) => Ok(Landed {
+                    pointer: Some(format!("/holds/{}", h.id)),
+                    undo: Undo::ReleaseHold(h.id.clone()),
+                    notice: None,
+                    id: Some(h.id),
+                }),
+            },
+        },
+        Some(OpKind::HoldRelease) => match holds.get(target) {
+            None => Err("no_such_hold"),
+            Some(h) if &h.principal != who => Err("not_permitted"),
+            Some(_) => match holds.release(target) {
+                None => Err("no_such_hold"),
+                Some(h) => Ok(Landed {
+                    id: Some(h.id.clone()),
+                    pointer: Some(format!("/holds/{}", h.id)),
+                    undo: Undo::RestoreHold(h),
+                    notice: None,
+                }),
+            },
+        },
+        Some(OpKind::NoteAdd) => {
+            let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+            match notes.add(who, text, tripped) {
+                None => Err("store_full"),
+                Some(id) => Ok(Landed {
+                    pointer: Some(format!("/notes/{id}")),
+                    undo: Undo::RemoveNote(id.clone()),
+                    notice: None,
+                    id: Some(id),
+                }),
+            }
+        }
+        _ => return None,
+    })
+}
+
 fn run_step(
     holds: &mut HoldStore,
     notes: &mut NoteLog,
@@ -836,46 +896,9 @@ fn run_step(
 ) -> Result<Landed, &'static str> {
     let target = step.target.as_ref().map_or("", Target::as_str);
     match step.kind {
-        Some(OpKind::HoldAcquire) => match holds.on(target) {
-            Some(h) if &h.principal == who => Ok(Landed {
-                id: Some(h.id.clone()),
-                pointer: None,
-                undo: Undo::None,
-                notice: None,
-            }),
-            Some(_) => Err("held"),
-            None => {
-                let h = holds.acquire(target, who).ok_or("store_full")?;
-                Ok(Landed {
-                    pointer: Some(format!("/holds/{}", h.id)),
-                    undo: Undo::ReleaseHold(h.id.clone()),
-                    notice: None,
-                    id: Some(h.id),
-                })
-            }
-        },
-        Some(OpKind::HoldRelease) => match holds.get(target) {
-            None => Err("no_such_hold"),
-            Some(h) if &h.principal != who => Err("not_permitted"),
-            Some(_) => {
-                let h = holds.release(target).ok_or("no_such_hold")?;
-                Ok(Landed {
-                    id: Some(h.id.clone()),
-                    pointer: Some(format!("/holds/{}", h.id)),
-                    undo: Undo::RestoreHold(h),
-                    notice: None,
-                })
-            }
-        },
-        Some(OpKind::NoteAdd) => {
-            let text = step.args.get("text").and_then(Value::as_str).unwrap_or("");
-            let id = notes.add(who, text, tripped).ok_or("store_full")?;
-            Ok(Landed {
-                pointer: Some(format!("/notes/{id}")),
-                undo: Undo::RemoveNote(id.clone()),
-                notice: None,
-                id: Some(id),
-            })
+        Some(OpKind::HoldAcquire | OpKind::HoldRelease | OpKind::NoteAdd) => {
+            run_unit_step(holds, notes, step.kind, target, &step.args, who, tripped)
+                .unwrap_or(Err("not_in_this_phase"))
         }
         Some(OpKind::OperatorRequest) => {
             let req = operator::parse_args(&step.args).map_err(|_| "invalid_arguments")?;
