@@ -1,0 +1,29 @@
+# saw.toml for the first power-up: the daemon, one principal and the meter.
+# Copy it to /etc/sawbones/saw.toml (README "Order of use", step 8), then:
+#   1. put your login's user id in uid (run: id -u);
+#   2. paste the six driver_* lines that install-drivers.sh printed for
+#      saw-driver-owon-xdm at the end of the [[instrument]] entry below;
+#   3. set mark_set to today's date (not later than the brain's clock).
+# Format and every key: crates/sawbones-mvp-host/README.md, "Configuration".
+# Unsigned is fine for the first power-up: nothing here sends on a serial port
+# except the meter's fixed questions, and orient says "unsigned (<reason>)".
+
+[daemon]
+socket_group = "sawbones-mcp"
+
+[[principal]]
+name = "mac-1"
+uid = 1000                       # CHANGE: id -u of the login that runs `sawd front`
+
+[host]
+poll_ms = 1000
+time_source = "real_time_clock"
+
+[[instrument]]
+id = "meter"
+kind = "xdm1241"
+label = "/dev/sawbones/meter"
+port = "/dev/sawbones/meter"     # the udev name from 99-sawbones.rules
+mark_set = "2026-12-08"          # CHANGE: today's date
+open_resets_device = "untested"
+# Paste the six driver_* lines for saw-driver-owon-xdm here.
