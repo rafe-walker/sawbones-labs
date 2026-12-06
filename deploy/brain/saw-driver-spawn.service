@@ -90,7 +90,12 @@ RuntimeDirectoryMode=0711
 # Privileges
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL
-AmbientCapabilities=
+# The same four as ambient: on the runner (systemd 255) the service started
+# with CAP_SETUID in its bounding set but not in its permitted set (CapPrm
+# 0x61), so the launcher could not switch to the driver user. Ambient
+# capabilities are raised into the permitted and effective sets, and the
+# kernel clears them when the launcher drops to the driver user.
+AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
