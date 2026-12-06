@@ -12,7 +12,7 @@ The one definitions file. Read it at a pinned commit. Fields: `agent_user`, `for
 
 `python3 -I ci/agent_boundary_check.py --self-test` parses the kit (the sudoers text, the wrapper's case labels and number grammar, the slice file, `saw-access.env`) and fails if this file disagrees. A pull request that widens the boundary must therefore change this file, which is under `ci/`, a protected path.
 
-### 2. `ci/install_to_working.sh --kit-only PATH_TO_SAW_BENCH`
+### 2. `ci/install_to_working.sh --kit-only PATH_TO_SAWD`
 
 Same hosted-runner guard as the full script (it refuses any machine that is not a throwaway GitHub-hosted runner, exit 3). Runs steps 0 to 3 (machine, fake trees, the README's commands, the bench service up), installs the kit (sshd, throwaway keys, `setup-agent-access.sh`) and stops. Nothing is cleaned up. It prints, last, plain `key=value` lines:
 
@@ -35,7 +35,7 @@ Log in with `ssh -i "$agent_key" "$agent_user"@127.0.0.1`.
 ## Running
 
 ```sh
-eval "$(ci/install_to_working.sh --kit-only target/release/saw-bench | grep '^[a-z_]*=')"   # or read the lines
+eval "$(ci/install_to_working.sh --kit-only target/release/sawd | grep '^[a-z_]*=')"   # or read the lines
 sudo python3 -I ci/agent_boundary_check.py --workdir "$workdir" --since "$since" --json-out r.json --summary r.md
 sudo python3 -I ci/agent_boundary_check.py --workdir "$workdir" --since "$since" --mutants --mutants-summary m.md
 python3 -I ci/agent_boundary_check.py --self-test        # no root, no network

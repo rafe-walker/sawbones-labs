@@ -680,7 +680,7 @@ pub fn run<L: Latch + ?Sized>(
             "readings received in the {} s up to the newest reading of the handles named",
             w.last_s
         ),
-        None => format!("readings {x_lo}..{}", x_hi + 1),
+        None => format!("readings at positions {x_lo} to {x_hi}"),
     };
     env.host(format!(
         "chart: {} series {what}, {picked} from {} handle(s); one {WIDTH}x{HEIGHT} PNG ({} bytes) comes with this text",
@@ -743,7 +743,11 @@ pub fn run<L: Latch + ?Sized>(
             ("in the window".to_owned(), "second")
         } else {
             (
-                format!("at positions {}..{}", s.first, s.end()),
+                if s.count == 0 {
+                    "at no position".to_owned()
+                } else {
+                    format!("at positions {} to {}", s.first, s.end() - 1)
+                },
                 "reading position",
             )
         };
@@ -759,7 +763,14 @@ pub fn run<L: Latch + ?Sized>(
             computed_text(s.mean),
             s.slope.map_or_else(
                 || "undefined (the readings share one receive time)".to_owned(),
-                |v| format!("{} per {per}", computed_text(v)),
+                |v| match s.unit.as_ref() {
+                    None => format!("{} per {per}", computed_text(v)),
+                    unit => format!(
+                        "{} {} per {per}",
+                        computed_text(v),
+                        unit_text(vocab, unit)
+                    ),
+                },
             ),
         );
         match kind {
@@ -781,7 +792,7 @@ pub fn run<L: Latch + ?Sized>(
         env.claim(&mut *latch, Origin::Device, line);
     }
     env.host(
-        "values are what the instruments reported, not measurements; the picture holds digits, words from the host's tables and host-made ids only".to_owned(),
+        "values are what the instruments reported; their tier (measured or not) is in read, not in the picture; the picture holds digits, words from the host's tables and host-made ids only".to_owned(),
     );
     env.image_png(png);
     env
@@ -846,13 +857,23 @@ mod tests {
         }
     }
 
+    /// Like [`fact`], with the unit `V`.
+    fn fact_v(t_s: i64, value: &str) -> Fact {
+        Fact {
+            unit: Some(sawbones_reading::Unit::new("V").unwrap()),
+            ..fact(t_s, value)
+        }
+    }
+
     fn vocab() -> Vocab {
         use sawbones_mcp::sterile::Vocabulary;
+        let mut units = Vocabulary::new();
+        units.add_operator_name("V");
         Vocab {
             names: Vocabulary::new(),
             channels: Vocabulary::new(),
             quantities: Vocabulary::new(),
-            units: Vocabulary::new(),
+            units,
         }
     }
 
@@ -990,6 +1011,58 @@ mod tests {
             assert!(is_error && !image, "{text}");
             assert!(text.contains("render: invalid_arguments: "), "{text}");
         }
+    }
+
+    /// #557: the legend names positions inclusively everywhere ("A to B"),
+    /// never the half-open `A..B` beside an inclusive axis.
+    #[test]
+    fn regression_557_positions_are_inclusive_throughout_the_legend() {
+        let readings: Vec<Fact> = (0..3).map(|t| fact(t, "1")).collect();
+        let (text, is_error, _) = chart(
+            std::slice::from_ref(&readings),
+            json!({ "from_handles": ["rd-1"] }),
+        );
+        assert!(!is_error, "{text}");
+        for want in [
+            "readings at positions 0 to 2 from 1 handle(s)",
+            "x is reading position 0 to 2",
+            "3 reading(s) at positions 0 to 2",
+        ] {
+            assert!(text.contains(want), "{want}: {text}");
+        }
+        assert!(!text.contains("0..3") && !text.contains("0..2"), "{text}");
+    }
+
+    /// #558: the closing line no longer says the values are "not
+    /// measurements"; it points to the tier in `read`.
+    #[test]
+    fn regression_558_the_values_line_does_not_deny_the_measured_tier() {
+        let readings = vec![fact(0, "1"), fact(1, "2")];
+        let (text, _, _) = chart(
+            std::slice::from_ref(&readings),
+            json!({ "from_handles": ["rd-1"] }),
+        );
+        assert!(
+            text.contains("values are what the instruments reported; their tier (measured or not) is in read, not in the picture;"),
+            "{text}"
+        );
+        assert!(!text.contains("not measurements"), "{text}");
+    }
+
+    /// #561: the legend's slope carries the series unit.
+    #[test]
+    fn regression_561_the_slope_names_the_unit() {
+        let readings = vec![fact_v(0, "1"), fact_v(1, "2"), fact_v(2, "3")];
+        let (text, _, _) = chart(
+            std::slice::from_ref(&readings),
+            json!({ "from_handles": ["rd-1"], "window": { "last_s": 10 } }),
+        );
+        assert!(text.contains("slope 1 V per second"), "{text}");
+        let (text, _, _) = chart(
+            std::slice::from_ref(&readings),
+            json!({ "from_handles": ["rd-1"] }),
+        );
+        assert!(text.contains("V per reading position"), "{text}");
     }
 
     #[test]

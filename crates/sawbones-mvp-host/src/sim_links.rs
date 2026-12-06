@@ -1,4 +1,4 @@
-//! Simulated links for the taps and the network check of `saw-bench --sim`.
+//! Simulated links for the taps and the network check of `sawd --sim`.
 //! Every byte and every number here is synthetic.
 
 use std::io;

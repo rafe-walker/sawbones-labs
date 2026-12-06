@@ -1,6 +1,6 @@
 //! The host's taint latch (S.C.R.U.B. for the bench MVP).
 //!
-//! [`HostLatch`] is one latch. `saw-bench daemon` keeps one per principal in
+//! [`HostLatch`] is one latch. `sawd daemon` keeps one per principal in
 //! [`PrincipalLatches`]: outside text returned on any connection of a
 //! principal trips that principal's latch for every connection it has, now
 //! and later, and no other principal's (owner's decision 9, design section
@@ -113,15 +113,25 @@ impl Latch for HostLatch {
     }
 
     fn latch_line(&self) -> String {
-        let by = match self.tripped {
-            Tripped::HostStart => "host start".to_owned(),
-            Tripped::Carried => {
-                "outside content read before the daemon's last restart (carried over)".to_owned()
-            }
-            Tripped::Input { origin, turn } => format!("{} in turn {turn}", origin_name(origin)),
+        // `turn` is the turn of the most recent trip: a later outside text
+        // overwrites it, so the line says "most recently" (#559).
+        let (by, why) = match self.tripped {
+            Tripped::HostStart => (
+                "at host start".to_owned(),
+                "every latch starts tripped, so an action added later inherits a tripped latch, and no outside text has reached you since; ",
+            ),
+            Tripped::Carried => (
+                "by outside content read before the daemon's last restart (carried over)"
+                    .to_owned(),
+                "",
+            ),
+            Tripped::Input { origin, turn } => (
+                format!("by {}, most recently in turn {turn}", origin_name(origin)),
+                "",
+            ),
         };
         format!(
-            "latch: tripped by {by}; the bench MVP has no actions, so nothing waits on it, and nothing here clears it"
+            "latch: tripped {by}; {why}the bench MVP has no actions, so nothing waits on it, and nothing here clears it"
         )
     }
 
@@ -142,7 +152,7 @@ impl Latch for HostLatch {
 /// The file in the state directory that remembers which principals have
 /// read outside content.
 pub const LATCH_FILE: &str = "latch-state";
-const LATCH_HEADER: &str = "saw-bench latch-state v1";
+const LATCH_HEADER: &str = "sawd latch-state v1";
 const LATCH_FILE_MAX: u64 = 4096;
 
 const fn origin_token(o: Origin) -> &'static str {
@@ -428,11 +438,35 @@ impl PrincipalLatches {
 mod tests {
     use super::*;
 
+    /// #559: the turn in the line is that of the latest trip (a later outside
+    /// text overwrites it), so the line says "last"; the host-start line says
+    /// why the latch starts tripped.
+    #[test]
+    fn regression_559_the_latch_line_says_last_tripped_and_explains_host_start() {
+        let mut l = HostLatch::new();
+        let line = l.latch_line();
+        assert!(
+            line.starts_with("latch: tripped at host start; every latch starts tripped"),
+            "{line}"
+        );
+        assert!(line.contains("nothing here clears it"), "{line}");
+        l.begin_turn();
+        l.taint(Origin::Device);
+        l.end_turn();
+        l.begin_turn();
+        l.taint(Origin::Device);
+        let line = l.latch_line();
+        assert!(
+            line.starts_with("latch: tripped by device input, most recently in turn 2;"),
+            "{line}"
+        );
+    }
+
     #[test]
     fn starts_tripped_and_names_the_turn_that_tripped_it() {
         let mut l = HostLatch::new();
         assert_eq!(l.tripped(), Tripped::HostStart);
-        assert!(l.latch_line().starts_with("latch: tripped by host start;"));
+        assert!(l.latch_line().starts_with("latch: tripped at host start;"));
         assert_eq!(l.begin_turn(), 1);
         assert_eq!(l.open_turn(), Some(1));
         l.end_turn();
@@ -447,7 +481,7 @@ mod tests {
         );
         assert!(l
             .latch_line()
-            .starts_with("latch: tripped by device input in turn 2;"));
+            .starts_with("latch: tripped by device input, most recently in turn 2;"));
         l.end_turn();
         assert_eq!(l.open_turn(), None);
         // A later turn without outside content leaves the record as it was.
@@ -494,7 +528,7 @@ mod tests {
         }
         assert_eq!(l.write_failures, 0);
         let text = std::fs::read_to_string(dir.join(LATCH_FILE)).unwrap();
-        assert_eq!(text, "saw-bench latch-state v1\na device\n");
+        assert_eq!(text, "sawd latch-state v1\na device\n");
         let again = PrincipalLatches::new(["a", "b"], read_record(&dir, uid()), Some(dir.clone()));
         assert_eq!(again.get("a").unwrap().tripped(), Tripped::Carried);
         assert!(again.get("a").unwrap().latch_line().starts_with(
@@ -511,9 +545,9 @@ mod tests {
         let f = dir.join(LATCH_FILE);
         for bad in [
             "garbage\n",
-            "saw-bench latch-state v1\na nonsense\n",
-            "saw-bench latch-state v1\nbad name device\n",
-            "saw-bench latch-state v1\nnoseparator\n",
+            "sawd latch-state v1\na nonsense\n",
+            "sawd latch-state v1\nbad name device\n",
+            "sawd latch-state v1\nnoseparator\n",
             "",
         ] {
             std::fs::write(&f, bad).unwrap();
@@ -522,7 +556,7 @@ mod tests {
             assert_eq!(read_record(&dir, uid()), Remembered::Unreadable, "{bad:?}");
         }
         // Loose permissions, a link, a directory and a wrong owner.
-        std::fs::write(&f, "saw-bench latch-state v1\n").unwrap();
+        std::fs::write(&f, "sawd latch-state v1\n").unwrap();
         std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
         assert_eq!(read_record(&dir, uid()), Remembered::Unreadable);
         std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();

@@ -26,7 +26,8 @@ that fails once and passes on retry shows as FLAKY in a green job.
 `continue-on-error` (a failure there would not fail the job), no job may have
 an `if:` other than the allowlist below (a new or changed condition could skip
 a gated job and `ci-ok` would pass), and the set of jobs `ci-ok` accepts as
-`skipped` on a draft pull request is exactly {coverage, install-to-working}.
+`skipped` on a draft pull request is exactly {install-to-working}; on a ready PR that reuses its
+draft's passing run (#565) every job but arm64 and install-to-working may be skipped.
 
 Usage: ci/check_ci_gate.py [--self-test] [ROOT]
 """
@@ -44,6 +45,8 @@ REQUIRED_NEEDS = ("build", "bench-sim")
 CHANGES = "changes"
 BASE_SHA_EXPR = "github.event.merge_group.base_sha"
 CODE_ONLY = "needs.changes.outputs.code == 'true'"
+# Skipped when a ready PR reuses its draft's passing run (#565).
+NOT_REUSED = "needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'"
 SLOW_ONLY = (
     "${{ needs.changes.outputs.code == 'true' && "
     "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"
@@ -51,35 +54,37 @@ SLOW_ONLY = (
 # The only job-level `if:` expressions allowed, by job id. A job not listed
 # here may have none. Anything new or changed fails (#483).
 ALLOWED_IF = {
-    "quick": CODE_ONLY,
-    "sudo-rs-refusal": CODE_ONLY,  # the access kit's installer refuses sudo-rs (#328)
-    "build": CODE_ONLY,
-    "test": CODE_ONLY,
+    "quick": NOT_REUSED,
+    "sudo-rs-refusal": NOT_REUSED,  # the access kit's installer refuses sudo-rs (#328)
+    "build": NOT_REUSED,
+    "test": NOT_REUSED,
     "arm64": CODE_ONLY,
     "install-to-working": SLOW_ONLY,
-    "embedded": CODE_ONLY,
-    "bench-sim": CODE_ONLY,
-    "triage-harness": CODE_ONLY,  # benchmark harness, no model (#505)
-    "mws-standalone": CODE_ONLY,  # shared MWS crates build alone (#538)
-    "coverage": SLOW_ONLY,
-    "deny": CODE_ONLY,
+    "embedded": NOT_REUSED,
+    "bench-sim": NOT_REUSED,
+    "triage-harness": NOT_REUSED,  # benchmark harness, no model (#505)
+    "mws-standalone": NOT_REUSED,  # shared MWS crates build alone (#538)
+    "deny": NOT_REUSED,
     GATE: "always()",
 }
-DRAFT_SKIPPED = {"coverage", "install-to-working"}
+DRAFT_SKIPPED = {"install-to-working"}
+REUSE_NOT_SKIPPED = {"arm64", "install-to-working"}
 # The gate's steps, pinned exactly (#483). Which skipped jobs it accepts, and
 # when, lives in this script, and shell can say "skip this job" in too many
 # ways to parse safely. Any change to it fails here, and changing the copy
 # below is a change under ci/, so it needs `guards-change` and a cold review.
 # Today it accepts as skipped: every code job on a docs-only change
-# (`changes` said code=false), and only DRAFT_SKIPPED on a draft PR. It
-# accepts a failed `coverage` with a warning: that job is informational.
+# (`changes` said code=false), only DRAFT_SKIPPED on a draft PR, and every job
+# but REUSE_NOT_SKIPPED when `changes` found a passing run of the same head
+# commit on a ready PR (#565).
 GATE_STEPS_YAML = """\
     steps:
-      - name: Every needed job succeeded (or is a draft-skipped one)
+      - name: Every needed job succeeded (or is a skipped one the gate allows)
         env:
           NEEDS: ${{ toJSON(needs) }}
           IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           CODE: ${{ needs.changes.outputs.code }}
+          REUSE: ${{ needs.changes.outputs.reuse }}
         run: |
           status=0
           for job in $(echo "$NEEDS" | jq -r 'keys[]'); do
@@ -97,18 +102,17 @@ GATE_STEPS_YAML = """\
                   echo "$job: skipped (docs-only change)"
                   continue
                 fi
-                if [ "$IS_DRAFT" = true ] && { [ "$job" = coverage ] || [ "$job" = install-to-working ]; }; then
+                if [ "$IS_DRAFT" = true ] && [ "$job" = install-to-working ]; then
                   echo "$job: skipped (draft pull request)"
+                  continue
+                fi
+                if [ "$REUSE" = true ] && [ "$job" != install-to-working ] && [ "$job" != arm64 ]; then
+                  echo "$job: skipped (passed on this commit while the PR was a draft)"
                   continue
                 fi
                 echo "::error::$job was skipped"
                 status=1 ;;
               *)
-                if [ "$job" = coverage ]; then
-                  # Informational: a coverage failure is shown, never gates.
-                  echo "::warning::coverage: $result (informational, does not gate)"
-                  continue
-                fi
                 echo "::error::$job: $result"
                 status=1 ;;
             esac
@@ -189,7 +193,7 @@ def check_text(name, text):
                 "a changed condition can skip a gated job", 483)
     if gate.get("steps") != GATE_STEPS:
         err(f"`{GATE}`'s steps differ from the copy pinned in ci/check_ci_gate.py: the gate "
-            f"script decides which skipped jobs pass (today only {sorted(DRAFT_SKIPPED)} on a draft, "
+            f"script decides which skipped jobs pass (today only {sorted(DRAFT_SKIPPED)} on a draft, all but {sorted(REUSE_NOT_SKIPPED)} on a reused ready PR, "
             "or every code job on a docs-only change); update both together", 483)
     if BASE_SHA_EXPR not in text:
         err(f"the mcp-check annotation guard does not use `{BASE_SHA_EXPR}`")
@@ -357,7 +361,7 @@ def regression_483_stray_if_fails():
     changed = GOOD.replace("    if: always()\n", "    if: always() && false\n")
     assert any(ALLOWED_IF[GATE] in e for e in check_text("x.yml", changed))
     real = Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
-    text = real.read_text().replace("    if: needs.changes.outputs.code == 'true'\n    needs: [changes, build]\n  ",
+    text = real.read_text().replace("    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'\n    needs: [changes, build]\n  ",
                                     "    if: needs.changes.outputs.code != 'false'\n    needs: [changes, build]\n  ", 1)
     assert any("`if:" in e for e in check_text("x.yml", text))
 
@@ -367,7 +371,9 @@ def regression_483_gate_script_is_pinned():
     assert not [e for e in check_text("x.yml", real) if "pinned" in e]
     # Every way to widen the skip list changes the script, so every one fails.
     for old, new in (
-        ('[ "$job" = coverage ]', '[ "$job" = coverage ] || [ "$job" = build ]'),
+        ('[ "$job" = install-to-working ]; then', '[ "$job" = install-to-working ] || [ "$job" = build ]; then'),
+        ('[ "$job" != arm64 ]', '[ "$job" != arm64 ] && [ "$job" != build ]'),
+        ('[ "$REUSE" = true ]', '[ "$REUSE" != false ]'),
         ('            case "$result" in', '            [ "$job" = build ] && continue\n            case "$result" in'),
         ("if [ \"$CODE\" = false ]; then", "if [ \"$CODE\" != true ]; then"),
         ("github.event.pull_request.draft }}", "true }}"),
@@ -378,6 +384,26 @@ def regression_483_gate_script_is_pinned():
         bad = real[:at] + new + real[at + len(old):]
         assert any("pinned" in e for e in check_text("x.yml", bad)), new
     assert any("pinned" in e for e in check_text("x.yml", GOOD.replace("exit \"$status\"", "exit 0")))
+
+
+def regression_565_reuse_cannot_skip_arm64_or_the_install_test():
+    real = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
+    # The jobs that must always run on a ready PR keep a condition that reuse cannot turn off.
+    for job in ("arm64", "install-to-working"):
+        assert ALLOWED_IF.get(job) in (CODE_ONLY, SLOW_ONLY)
+        assert "reuse" not in str(ALLOWED_IF[job])
+    # Widening what a reused run may skip, or a reuse that is not a plain true, fails the pin.
+    for old, new in (
+        ('[ "$job" != arm64 ]', "true"),
+        ('[ "$job" != install-to-working ] && [ "$job" != arm64 ]', "true"),
+    ):
+        at = real.find(old, real.index("\n  ci-ok:"))
+        assert at >= 0, old
+        bad = real[:at] + new + real[at + len(old):]
+        assert any("pinned" in e for e in check_text("x.yml", bad)), old
+    # A job that skips on reuse must have the pinned condition, not a looser one.
+    text = real.replace("needs.changes.outputs.reuse != 'true'", "true", 1)
+    assert any("`if:" in e for e in check_text("x.yml", text))
 
 
 NEXTEST = "[profile.ci]\nretries = 0\nfail-fast = false\n"
@@ -411,7 +437,7 @@ def regression_482_the_real_nextest_config_has_no_retries():
 
 
 def self_test():
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith(("regression_463_", "regression_484_", "regression_483_", "regression_482_"))]
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith(("regression_463_", "regression_484_", "regression_483_", "regression_482_", "regression_565_"))]
     for name, func in tests:
         func()
         print(f"ok {name}")

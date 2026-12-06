@@ -282,17 +282,17 @@ impl Withheld {
             Withheld::OpenFailed => "its reader could not be opened (no port or no sysfs directory)",
             Withheld::IdentifyFailed => "it did not identify",
             Withheld::IdentityChanged => {
-                "it identified as a different instrument from the one pinned at start (model, serial or firmware differ); readings stay withheld until it identifies as the pinned instrument again, or the operator checks it and restarts saw-bench"
+                "it identified as a different instrument from the one pinned at start (model, serial or firmware differ); readings stay withheld until it identifies as the pinned instrument again, or the operator checks it and restarts sawd"
             }
             Withheld::Faulted => "its reader faulted after repeated failures in a row",
             Withheld::LinkLost => "its link went away",
             Withheld::Silent => "it is silent: no frame is arriving although the port is present and open (a radar that has never sent a frame, or one that has stopped); this is not a lost link, the reader stays open and is not reopened, and readings resume when frames do",
             Withheld::Noise => "it is sending bytes that are not frames (a wrong baud rate or line noise?) although the port is present and open; this is not a lost link, the reader stays open and is not reopened, and readings resume when frames do",
             Withheld::Refused(why) => match why {
-                RefusalReason::FileCap => "the tap had reached its limit on capture files, so its port was not opened; it is not retried until saw-bench restarts",
-                RefusalReason::CapturesDirectory => "the captures directory failed a check (a symlink or not a directory, writable by group or others, or not owned by the user saw-bench runs as), so its port was not opened; it is not retried until saw-bench restarts",
-                RefusalReason::GitWorkTree => "the state or captures directory is inside a git work tree, or the check for that could not be completed, so its port was not opened; it is not retried until saw-bench restarts",
-                RefusalReason::Other => "a safety or configuration check refused to open it, so its port was not opened; it is not retried until saw-bench restarts",
+                RefusalReason::FileCap => "the tap had reached its limit on capture files, so its port was not opened; it is not retried until sawd restarts",
+                RefusalReason::CapturesDirectory => "the captures directory failed a check (a symlink or not a directory, writable by group or others, or not owned by the user sawd runs as), so its port was not opened; it is not retried until sawd restarts",
+                RefusalReason::GitWorkTree => "the state or captures directory is inside a git work tree, or the check for that could not be completed, so its port was not opened; it is not retried until sawd restarts",
+                RefusalReason::Other => "a safety or configuration check refused to open it, so its port was not opened; it is not retried until sawd restarts",
             },
         }
     }
@@ -1751,7 +1751,7 @@ impl Host {
     fn check_limit(&mut self, reading: &Reading) {
         let volts = reading.unit().is_some_and(|u| u.as_str() == UNIT_VOLT);
         // For the comparison only: the reading keeps its exact text.
-        if volts && reading.value().as_f64().abs() > self.config.bench_max_volts.as_f64() {
+        if volts && reading.value().as_f64().abs() > self.config.max_volts.as_f64() {
             self.exceptions = self.exceptions.saturating_add(1);
             self.last_exception = Some(LimitException {
                 reading: reading.clone(),

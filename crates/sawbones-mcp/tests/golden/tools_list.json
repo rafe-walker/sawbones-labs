@@ -6,16 +6,16 @@
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": true,
-        "title": "Bench status"
+        "title": "S.A.W. status"
       },
-      "description": "One status line for the simulated bench: modules by state, rails, fault, the taint latch and stored handles. Written by the host from its own state; it returns no module content. Call it first.",
+      "description": "One status line for the simulated S.A.W.: modules by state, rails, fault, the taint latch and stored handles. Written by the host from its own state; it returns no module content. Call it first.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
         "type": "object"
       },
       "name": "bench_status",
-      "title": "Bench status"
+      "title": "S.A.W. status"
     },
     {
       "annotations": {

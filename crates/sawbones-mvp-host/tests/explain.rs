@@ -226,6 +226,7 @@ fn regression_443_a_handle_shows_the_chain_and_reports() {
     assert_eq!(ch["u"], "V");
     let total: u64 = [
         "measured",
+        "measured_unsigned",
         "operator_attested",
         "documented",
         "agent_inferred",

@@ -1,4 +1,4 @@
-//! End to end: spawn `saw-bench --sim`, speak MCP to it over stdio, and
+//! End to end: spawn `sawd --sim`, speak MCP to it over stdio, and
 //! call every tool against the simulated bench.
 
 use std::io::{BufRead, BufReader, Write};
@@ -18,13 +18,13 @@ struct Client {
 
 impl Client {
     fn spawn() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_saw-bench"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sawd"))
             .arg("--sim")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .expect("spawn saw-bench");
+            .expect("spawn sawd");
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         Client {
@@ -111,7 +111,11 @@ fn stop_child(child: &mut Child, grace: Duration) {
 
 /// The host lines come before the latch line, and every fence is whole.
 fn well_formed(text: &str) {
-    let latch = text.find("latch: tripped by").expect("a latch line");
+    let latch = ["latch: tripped "]
+        .iter()
+        .filter_map(|p| text.find(p))
+        .min()
+        .expect("a latch line");
     if let Some(fence) = text.find(FENCE_OPEN) {
         assert!(fence > latch, "outside text comes after the latch line");
     }
@@ -129,7 +133,7 @@ fn initialize_list_and_call_every_tool_over_stdio() {
         json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "e2e", "version": "0" } }),
     );
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(init["result"]["serverInfo"]["name"], "saw-bench");
+    assert_eq!(init["result"]["serverInfo"]["name"], "sawd");
     assert_eq!(
         init["result"]["capabilities"],
         json!({ "tools": { "listChanged": false } })
@@ -166,7 +170,7 @@ fn initialize_list_and_call_every_tool_over_stdio() {
     assert!(!err, "{status}");
     well_formed(&status);
     assert!(
-        status.starts_with("bench: saw-bench (simulated) at 2026-12-08T00:00:01"),
+        status.starts_with("bench: sawd (simulated) at 2026-12-08T00:00:01"),
         "{status}"
     );
     assert!(status.contains("11 instrument(s), 11 serving"), "{status}");
@@ -190,14 +194,14 @@ fn initialize_list_and_call_every_tool_over_stdio() {
     );
     // `inventory` is host-written fields only: no device text, no trip.
     assert!(!inv.contains("gave serial:"), "{inv}");
-    assert!(inv.contains("latch: tripped by host start"), "{inv}");
+    assert!(inv.contains("latch: tripped at host start"), "{inv}");
 
     let (usb, err) = c.call("inventory", json!({ "kind": "usb" }));
     assert!(!err, "{usb}");
     well_formed(&usb);
     assert!(usb.contains("usb/1-1.3 5fc9:0063"), "{usb}");
     assert!(!usb.contains("SyntheticLab"), "{usb}");
-    assert!(usb.contains("latch: tripped by host start"), "{usb}");
+    assert!(usb.contains("latch: tripped at host start"), "{usb}");
 
     // `describe` is where the device's own words are read, and it trips.
     let (words, err) = c.call("describe", json!({ "item_id": "usb/1-1.3" }));
@@ -211,7 +215,7 @@ fn initialize_list_and_call_every_tool_over_stdio() {
     well_formed(&read);
     assert!(read.contains("handle rd-1"), "{read}");
     assert!(
-        read.contains("meter/primary volt_dc = 5.0123 V (measured)"),
+        read.contains("meter/primary volt_dc = 5.0123 V (measured-unsigned)"),
         "{read}"
     );
     let (read, _) = c.call("read", json!({ "instrument": "dht" }));
@@ -367,7 +371,7 @@ fn the_binary_refuses_bad_arguments() {
         &["--config"][..],
         &["--colour"][..],
     ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_saw-bench"))
+        let out = Command::new(env!("CARGO_BIN_EXE_sawd"))
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -375,8 +379,8 @@ fn the_binary_refuses_bad_arguments() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty());
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_saw-bench"))
-        .args(["--config", "/nonexistent/saw-bench.toml"])
+    let out = Command::new(env!("CARGO_BIN_EXE_sawd"))
+        .args(["--config", "/nonexistent/saw.toml"])
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -439,7 +443,7 @@ fn the_accelerometer_tap_and_network_check_are_served_and_the_tap_text_never_is(
 }
 
 fn well_formed_if_latched(text: &str) {
-    if text.contains("latch: tripped by") {
+    if text.contains("latch: tripped ") {
         well_formed(text);
     }
 }

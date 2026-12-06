@@ -56,7 +56,7 @@ The form is the closed comparison of `read` and `checks`: `{"source": ..., "cmp"
 
 | Field | Type | Unit | Bounds or allowed values | Meaning | Source |
 |---|---|---|---|---|---|
-| `source` | source id, `<instrument>/<channel>` | the source's own | a bench-owned numeric source; the id is at most 64 bytes | What is read. A hand-held source is allowed (see 1d) | D 7.3, D 9.8, D 11; `docs/bench-mvp-conventions.md` section 1 |
+| `source` | source id, `<instrument>/<channel>` | the source's own | a bench-owned numeric source; the id is at most 64 bytes | What is read. A hand-held source is allowed (see 1d) | D 7.3, D 9.8, D 11; `docs/saw-mvp-conventions.md` section 1 |
 | `cmp` | one word | none | a closed comparison with a band on both sides. The lead's reading is that only `between` fits, so the other `cmp` words of `read` and `checks` are not allowed here (**open: owner question**, question 2) | The comparison | D 9.8 |
 | `low` | decimal string, `^-?(0\|[1-9][0-9]*)(\.[0-9]+)?$` | the source's quantity unit | the band must include neither zero nor the source's noise floor | Lower edge of the band | D 6.3, D 9.8 |
 | `high` | decimal string, same grammar | the source's quantity unit | greater than `low` | Upper edge of the band | D 6.3, D 9.8 |
@@ -105,10 +105,10 @@ Nothing is guessed or corrected. The refusal returns the failing field's schema 
 
 | Argument | Type | Unit | Bounds or allowed values | Meaning | Source |
 |---|---|---|---|---|---|
-| `target` | instrument id, at most 32 bytes, no `/` | none | a bench-owned instrument | What captures. An instrument that is already capturing is refused | D 9.1, D 11; `docs/bench-mvp-conventions.md` section 1 |
+| `target` | instrument id, at most 32 bytes, no `/` | none | a bench-owned instrument | What captures. An instrument that is already capturing is refused | D 9.1, D 11; `docs/saw-mvp-conventions.md` section 1 |
 | `mode` | one word | none | two values: the meter's on-board log, or host polling. Their identifiers are **open: owner question** (suggestion: `onboard_log`, `host_poll`) | Where the samples come from | D 9.1, D 11 |
 | `source` | source id or ids | the source's own | bench-owned. A source on a listen-only port serves what was heard | What is recorded | D 7.3, D 11 |
-| `rate` | number | readings per second | **open: owner question.** Fixed points: the meter's log holds 1,000 points at up to 65 readings a second; host polling has "its own rate" with no stated bound | How fast samples are taken | D 11, `docs/bench-mvp-capabilities.md` section 1 |
+| `rate` | number | readings per second | **open: owner question.** Fixed points: the meter's log holds 1,000 points at up to 65 readings a second; host polling has "its own rate" with no stated bound | How fast samples are taken | D 11, `docs/saw-mvp-capabilities.md` section 1 |
 | `duration` | integer | s | **open: owner question** | How long the capture runs. An eight-hour capture is expected to work (D 11) | D 11 |
 | `stop_when` | list of conditions, see 2b | | counted with `mark_when`: at most four per job | Ends the capture with `ended: stop_condition` and the reading that caused it | D 11 |
 | `mark_when` | list of conditions, see 2b | | as above | Adds a named time mark and carries on | D 11 |
@@ -328,7 +328,7 @@ There is no agent argument, field or tool path that moves a mark up (red-team ca
 | `bad_handle`, `no_such_handle` | A time mark names something that is not an `rd-N`, or one the principal cannot see. | code (`tools.rs`) |
 | `no_such_instrument`, `no_such_hold` | The target is not an enrolled instrument, or not a live hold of the caller's (another principal's hold reads as none, so ids cannot be probed). | added |
 | `conflicting_steps` | Two hold steps in one plan act on the same instrument; each step is judged against the bench as it is now. | added |
-| `too_many_plans` | The principal already has 32 live plans. | added |
+| `too_many_plans` | The principal already has 32 live plans, or the daemon already holds 256 (`MAX_PLANS_PER_PRINCIPAL`, `MAX_LIVE_PLANS`), or this run has made a million. | added |
 | `journal_unavailable` | `session_query {idempotency_key}` on a bench with no intent journal (stdio and simulated modes) or whose daemon could not open it at start; `plan` on a daemon that could not open it (it cannot see unsettled intents). | added (D 9.5, 9.6) |
 | `no_such_plan`, `plan_expired` | At commit: the plan id is unknown, used, void after a restart or another principal's; or its 600 s passed. | added (D 9.2) |
 

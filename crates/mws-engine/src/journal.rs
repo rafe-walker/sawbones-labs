@@ -72,6 +72,11 @@ pub struct FenceExpect {
     pub target: String,
     /// The fence the caller presented for it, if any.
     pub presented: Option<Fence>,
+    /// Every write to this target in the batch only tightens it
+    /// ([`crate::domain::Domain::only_tightens`]): a hold never blocks it, so
+    /// the journal skips the hold check for it, but still mints the
+    /// target's version.
+    pub tightens: bool,
 }
 
 /// What [`Journal::commit_atomic`] must check before it appends anything.
@@ -85,13 +90,17 @@ pub struct FenceExpect {
 /// someone else took the target since).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expect {
-    /// Who is committing.
+    /// Who is committing. Must equal the intent's principal; a journal
+    /// refuses a batch where they differ with [`JournalError::Invalid`], so
+    /// fences cannot be checked for one principal and written for another.
     pub principal: Principal,
     /// The host clock the hold expiries are compared with.
     pub now_ms: u64,
     /// Each target and the version the plan read.
     pub versions: Vec<(String, Version)>,
-    /// Every target the batch writes, with the fence presented for it.
+    /// Every target the batch writes, with the fence presented for it. A
+    /// target only tightened is listed too (`tightens`), so its version
+    /// is minted.
     pub fences: Vec<FenceExpect>,
 }
 
@@ -140,8 +149,10 @@ pub enum JournalError {
     /// The journal cannot be read or written; nothing was written. Reported
     /// to the caller as `journal_unavailable`.
     Unavailable(String),
-    /// A checked version changed: refused as `conflict`, with who changed it
-    /// if the store knows.
+    /// A checked version changed (someone else wrote the target since the
+    /// plan read it): refused as `conflict`, with who changed it if the store
+    /// knows. With no `current`, the target is gone or its version unknown.
+    /// Either way the caller plans again from the start.
     Conflict {
         /// The target.
         target: String,
@@ -159,6 +170,36 @@ pub enum JournalError {
     },
     /// The call does not fit this journal's mode.
     WrongMode,
+    /// The outcome is not known: the append was handed to the store and the
+    /// store failed before it could say whether it is durable. Never retried
+    /// automatically; after a restart the caller settles it by looking up the
+    /// idempotency key.
+    Unknown(String),
+    /// The batch is refused as malformed (an effect record the journal
+    /// cannot parse or apply: a host bug, not an outage). Nothing was
+    /// written.
+    Invalid(String),
+    /// The journal refused the batch on an invariant of its own store that
+    /// it checked under the append's lock (the batch would close a parent or
+    /// link loop, say). Nothing was written. Not a race: planning the same
+    /// request again gives the same answer, so the caller changes the
+    /// request.
+    Refused {
+        /// The item the refusal is about, if one.
+        target: Option<String>,
+        /// The typed refusal code from the closed vocabulary.
+        code: String,
+        /// What is wrong, store-written ("T-2 would become its own ancestor
+        /// via blocks").
+        message: String,
+    },
+    /// A to-be-created id the domain chose in `prepare` was taken by another
+    /// writer before the append. Nothing was written; the engine prepares
+    /// the batch again, once.
+    IdTaken {
+        /// The id that was taken.
+        target: String,
+    },
 }
 
 /// A hash-chained, single-writer journal.
@@ -174,6 +215,17 @@ pub trait Journal {
 
     /// Atomic mode: checks `batch.expect` and appends intent, effects and
     /// outcome as one unit, or nothing. Default: [`JournalError::WrongMode`].
+    ///
+    /// The version and fence compare in [`Expect`] is the engine's minimum.
+    /// A plan's validation can depend on state it never names as a read (a
+    /// cycle check walks the edges of other items), and another writer can
+    /// change that state without moving any version the plan read. So a
+    /// journal may also refuse with [`JournalError::Conflict`] on any
+    /// invariant of its own store it can check under the same lock as the
+    /// append (FlynnOS re-checks acyclicity of the effect records against the
+    /// live edges), and should. Such a refusal is [`JournalError::Refused`],
+    /// not `Conflict`, so callers can tell "this would break a rule" from
+    /// "someone else changed this".
     fn commit_atomic(&mut self, batch: &AtomicBatch) -> Result<AtomicResult, JournalError> {
         let _ = batch;
         Err(JournalError::WrongMode)
@@ -185,6 +237,8 @@ pub trait Journal {
 
     /// Up to `limit` records from `from` on, in order, to rebuild the
     /// idempotency index after a restart. The caller pages by asking again
-    /// from the last sequence plus one; an empty result is the end.
+    /// from the last sequence plus one; an empty result is the end. Sequence
+    /// numbers rise but need not be contiguous or start at 1 (a ledger may
+    /// share its numbering with other records).
     fn records(&self, from: Seq, limit: usize) -> Result<Vec<Record>, JournalError>;
 }
