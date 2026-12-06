@@ -27,8 +27,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run. On main a run in
+# progress is never cancelled (a queued one is replaced by a newer one, so the
+# latest push always completes). The nightly run has its own group, so a push
+# to main can never replace it (#581).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -317,9 +321,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Four nextest shards and one leg for the root-only tests, so no leg
-        # carries both (#581).
-        part: [1, 2, 3, 4, root]
+        # Four nextest shards, a `root` leg for the root-only tests and a `slow`
+        # leg for the one test that takes over a minute, so no leg carries two
+        # long jobs (#581). Without `slow` that test sat in one shard and set
+        # the pace for the whole run.
+        part: [1, 2, 3, 4, root, slow]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -366,15 +372,23 @@ jobs:
           SAWD_BIN: ${{ github.workspace }}/target/debug/sawd
         run: |
           set -o pipefail
+          slow='test(a_read_session_repeated_changes_nothing_on_the_bench)'
+          if [ "$PART" = slow ]; then
+            filter="$slow"
+            partition=()
+          else
+            filter="not $slow"
+            partition=(--partition "count:${PART}/4")
+          fi
           cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/build/nextest-archive.tar.zst" --workspace-remap . \
-            --partition "count:${PART}/4" 2>&1 | tee "$RUNNER_TEMP/nextest.log"
+            -E "$filter" "${partition[@]}" 2>&1 | tee "$RUNNER_TEMP/nextest.log"
       - name: Summary
         if: ${{ !cancelled() && matrix.part != 'root' }}
         env:
           PART: ${{ matrix.part }}
         run: |
           {
-            echo "## Workspace tests, x86, shard ${PART}/4, as \`$(id -un)\` (uid $(id -u))"
+            echo "## Workspace tests, x86, leg ${PART}, as \`$(id -un)\` (uid $(id -u))"
             echo
             echo '```'
             grep -E '^ *Summary \[|FLAKY|^ *(FAIL|SIGABRT|TIMEOUT) ' "$RUNNER_TEMP/nextest.log" | sort -u || echo "no summary line (see the log)"
