@@ -324,8 +324,13 @@ impl Cgroup {
             slot: None,
         };
         let put = |file: &str, text: String| write_existing(&made.dir.join(file), &text);
-        put("memory.max", limits.memory_max_bytes.to_string())
-            .map_err(|e| cgroup_step("memory.max", &e))?;
+        put("memory.max", limits.memory_max_bytes.to_string()).map_err(|e| {
+            format!(
+                "{}; {}",
+                cgroup_step("memory.max", &e),
+                ownership(&made.dir, "memory.max")
+            )
+        })?;
         // No swap: a driver over its memory is killed, not slowed. A kernel
         // without swap accounting has no such file, and then no swap to give.
         match put("memory.swap.max", "0".into()) {
@@ -654,6 +659,39 @@ fn watch(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
+}
+
+/// Numbers only, for a refusal: who owns the group and the file, and who
+/// we are, so a permission refusal can be read from the journal.
+fn ownership(dir: &Path, file: &str) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let stat = |p: &Path| {
+        std::fs::metadata(p).map_or_else(
+            |e| format!("missing ({})", e.raw_os_error().unwrap_or(0)),
+            |m| {
+                format!(
+                    "uid {} gid {} mode {:o}",
+                    m.uid(),
+                    m.gid(),
+                    m.mode() & 0o7777
+                )
+            },
+        )
+    };
+    let me = std::fs::read_to_string("/proc/thread-self/status").unwrap_or_default();
+    let field = |name: &str| {
+        me.lines()
+            .find_map(|l| l.strip_prefix(name))
+            .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default()
+    };
+    format!(
+        "group {}; file {}; Uid {}; CapEff {}",
+        stat(dir),
+        stat(&dir.join(file)),
+        field("Uid:"),
+        field("CapEff:")
+    )
 }
 
 /// Writes to a file that must already exist (cgroup files cannot be made:
