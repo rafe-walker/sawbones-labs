@@ -12,9 +12,25 @@ use std::path::PathBuf;
 use sawbones_driver_protocol::{Manifest, ManifestError};
 
 use crate::sha256_hex;
+use crate::static_exe::{check_static_executable, StaticExeError, HOST_MACHINE};
 
 /// Largest executable admitted, in bytes.
 pub const MAX_EXECUTABLE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Whether admission refuses an executable that is not static (#534,
+/// `docs/driver-contract.md` section 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaticCheck {
+    /// Refuse an executable that is not a static ELF for this host.
+    Require,
+    /// Do not check.
+    // TODO(#534): the first-party drivers and the `*-under-test` binaries are
+    // built as dynamically linked glibc binaries today, so `load` passes this.
+    // Once the brain build links them static (for example
+    // `RUSTFLAGS='-C target-feature=+crt-static'` for the `*-linux-gnu`
+    // release build, or a musl target), make `Require` the default.
+    Skip,
+}
 
 /// What the signed configuration says about one driver.
 #[derive(Debug, Clone)]
@@ -59,6 +75,9 @@ pub enum AdmitError {
     /// The manifest names another driver than the admission does.
     #[error("the manifest's driver name or version is not the admitted one")]
     NameMismatch,
+    /// The executable is not a static executable.
+    #[error("the driver is not a static executable: {0}")]
+    NotStatic(#[from] StaticExeError),
     /// The sealed copy could not be made.
     #[error("cannot make the sealed copy: {0}")]
     Seal(String),
@@ -105,11 +124,22 @@ fn read_all(path: &PathBuf, what: &'static str, limit: u64) -> Result<Vec<u8>, A
 }
 
 impl AdmittedDriver {
-    /// Reads, hashes and seals. Fails closed on any mismatch.
+    /// Reads, hashes and seals, without the static-executable check (see
+    /// [`StaticCheck::Skip`]). Fails closed on any mismatch.
     pub fn load(admission: &Admission) -> Result<Self, AdmitError> {
+        Self::load_checked(admission, StaticCheck::Skip)
+    }
+
+    /// Reads, hashes and seals. With [`StaticCheck::Require`] the bytes that
+    /// were hashed (and are sealed) must also be a static ELF executable.
+    /// Fails closed on any mismatch.
+    pub fn load_checked(admission: &Admission, check: StaticCheck) -> Result<Self, AdmitError> {
         let exe = read_all(&admission.exe_path, "executable", MAX_EXECUTABLE_BYTES)?;
         if sha256_hex(&exe) != admission.exe_sha256 {
             return Err(AdmitError::ExecutableHash);
+        }
+        if check == StaticCheck::Require {
+            check_static_executable(&exe, HOST_MACHINE)?;
         }
         let manifest_bytes = read_all(
             &admission.manifest_path,
