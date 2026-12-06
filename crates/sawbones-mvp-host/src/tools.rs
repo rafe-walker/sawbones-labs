@@ -3510,6 +3510,25 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         "serial_ports",
         obj(vec![("total", count(ports)), ("untested", count(untested))]),
     ));
+    // A meter that was on a current function lately: the lead may still sit
+    // in the current jack, which cannot be seen (design 9.8). Host-written,
+    // for the next 24 hours; the typed half stays as it is.
+    let now_ns = host.now().as_unix_nanos();
+    for slot in host.slots() {
+        let Some(at) = slot.last_on_current() else {
+            continue;
+        };
+        if now_ns.saturating_sub(at.as_unix_nanos())
+            > crate::operator::JACK_NOTE_S.saturating_mul(1_000_000_000)
+        {
+            continue;
+        }
+        env.host(format!(
+            "{}: was on a current function until {}; which jack the lead is in cannot be seen",
+            id_text(vocab, slot.config().id.as_str()),
+            at.to_rfc3339()
+        ));
+    }
     // The nodes `operator.request` may name, from the owner's signed
     // configuration: the agent cannot learn them anywhere else (#551). Names
     // and sources passed the configuration's id checks.

@@ -113,6 +113,15 @@ pub trait MeterReader: Configurable {
     /// yet, the last poll failed, or the dial moved during it). Unknown is
     /// treated as the most restricted case.
     fn dial_effect(&self) -> Option<ConfigEffect>;
+
+    /// Whether the function the meter reported at its last successful poll
+    /// is a current function (design 9.8: the lead may still sit in a
+    /// current jack afterwards). `None` when that is not known, on the same
+    /// terms as [`MeterReader::dial_effect`]. A reader that cannot say
+    /// leaves it unknown.
+    fn on_current_function(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// A listen-only serial tap. Besides the [`Instrument`] contract it says,
@@ -421,6 +430,8 @@ pub struct Slot {
     carried: Health,
     /// Drops since a reader last served an ok poll (the reopen backoff).
     reopen_streak: u32,
+    /// The last time the meter was seen on a current function.
+    last_current: Option<UtcNanos>,
 }
 
 /// `carried` plus `current`'s counters, with `current`'s state.
@@ -450,6 +461,17 @@ impl std::fmt::Debug for Slot {
 }
 
 impl Slot {
+    /// Whether the meter reported a current function at its last poll
+    /// ([`MeterReader::on_current_function`]); `None` when not known or the
+    /// reader has no dial.
+    #[must_use]
+    pub fn on_current_function(&self) -> Option<bool> {
+        match &self.driver {
+            Some(Driver::Configurable(meter)) => meter.on_current_function(),
+            _ => None,
+        }
+    }
+
     /// What the dial of this slot's reader applies at its last poll
     /// ([`MeterReader::dial_effect`]): `None` when a meter's function is not
     /// known, and [`ConfigEffect::InstrumentOnly`] for a reader that has no
@@ -461,6 +483,13 @@ impl Slot {
             Some(Driver::Configurable(meter)) => meter.dial_effect(),
             _ => Some(ConfigEffect::InstrumentOnly),
         }
+    }
+
+    /// When this slot's meter was last seen on a current function, by the
+    /// host's clock (design 9.8). Kept in memory only: a restart forgets it.
+    #[must_use]
+    pub const fn last_on_current(&self) -> Option<UtcNanos> {
+        self.last_current
     }
 
     /// The operator's configuration for it.
@@ -1009,6 +1038,7 @@ impl Host {
                 latest_identity: None,
                 state: SlotState::Starting,
                 next_due: now,
+                last_current: None,
                 health: HealthCounters::new().health(),
                 carried: HealthCounters::new().health(),
                 reopen_streak: 0,
@@ -1218,6 +1248,9 @@ impl Host {
             let start = fresh.len();
             self.service(i, now, &mut fresh);
             self.feed_energy(i, &fresh[start..]);
+            if self.slots[i].on_current_function() == Some(true) {
+                self.slots[i].last_current = Some(now);
+            }
         }
         // The newest observation per source becomes its channel's latest,
         // before the pairs are checked.

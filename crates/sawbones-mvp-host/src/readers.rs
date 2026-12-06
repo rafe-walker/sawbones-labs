@@ -115,6 +115,18 @@ impl<L: Link> MeterReader for Xdm1241<L> {
         }
         report.function.map(Function::effect)
     }
+
+    fn on_current_function(&self) -> Option<bool> {
+        let report = self.last_poll();
+        if report.primary == ChannelStatus::FunctionChanged
+            || report.primary == ChannelStatus::NotRead
+        {
+            return None;
+        }
+        report
+            .function
+            .map(|f| matches!(f, Function::CurrDc | Function::CurrAc))
+    }
 }
 
 /// The driver-backed meter answers the dial question from the function the
@@ -123,6 +135,10 @@ impl<L: Link> MeterReader for Xdm1241<L> {
 impl MeterReader for RemoteInstrument {
     fn dial_effect(&self) -> Option<ConfigEffect> {
         RemoteInstrument::dial_effect(self)
+    }
+
+    fn on_current_function(&self) -> Option<bool> {
+        RemoteInstrument::on_current_function(self)
     }
 }
 
