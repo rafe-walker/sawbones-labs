@@ -633,9 +633,9 @@ pub enum Endpoint {
     /// private: it is never shown by a tool or written to provenance.
     Bluetooth {
         /// The adapter, for example `hci0`.
-        adapter: sawbones_pinecil::AdapterName,
+        adapter: sawbones_devargs::AdapterName,
         /// The device address.
-        address: sawbones_pinecil::BluetoothAddress,
+        address: sawbones_devargs::BluetoothAddress,
     },
 }
 
@@ -1055,9 +1055,13 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         forbid(raw.temp_unit.is_some(), "temp_unit", id, kind)?;
     }
     // The meter, the hwmon and IIO sensors and the radar run as driver
-    // programs (#534, steps 2, 4 and 5), and so do the serial taps (step 6);
-    // every other kind is built in the daemon.
-    if kind != Kind::Xdm1241 && kind != Kind::Ld2410 && kind != Kind::SerialTap && !kind.is_sysfs()
+    // programs (#534, steps 2, 4 and 5), and so do the serial taps (step 6)
+    // and the Pinecil (step 7); every other kind is built in the daemon.
+    if kind != Kind::Xdm1241
+        && kind != Kind::Ld2410
+        && kind != Kind::SerialTap
+        && kind != Kind::Pinecil
+        && !kind.is_sysfs()
     {
         for (present, key) in [
             (raw.driver.is_some(), "driver"),
@@ -1129,13 +1133,13 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
             .as_deref()
             .ok_or_else(|| invalid(format!("instrument {id}: kind pinecil needs 'address'")))
             .and_then(|a| {
-                sawbones_pinecil::BluetoothAddress::parse(a).map_err(|_| {
+                sawbones_devargs::BluetoothAddress::parse(a).map_err(|_| {
                     invalid(format!(
                         "instrument {id}: 'address' must be six hex octets separated by ':'"
                     ))
                 })
             })?;
-        let adapter = sawbones_pinecil::AdapterName::new(raw.adapter.as_deref().unwrap_or("hci0"))
+        let adapter = sawbones_devargs::AdapterName::new(raw.adapter.as_deref().unwrap_or("hci0"))
             .map_err(|_| invalid(format!("instrument {id}: 'adapter' must look like hci0")))?;
         return Ok(Endpoint::Bluetooth { adapter, address });
     }
@@ -1488,7 +1492,7 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
                 .filter(|_| {
                     l.len() <= MAX_LABEL_BYTES
                         && !l.contains("by-id")
-                        && sawbones_pinecil::BluetoothAddress::parse(l).is_err()
+                        && sawbones_devargs::BluetoothAddress::parse(l).is_err()
                 })
                 .ok_or_else(|| {
                     invalid(format!(
@@ -1933,18 +1937,62 @@ max_skew_ms = 2000
     }
 
     #[test]
-    fn only_the_meter_the_sensors_and_the_radar_may_name_a_driver() {
+    fn only_the_meter_the_sensors_the_radar_the_taps_and_the_iron_may_name_a_driver() {
         let text = format!(
             "[[instrument]]\nid = \"b\"\nkind = \"brain\"\n{}",
             all_six()
         );
         assert!(message(&text).contains("does not apply"));
-        for kind in ["pinecil", "netcheck"] {
-            let text = format!(
-                "[[instrument]]\nid = \"b\"\nkind = \"{kind}\"\nport = \"/dev/x\"\n{}",
-                all_six()
-            );
-            assert!(message(&text).contains("does not apply"), "{kind}");
+        let text = format!(
+            "[[instrument]]\nid = \"b\"\nkind = \"netcheck\"\nport = \"/dev/x\"\n{}",
+            all_six()
+        );
+        assert!(message(&text).contains("does not apply"), "netcheck");
+    }
+
+    /// #534 step 7: a Pinecil entry takes the six driver keys and keeps its
+    /// Bluetooth address, which is still never quoted.
+    #[test]
+    fn a_pinecil_may_name_a_driver_and_still_needs_its_address() {
+        let six = all_six().replace("owon.xdm", "pinecil.v2");
+        let text = format!(
+            "[[instrument]]\nid = \"iron\"\nkind = \"pinecil\"\naddress = \"00:00:5E:00:53:01\"\n{six}"
+        );
+        let c = parse(&text).unwrap();
+        let d = c.instruments[0].driver.clone().unwrap();
+        assert_eq!((d.name.as_str(), d.exe_sha256.as_str()), ("pinecil.v2", H1));
+        let text = format!("[[instrument]]\nid = \"iron\"\nkind = \"pinecil\"\n{six}");
+        let m = message(&text);
+        assert!(m.contains("address") && !m.contains("00:00:5E"), "{m}");
+    }
+
+    /// #534 step 7: the daemon links neither the Pinecil's reader nor its
+    /// Bluetooth decoder by default. The reader is an optional dependency
+    /// behind `in-process-iron`, which only the simulated bench's features
+    /// turn on, and what the daemon keeps (the validated address and the joint
+    /// detector) is in crates that hold no reader.
+    #[test]
+    fn regression_534_the_daemon_does_not_link_the_pinecil_reader_by_default() {
+        let manifest = include_str!("../Cargo.toml");
+        let table: toml::Table = manifest.parse().unwrap();
+        let dep = &table["dependencies"]["sawbones-pinecil"];
+        assert_eq!(dep["optional"].as_bool(), Some(true), "{dep:?}");
+        let default = table["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        let feature: Vec<&str> = table["features"]["in-process-iron"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(feature, ["dep:sawbones-pinecil"]);
+        // The protected CI workflows build the daemon with only
+        // `in-process-meter`, so it has to imply the iron's reader.
+        let meter = table["features"]["in-process-meter"].as_array().unwrap();
+        assert!(meter.iter().any(|v| v.as_str() == Some("in-process-iron")));
+        for name in ["sawbones-devargs", "sawbones-joint"] {
+            let dep = &table["dependencies"][name];
+            assert!(dep.get("optional").is_none(), "{name}");
         }
     }
 
@@ -2038,7 +2086,8 @@ max_skew_ms = 2000
                 "dep:sawbones-xdm1241",
                 "in-process-sensors",
                 "in-process-radar",
-                "in-process-taps"
+                "in-process-taps",
+                "in-process-iron"
             ]
         );
     }

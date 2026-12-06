@@ -33,7 +33,7 @@ use sawbones_reading::{Ident, UtcNanos};
 use super::{Driver, Energy, Host, Kind, Slot, SlotState, SwapFailure};
 use crate::config::{Config, DriverEntry, InstrumentConfig};
 use sawbones_driver_host::Widening;
-use sawbones_pinecil::{JointThresholds, JointWatch};
+use sawbones_joint::{JointThresholds, JointWatch};
 
 /// What happened to a driver, for the journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

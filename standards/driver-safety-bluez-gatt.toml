@@ -1,0 +1,96 @@
+# Driver command safety table: BlueZ Bluetooth reads for the Pinecil V2
+# (#534, docs/driver-contract.md sections 3.1 and 3.2).
+#
+# This is REVIEWED DATA, not driver code. The daemon compiles it in
+# (crates/sawbones-driver-host/src/commands.rs) and checks every command line
+# an instrument driver asks the daemon to run on its `command` link against
+# it, whatever the driver's manifest says. A manifest can only make things
+# stricter: it cannot lift a refusal here and cannot lower a class given here.
+# A driver family with no table gets no commands at all.
+#
+# Why these commands. The S.A.W. only reads the iron (DECISIONS, the MVP is
+# read class): it never writes a setting, never sets the tip temperature, never
+# pairs or scans. On the Pinecil the tip temperature is a GATT WriteValue on a
+# settings characteristic, or a D-Bus `Set`, so every call that changes
+# state is refused here, by name (forbidden) and by omission (a call that is
+# not listed is refused too). The three calls that are allowed:
+#   - GetManagedObjects on the root object: lists what BlueZ knows. Query.
+#   - ReadValue on one characteristic under one device: reads a
+#     characteristic. Query.
+#   - Connect on one device: opens the Bluetooth link to the one configured
+#     iron, the same thing a phone does, so the reader can read. It changes
+#     nothing on the iron. Class `link`: allowed outside an invoke because
+#     the reader cannot read without it (the iron has no settings, so there
+#     is never an invoke to bind it to). The daemon's link supplies the device
+#     object path itself, built from the configured address, so a driver can
+#     connect no other device.
+#
+# How a command is read. The daemon builds the argument vector from the
+# manifest's fixed words and typed slots (hex digits, a bounded integer, the
+# link's own object path). It is matched word by word against the shapes
+# below: a `*` stands for any run of characters other than `/`, and a lone `*`
+# also refuses a word that starts with `-`. Words are compared as written for
+# the shapes and ignoring case for the forbidden list. There is no shell: the
+# words are passed to `busctl` as separate arguments, and a word with `;` or a
+# byte outside printable ASCII is refused before anything is compared.
+
+schema = 1
+family = "bluez-gatt"
+
+# The manifest driver names (`vendor.family`) this table governs.
+drivers = ["pinecil.v2"]
+
+# The programs a manifest may name, by the manifest's name for them. The
+# daemon's link holds the path.
+programs = ["busctl"]
+
+# Forbidden, whatever any manifest says. Matched on every argument.
+
+# 1. Every call that writes to a characteristic or a descriptor, or that opens
+#    a notification or write channel.
+[[forbidden]]
+id = "gatt-write-or-channel"
+any_arg_equals = ["WriteValue", "AcquireWrite", "AcquireNotify", "StartNotify", "StopNotify"]
+
+# 2. Pairing and bonding, disconnecting, removing a device, scanning.
+[[forbidden]]
+id = "pairing-removal-or-scan"
+any_arg_equals = ["Pair", "CancelPairing", "Disconnect", "ConnectProfile", "DisconnectProfile", "RemoveDevice", "StartDiscovery", "StopDiscovery", "SetDiscoveryFilter", "StartDiscoveryOnTransport"]
+
+# 3. Setting any property (trusting, blocking, powering the adapter) and the
+#    other busctl verbs that change or watch the bus.
+[[forbidden]]
+id = "property-set-or-other-verb"
+any_arg_equals = ["Set", "set-property", "emit", "monitor", "capture", "wait", "introspect", "tree", "status"]
+
+# 4. Any method whose name starts with a verb that sets, writes or changes.
+[[forbidden]]
+id = "setter-by-prefix"
+any_arg_starts_with = ["Set", "Write", "Acquire", "Remove", "Trust", "Block", "Unblock", "Cancel"]
+
+# Allowed shapes. Anything not listed is refused.
+
+[[allow]]
+id = "get-managed-objects"
+class = "query"
+argv = [
+  "--system", "--json=short", "--no-pager", "--timeout=*", "call", "org.bluez",
+  "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+]
+
+[[allow]]
+id = "read-characteristic"
+class = "query"
+argv = [
+  "--system", "--json=short", "--no-pager", "--timeout=*", "call", "org.bluez",
+  "/org/bluez/hci*/dev_*/service*/char*", "org.bluez.GattCharacteristic1", "ReadValue",
+  "a{sv}", "0",
+]
+
+[[allow]]
+id = "connect-device"
+class = "link"
+argv = [
+  "--system", "--json=short", "--no-pager", "--timeout=*", "call", "org.bluez",
+  "/org/bluez/hci*/dev_*", "org.bluez.Device1", "Connect",
+]

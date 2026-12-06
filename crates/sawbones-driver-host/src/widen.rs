@@ -114,7 +114,16 @@ mod tests {
         frame.name = "extra".to_owned();
         new.writes.push(frame);
         new.writes[1].effect = sawbones_instrument::ConfigEffect::InstrumentOnly;
-        new.commands.push("ethtool -S eth0".to_owned());
+        new.commands.push(sawbones_driver_protocol::CommandDecl {
+            name: "stats".to_owned(),
+            program: "ethtool".to_owned(),
+            argv: vec!["-S".to_owned(), "eth0".to_owned()],
+            slots: Vec::new(),
+            fixed: Vec::new(),
+            effect: sawbones_driver_protocol::CommandEffect::Query,
+            max_stdout_bytes: 1024,
+            deadline_ms: 1000,
+        });
         new.links.push(sawbones_driver_protocol::LinkKind::Command);
         let w = widening(&old, &new);
         assert_eq!(w.writes_added, ["extra"]);
@@ -123,7 +132,7 @@ mod tests {
         assert_eq!(w.links_added, ["command"]);
         let text = w.words().join("; ");
         assert!(
-            text.contains("extra") && !text.contains("ethtool"),
+            text.contains("extra") && !text.contains("ethtool") && !text.contains("eth0"),
             "{text}"
         );
     }

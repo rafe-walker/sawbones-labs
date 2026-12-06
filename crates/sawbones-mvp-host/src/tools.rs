@@ -5116,18 +5116,18 @@ fn joint_typed(vocab: &Vocab, j: &crate::host::Joint) -> Sterile {
         (
             "outcome",
             w(match r.outcome {
-                sawbones_pinecil::JointOutcome::Recovered => "recovered",
-                sawbones_pinecil::JointOutcome::NotRecovered => "not_recovered",
+                sawbones_joint::JointOutcome::Recovered => "recovered",
+                sawbones_joint::JointOutcome::NotRecovered => "not_recovered",
             }),
         ),
         ("recovery_ms", r.recovery_ms.map_or_else(Sterile::null, n)),
         (
             "peak_power",
             obj(vec![
-                ("v", dec_of(&sawbones_pinecil::x10_text(r.peak_watts_x10))),
+                ("v", dec_of(&sawbones_joint::x10_text(r.peak_watts_x10))),
                 (
                     "rounded",
-                    Sterile::flag(rounded_of(&sawbones_pinecil::x10_text(r.peak_watts_x10))),
+                    Sterile::flag(rounded_of(&sawbones_joint::x10_text(r.peak_watts_x10))),
                 ),
                 ("u", w("W")),
             ]),
@@ -5192,15 +5192,15 @@ fn joints(bench: &mut Bench, arguments: Value) -> Envelope {
             r.min_tip_c,
             r.min_tip_at.to_rfc3339(),
             match (r.outcome, r.recovery_ms) {
-                (sawbones_pinecil::JointOutcome::Recovered, Some(ms)) => {
+                (sawbones_joint::JointOutcome::Recovered, Some(ms)) => {
                     format!("recovered {ms} ms after the lowest point")
                 }
-                (sawbones_pinecil::JointOutcome::Recovered, None) => "recovered".to_owned(),
-                (sawbones_pinecil::JointOutcome::NotRecovered, _) => {
+                (sawbones_joint::JointOutcome::Recovered, None) => "recovered".to_owned(),
+                (sawbones_joint::JointOutcome::NotRecovered, _) => {
                     "NOT recovered within the time limit".to_owned()
                 }
             },
-            sawbones_pinecil::x10_text(r.peak_watts_x10),
+            sawbones_joint::x10_text(r.peak_watts_x10),
         ));
         typed.push(joint_typed(vocab, j));
     }

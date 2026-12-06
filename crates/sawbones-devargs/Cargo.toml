@@ -1,0 +1,14 @@
+[package]
+name = "sawbones-devargs"
+description = "PROVISIONAL validated device names the daemon needs to read its configuration and to build fixed command lines for a driver program (#534): a Bluetooth device address and adapter name today. Split out of the instrument reader crates so the daemon links the validation and not the readers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true

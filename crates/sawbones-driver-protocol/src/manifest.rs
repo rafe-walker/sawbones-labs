@@ -217,6 +217,14 @@ pub enum Slot {
         /// Highest value.
         max: i64,
     },
+    /// Exactly `digits` lower-case hexadecimal digits (the `0011` of a
+    /// BlueZ `char0011` object name).
+    Hex {
+        /// The slot's name.
+        name: String,
+        /// How many digits, 1 to 8.
+        digits: u8,
+    },
 }
 
 /// One frame the driver may ask the daemon to write on a serial link.
@@ -235,6 +243,178 @@ pub struct WriteDecl {
     pub effect: ConfigEffect,
     /// The setting this frame implements, if any.
     pub setting: Option<String>,
+}
+
+/// Most command lines a manifest may declare.
+pub const MAX_COMMANDS: usize = 16;
+
+/// Longest deadline a command may declare, in milliseconds.
+pub const COMMAND_DEADLINE_MAX_MS: u32 = 60_000;
+
+/// What a command line does, as the driver claims it. The daemon's safety
+/// table for the family can only raise it, never lower it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandEffect {
+    /// Reads and changes nothing, on the instrument or on the host.
+    Query,
+    /// Opens or keeps the daemon's link to the one configured device (a
+    /// Bluetooth connection) and changes nothing on the device. Allowed
+    /// outside an `invoke`, only where the family's table lists it.
+    Link,
+    /// Changes something (a D-Bus `WriteValue` or `Set`). Treated as a write:
+    /// it must belong to a running `invoke` and pass the family's table.
+    Change,
+}
+
+/// One command line the driver may ask the daemon to run on a `command`
+/// link. The daemon builds the argument vector itself from the fixed words
+/// and the typed values, runs the program it holds the path of (the driver
+/// never names a path), with no shell, an empty environment and the limits
+/// below. A driver names the command and gives one value per slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandDecl {
+    /// The command's name, matching [`valid_name`].
+    pub name: String,
+    /// The program, by name (`busctl`, `ethtool`), matching [`valid_name`].
+    /// The daemon's link says which executable that is.
+    pub program: String,
+    /// The argument vector, one entry per argument: printable ASCII, no `;`,
+    /// with `{slot}` placeholders for the typed slots and `{fixed}`
+    /// placeholders for values the daemon holds (listed in `fixed`).
+    pub argv: Vec<String>,
+    /// The typed slots, each used once in `argv`, in order.
+    pub slots: Vec<Slot>,
+    /// Names of values the daemon's link supplies (an object path, an
+    /// interface name), used in `argv` as `{name}`. The driver cannot change
+    /// them.
+    #[serde(default)]
+    pub fixed: Vec<String>,
+    /// The effect class the driver claims.
+    pub effect: CommandEffect,
+    /// Most bytes of standard output kept, 1 to
+    /// [`crate::message::COMMAND_STDOUT_MAX`]. The process is killed past it.
+    pub max_stdout_bytes: u32,
+    /// Wall-clock deadline in milliseconds, 100 to
+    /// [`COMMAND_DEADLINE_MAX_MS`]. The process is killed past it.
+    pub deadline_ms: u32,
+}
+
+impl CommandDecl {
+    fn arg_parts(&self) -> Result<Vec<Vec<Part>>, String> {
+        let mut all = Vec::with_capacity(self.argv.len());
+        let mut slot_names = Vec::new();
+        let mut fixed_used = Vec::new();
+        for arg in &self.argv {
+            let parts = split_template(arg)?;
+            for p in &parts {
+                if let Part::Slot(n) = p {
+                    if self.slots.iter().any(|s| s.name() == n) {
+                        slot_names.push(n.clone());
+                    } else if self.fixed.iter().any(|f| f == n) {
+                        fixed_used.push(n.clone());
+                    } else {
+                        return Err(format!("placeholder {n} is neither a slot nor fixed"));
+                    }
+                }
+            }
+            all.push(parts);
+        }
+        let declared: Vec<String> = self.slots.iter().map(|s| s.name().to_owned()).collect();
+        if slot_names != declared {
+            return Err("slots are not the argv placeholders, in order, once each".into());
+        }
+        if !self.fixed.iter().all(|f| fixed_used.contains(f)) {
+            return Err("a fixed name is not used in argv".into());
+        }
+        Ok(all)
+    }
+
+    fn validate(&self) -> Result<(), ManifestError> {
+        if !valid_name(&self.name) || !valid_name(&self.program) {
+            return rule("command name or program is not [a-z0-9_.]{1,32}");
+        }
+        if self.argv.is_empty() || self.argv.len() > 24 {
+            return rule("command argv must hold 1 to 24 entries");
+        }
+        if let Err(e) = self.arg_parts() {
+            return rule(format!("command {} has a bad argv: {e}", self.name));
+        }
+        check_slots(&self.slots)?;
+        unique(self.fixed.iter().map(String::as_str), "fixed name")?;
+        if !self.fixed.iter().all(|f| valid_name(f))
+            || self
+                .fixed
+                .iter()
+                .any(|f| self.slots.iter().any(|s| s.name() == f))
+        {
+            return rule("command fixed names are not [a-z0-9_.]{1,32} or repeat a slot name");
+        }
+        if self.max_stdout_bytes == 0
+            || self.max_stdout_bytes as usize > crate::message::COMMAND_STDOUT_MAX
+        {
+            return rule("command max_stdout_bytes is out of range");
+        }
+        if !(100..=COMMAND_DEADLINE_MAX_MS).contains(&self.deadline_ms) {
+            return rule("command deadline_ms is out of range");
+        }
+        Ok(())
+    }
+
+    /// The argument vector for `args` (one value per slot) and the link's
+    /// `fixed` values. Refuses a value a slot does not accept, a missing or
+    /// unexpected count, a fixed name the link does not supply, and any
+    /// result that is empty, outside printable ASCII or holds `;`.
+    ///
+    /// # Errors
+    ///
+    /// Why it was refused, in the daemon's words.
+    pub fn render(
+        &self,
+        args: &[String],
+        fixed: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Vec<String>, String> {
+        let parts = self.arg_parts()?;
+        if args.len() != self.slots.len() {
+            return Err(format!(
+                "command {} takes {} values, got {}",
+                self.name,
+                self.slots.len(),
+                args.len()
+            ));
+        }
+        let mut next = 0;
+        let mut out = Vec::with_capacity(parts.len());
+        for arg in &parts {
+            let mut text = String::new();
+            for part in arg {
+                match part {
+                    Part::Lit(l) => text.push_str(l),
+                    Part::Slot(n) if self.fixed.iter().any(|f| f == n) => {
+                        let value = fixed
+                            .get(n)
+                            .ok_or_else(|| format!("the link supplies no value for {n}"))?;
+                        text.push_str(value);
+                    }
+                    Part::Slot(_) => {
+                        let slot = &self.slots[next];
+                        let value = &args[next];
+                        if !slot.accepts(value) {
+                            return Err(format!("value for slot {} is not accepted", slot.name()));
+                        }
+                        text.push_str(value);
+                        next += 1;
+                    }
+                }
+            }
+            if text.is_empty() || !printable(&text) || text.contains(';') {
+                return Err("argument is empty, not plain printable ASCII, or holds ';'".into());
+            }
+            out.push(text);
+        }
+        Ok(out)
+    }
 }
 
 /// One symptom, written for an agent.
@@ -271,9 +451,9 @@ pub struct Manifest {
     /// Sysfs attribute names it may ask for.
     #[serde(default)]
     pub sysfs: Vec<String>,
-    /// Command lines it may ask for.
+    /// Command lines it may ask for on a `command` link.
     #[serde(default)]
-    pub commands: Vec<String>,
+    pub commands: Vec<CommandDecl>,
     /// Symptoms and checks, for an agent.
     #[serde(default)]
     pub failure_modes: Vec<FailureMode>,
@@ -321,9 +501,19 @@ fn split_template(t: &str) -> Result<Vec<Part>, String> {
     }
     let mut parts = Vec::new();
     let mut lit = String::new();
-    let mut chars = t.chars();
+    let chars = t.chars();
+    let mut chars = chars.peekable();
     while let Some(c) = chars.next() {
         match c {
+            // `{{` and `}}` are a literal brace (a D-Bus signature `a{sv}`).
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                lit.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                lit.push('}');
+            }
             '{' => {
                 let mut name = String::new();
                 loop {
@@ -359,13 +549,19 @@ impl Slot {
     /// The slot's name.
     pub fn name(&self) -> &str {
         match self {
-            Slot::Word { name, .. } | Slot::Int { name, .. } => name,
+            Slot::Word { name, .. } | Slot::Int { name, .. } | Slot::Hex { name, .. } => name,
         }
     }
 
     fn accepts(&self, value: &str) -> bool {
         match self {
             Slot::Word { values, .. } => word_ok(value) && values.iter().any(|v| v == value),
+            Slot::Hex { digits, .. } => {
+                value.len() == usize::from(*digits)
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }
             Slot::Int { min, max, .. } => {
                 // Plain decimal digits only: one spelling per number.
                 let digits = value.strip_prefix('-').unwrap_or(value);
@@ -460,6 +656,7 @@ impl WriteDecl {
                             .filter(|v| rest.starts_with(v.as_str()))
                             .max_by_key(|v| v.len())?
                             .clone(),
+                        Slot::Hex { digits, .. } => rest.get(..usize::from(*digits))?.to_owned(),
                         Slot::Int { .. } => {
                             let n = rest
                                 .char_indices()
@@ -576,36 +773,24 @@ impl Manifest {
                     w.name
                 ));
             }
-            for s in &w.slots {
-                if !valid_name(s.name()) {
-                    return rule("slot name is not [a-z0-9_.]{1,32}");
-                }
-                match s {
-                    Slot::Word { values, .. } => {
-                        if values.is_empty()
-                            || values.len() > 64
-                            || !values.iter().all(|v| word_ok(v))
-                        {
-                            return rule("word slot values are empty or not plain words");
-                        }
-                    }
-                    Slot::Int { min, max, .. } => {
-                        if min > max {
-                            return rule("int slot has min above max");
-                        }
-                    }
-                }
-            }
+            check_slots(&w.slots)?;
             if let Some(setting) = &w.setting {
                 if !self.settings.iter().any(|s| &s.name == setting) {
                     return rule("write frame names a setting that is not declared");
                 }
             }
         }
-        for t in self.sysfs.iter().chain(&self.commands) {
+        for t in &self.sysfs {
             if t.is_empty() || t.len() > 128 || !printable(t) {
-                return rule("sysfs or command entry is empty, long or not printable ASCII");
+                return rule("sysfs entry is empty, long or not printable ASCII");
             }
+        }
+        if self.commands.len() > MAX_COMMANDS {
+            return rule("too many command lines");
+        }
+        unique(self.commands.iter().map(|c| c.name.as_str()), "command")?;
+        for c in &self.commands {
+            c.validate()?;
         }
         // A sysfs entry is one attribute file name in the configured
         // directory, never a path: the daemon would refuse a path anyway, but
@@ -650,6 +835,32 @@ impl Manifest {
     }
 }
 
+fn check_slots(slots: &[Slot]) -> Result<(), ManifestError> {
+    for s in slots {
+        if !valid_name(s.name()) {
+            return rule("slot name is not [a-z0-9_.]{1,32}");
+        }
+        match s {
+            Slot::Word { values, .. } => {
+                if values.is_empty() || values.len() > 64 || !values.iter().all(|v| word_ok(v)) {
+                    return rule("word slot values are empty or not plain words");
+                }
+            }
+            Slot::Int { min, max, .. } => {
+                if min > max {
+                    return rule("int slot has min above max");
+                }
+            }
+            Slot::Hex { digits, .. } => {
+                if !(1..=8).contains(digits) {
+                    return rule("hex slot takes 1 to 8 digits");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn unique<'a>(names: impl Iterator<Item = &'a str>, what: &str) -> Result<(), ManifestError> {
     let mut seen = std::collections::BTreeSet::new();
     for n in names {
@@ -663,6 +874,7 @@ fn unique<'a>(names: impl Iterator<Item = &'a str>, what: &str) -> Result<(), Ma
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     const SAMPLE: &str = r#"{
       "schema": 1,
@@ -829,5 +1041,80 @@ mod tests {
         assert!(Manifest::parse(bad.as_bytes()).is_err());
         let bad = SAMPLE.replace("RANGE {n}", "RANGE {m}");
         assert!(Manifest::parse(bad.as_bytes()).is_err());
+    }
+
+    fn decl(json: &str) -> CommandDecl {
+        serde_json::from_str(json).unwrap()
+    }
+
+    const READ_VALUE: &str = r#"{"name":"read_value","program":"busctl",
+        "argv":["--system","--timeout={timeout}","call","org.bluez","{device}/service{svc}/char{chr}","org.bluez.GattCharacteristic1","ReadValue","a{{sv}}","0"],
+        "slots":[{"kind":"int","name":"timeout","min":1,"max":10},{"kind":"hex","name":"svc","digits":4},{"kind":"hex","name":"chr","digits":4}],
+        "fixed":["device"],"effect":"query","max_stdout_bytes":16384,"deadline_ms":5000}"#;
+
+    /// #534 step 7: the daemon builds the argument vector, one value per
+    /// slot, with the object path made from the link's fixed part and typed
+    /// hex slots, so a driver cannot name any other path.
+    #[test]
+    fn a_command_builds_its_argv_from_typed_slots_and_the_links_fixed_values() {
+        let ok = decl(READ_VALUE);
+        let fixed = BTreeMap::from([(
+            "device".to_owned(),
+            "/org/bluez/hci0/dev_00_00_5E_00_53_01".to_owned(),
+        )]);
+        let args = ["3".to_owned(), "0010".to_owned(), "0011".to_owned()];
+        let argv = ok.render(&args, &fixed).unwrap();
+        assert_eq!(argv[1], "--timeout=3");
+        assert_eq!(
+            argv[4],
+            "/org/bluez/hci0/dev_00_00_5E_00_53_01/service0010/char0011"
+        );
+        // `{{` and `}}` are a literal brace: a D-Bus signature.
+        assert_eq!(argv[7], "a{sv}");
+        for bad in [
+            ["3", "0010", "001"],
+            ["3", "0010", "00110"],
+            ["3", "0010", "00G1"],
+            ["3", "0010", "../.."],
+            ["3", "0010", "0011/x"],
+            ["3", "0010", "00 1"],
+            ["11", "0010", "0011"],
+            ["0", "0010", "0011"],
+            ["03", "0010", "0011"],
+        ] {
+            let args = bad.map(str::to_owned);
+            assert!(ok.render(&args, &fixed).is_err(), "{bad:?}");
+        }
+        assert!(ok.render(&args[..2], &fixed).is_err());
+        assert!(ok.render(&args, &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn a_manifest_with_a_bad_command_is_not_admitted() {
+        let good = READ_VALUE.to_owned();
+        let with = |command: &str| {
+            SAMPLE.replace(
+                "\"writes\": [",
+                &format!("\"commands\": [{command}], \"writes\": ["),
+            )
+        };
+        assert!(Manifest::parse(with(&good).as_bytes()).is_ok());
+        for bad in [
+            good.replace("\"program\":\"busctl\"", "\"program\":\"/usr/bin/busctl\""),
+            good.replace("\"deadline_ms\":5000", "\"deadline_ms\":60001"),
+            good.replace("\"deadline_ms\":5000", "\"deadline_ms\":99"),
+            good.replace("\"max_stdout_bytes\":16384", "\"max_stdout_bytes\":0"),
+            good.replace("\"max_stdout_bytes\":16384", "\"max_stdout_bytes\":24577"),
+            good.replace("\"fixed\":[\"device\"]", "\"fixed\":[]"),
+            good.replace("\"fixed\":[\"device\"]", "\"fixed\":[\"device\",\"extra\"]"),
+            good.replace("\"digits\":4", "\"digits\":9"),
+            good.replace("\"--system\"", "\"--sys;tem\""),
+            good.replace("\"ReadValue\"", "\"{nope}\""),
+        ] {
+            assert!(Manifest::parse(with(&bad).as_bytes()).is_err(), "{bad}");
+        }
+        // An unknown field is refused, as everywhere in the manifest.
+        let extra = good.replace("\"effect\"", "\"shell\":\"yes\",\"effect\"");
+        assert!(Manifest::parse(with(&extra).as_bytes()).is_err());
     }
 }

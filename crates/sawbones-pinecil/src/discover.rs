@@ -20,10 +20,10 @@ use sawbones_instrument::InstrumentError;
 use sawbones_reading::WorldText;
 use serde_json::Value;
 
-use crate::address::{AdapterName, BluetoothAddress};
 use crate::busctl::{execute, managed_objects, Phase};
 use crate::runner::{BusCommand, CommandRunner};
 use crate::SERVICE_BULK;
+use sawbones_devargs::{AdapterName, BluetoothAddress};
 
 /// The name prefix a Pinecil advertises (`Pinecil-XXXXXXX`).
 pub const PINECIL_NAME_PREFIX: &str = "Pinecil";

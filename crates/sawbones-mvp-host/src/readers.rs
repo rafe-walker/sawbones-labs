@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use sawbones_brain::{BrainHealth, BrainRoots};
 use sawbones_capture::LineSettings;
+use sawbones_devargs::{AdapterName, BluetoothAddress};
 use sawbones_instrument::sysfs::{find_by_name, SysfsDir};
 use sawbones_instrument::{vocab, Clock, ConfigEffect, InstrumentError, Link, ListenLink};
 #[cfg(feature = "in-process-radar")]
@@ -28,7 +29,8 @@ use sawbones_netcheck::{
     CommandLine, CommandRunner, Interface, NetCheck, ProcessRunner as NetRunner, Program, RunError,
     RunLimits, RunOutput,
 };
-use sawbones_pinecil::{BulkData, BusctlGatt, GattSource, Pinecil, ProcessRunner};
+#[cfg(feature = "in-process-iron")]
+use sawbones_pinecil::{BusctlGatt, GattSource, Pinecil, ProcessRunner};
 #[cfg(feature = "in-process-sensors")]
 use sawbones_powerz::Km003c;
 use sawbones_reading::Observation;
@@ -39,18 +41,16 @@ use sawbones_sysfs_sensors::{Dht22, Ds18b20, KionixAccel, Sht45};
 use sawbones_xdm1241::{ChannelStatus, Function, Settings, Xdm1241};
 
 use sawbones_driver_host::{
-    widening, Admission, AdmittedDriver, DenyAllWrites, HostLink, LinkSet, RemoteConfig,
-    RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec, SubscribeSpec, SwapError, SwapTo,
-    SysfsLink, Widening, WriteCheck,
+    widening, Admission, AdmittedDriver, CommandLink, CommandTable, DenyAllWrites, HostLink,
+    LinkSet, ProcessExec, RemoteConfig, RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec,
+    SubscribeSpec, SwapError, SwapTo, SysfsLink, Widening, WriteCheck,
 };
 use sawbones_instrument::InstrumentKind;
 
 #[cfg(feature = "in-process-meter")]
 use crate::config::TempUnit;
 use crate::config::{DriverEntry, Endpoint, InstrumentConfig, Kind};
-use crate::host::{
-    Attacher, Driver, DriverRun, IronReader, MeterReader, Opener, SensorReader, SwapFailure,
-};
+use crate::host::{Attacher, Driver, DriverRun, MeterReader, Opener, SensorReader, SwapFailure};
 use crate::taps::{self, driver::DriverTap, driver::TapCapture, TapSettings};
 
 /// The power meter's bus voltage channel (`<id>/vbus`). The host's energy
@@ -70,16 +70,16 @@ pub const SENSORS_LINK: &str = "device";
 pub const RADAR_LINK: &str = "port";
 /// The name of the listen-only serial link the tap driver is given.
 pub const TAP_LINK: &str = "port";
+/// The name of the `command` link the iron's driver is given.
+pub const IRON_LINK: &str = "bluez";
+/// Where `busctl` is, on Debian and Raspberry Pi OS (to verify on the unit
+/// computer). The daemon's command link holds the path; a driver never names
+/// one.
+pub const BUSCTL_PATH: &str = "/usr/bin/busctl";
 /// The unit of volts.
 pub const UNIT_VOLT: &str = vocab::unit::VOLT;
 /// The unit of amps.
 pub const UNIT_AMP: &str = vocab::unit::AMPERE;
-
-impl<G: GattSource> IronReader for Pinecil<G> {
-    fn poll_bulk(&mut self) -> Result<(BulkData, Vec<Observation>), InstrumentError> {
-        Pinecil::poll_bulk(self)
-    }
-}
 
 /// The one directory under `class_dir` whose driver `name` is `name`.
 ///
@@ -240,10 +240,11 @@ pub fn admit_meter_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
 }
 
 /// Admits the driver `entry` names for an instrument of kind `kind`, as
-/// [`admit_meter_driver`] does. The meter's driver gets the SCPI safety table;
-/// every other kind has no table, and **a family with no table gets no writes
-/// at all** (`docs/driver-contract.md`, 3.2), which is right for the
-/// read-only sensors.
+/// [`admit_meter_driver`] does. The meter's driver gets the SCPI safety table
+/// and the iron's the BlueZ command table (reads and one connect, never a
+/// write); every other kind has no table, and **a family with no table gets
+/// no writes and runs no commands at all** (`docs/driver-contract.md`, 3.2),
+/// which is right for the read-only sensors.
 ///
 /// # Errors
 ///
@@ -258,10 +259,14 @@ pub fn admit_driver(entry: &DriverEntry, kind: Kind) -> Result<SwapTo, String> {
         manifest_sha256: entry.manifest_sha256.clone(),
     })
     .map_err(|e| format!("driver not admitted: {e}"))?;
-    let write_check: Box<dyn WriteCheck> = if kind == Kind::Xdm1241 {
-        Box::new(ScpiMeterTable::builtin().map_err(|e| format!("driver safety table: {e}"))?)
-    } else {
-        Box::new(DenyAllWrites)
+    let write_check: Box<dyn WriteCheck> = match kind {
+        Kind::Xdm1241 => {
+            Box::new(ScpiMeterTable::builtin().map_err(|e| format!("driver safety table: {e}"))?)
+        }
+        Kind::Pinecil => {
+            Box::new(CommandTable::bluez_gatt().map_err(|e| format!("driver safety table: {e}"))?)
+        }
+        _ => Box::new(DenyAllWrites),
     };
     Ok(SwapTo {
         driver: Arc::new(admitted),
@@ -490,6 +495,72 @@ pub fn radar<L: ListenLink + 'static>(
         link,
         Arc::clone(clock),
     )?)))
+}
+
+/// The iron as a driver program: the daemon holds the `command` link, whose
+/// one program is `busctl` and whose one fixed value is the iron's D-Bus
+/// object path (built here from the configured address, so the driver can
+/// reach no other device), and runs the three calls the driver asks for
+/// through the BlueZ safety table. The program is admitted by hash and started
+/// by the spawner as its own user. It only reads: the table refuses every
+/// write, set, pairing and scan.
+///
+/// The driver is given the address as an operator setting, because it has to
+/// find the iron in BlueZ's object list; it is never put in its identity,
+/// provenance or an error.
+///
+/// # Errors
+///
+/// The driver is not admitted (a file is missing or does not hash to the
+/// signed value), or the id is refused.
+pub fn driver_iron(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    adapter: &AdapterName,
+    address: &BluetoothAddress,
+) -> Result<Driver, InstrumentError> {
+    driver_iron_with(config, entry, adapter, address, ProcessExec, BUSCTL_PATH)
+}
+
+/// [`driver_iron`] with the runner and the path of `busctl` given, for the
+/// tests and the simulated world, which run no real program.
+///
+/// # Errors
+///
+/// As [`driver_iron`].
+pub fn driver_iron_with(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    adapter: &AdapterName,
+    address: &BluetoothAddress,
+    exec: impl sawbones_driver_host::CommandExec + 'static,
+    busctl: &str,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let link = CommandLink::new(exec)
+        .program("busctl", busctl)
+        .fixed("device", adapter.device_path(address));
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::IronTelemetry,
+        to.driver,
+        to.spawn,
+        LinkSet::new().with(IRON_LINK, HostLink::Command(link)),
+    );
+    // The first read connects to the iron, which can take most of a minute.
+    remote.limits.startup_deadline = Duration::from_secs(90);
+    remote.limits.request_deadline = Duration::from_secs(90);
+    remote.write_check = to.write_check;
+    remote
+        .settings
+        .insert("endpoint".to_owned(), config.label.as_str().to_owned());
+    remote
+        .settings
+        .insert("address".to_owned(), address.to_string());
+    remote
+        .settings
+        .insert("adapter".to_owned(), adapter.as_str().to_owned());
+    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
 }
 
 /// The settings of a tap entry, or `None` for any other endpoint.
@@ -737,18 +808,21 @@ pub fn netcheck<R: CommandRunner + 'static>(
     })))
 }
 
-/// The Pinecil's reader over a Bluetooth `gatt` source. The endpoint is the
-/// label; the address, if any, lives only inside `gatt`.
+/// The Pinecil's in-process reader over a Bluetooth `gatt` source. The endpoint
+/// is the label; the address, if any, lives only inside `gatt`. Built only
+/// with the `in-process-iron` feature (the simulated world and the tests); the
+/// Pi build runs the iron as a driver.
 ///
 /// # Errors
 ///
 /// The reader's refusal of the id or the label.
+#[cfg(feature = "in-process-iron")]
 pub fn iron<G: GattSource + 'static>(
     config: &InstrumentConfig,
     gatt: G,
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
-    Ok(Driver::Iron(Box::new(Pinecil::new(
+    Ok(Driver::Plain(Box::new(Pinecil::new(
         config.id.clone(),
         config.label.as_str(),
         gatt,
@@ -918,11 +992,25 @@ fn open(
                 ))
             }
         }
-        (Kind::Pinecil, Endpoint::Bluetooth { adapter, address }) => iron(
-            config,
-            BusctlGatt::new(ProcessRunner::debian(), adapter.clone(), *address),
-            clock,
-        ),
+        (Kind::Pinecil, Endpoint::Bluetooth { adapter, address }) => {
+            if let Some(entry) = &config.driver {
+                return driver_iron(config, entry, adapter, address);
+            }
+            #[cfg(feature = "in-process-iron")]
+            {
+                iron(
+                    config,
+                    BusctlGatt::new(ProcessRunner::debian(), adapter.clone(), *address),
+                    clock,
+                )
+            }
+            #[cfg(not(feature = "in-process-iron"))]
+            {
+                Err(InstrumentError::Unsupported(
+                    "the iron runs as a driver: add the driver_* keys to the instrument",
+                ))
+            }
+        }
         (Kind::Pinecil, _) => Err(InstrumentError::Unsupported("not a Bluetooth endpoint")),
         _ => sysfs_reader(config, clock),
     }

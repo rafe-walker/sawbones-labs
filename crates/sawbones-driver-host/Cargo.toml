@@ -13,7 +13,7 @@ workspace = true
 [features]
 # The sim driver binary used by the tests. The daemon builds this crate with
 # default-features = false.
-default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests", "radar-tests", "tap-tests"]
+default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests", "radar-tests", "tap-tests", "iron-tests"]
 sim-driver = ["dep:sawbones-driver-sdk"]
 # Starting a driver as a plain child of the daemon's own user (no root
 # spawner, no separate user, no cgroup). For CI, tests and the sim only: the
@@ -42,6 +42,11 @@ radar-tests = ["sim-driver", "dep:saw-driver-ld2410"]
 # the real driver code under this supervisor, behind the daemon's capturing
 # link, and check the capture file the daemon writes from the raw bytes.
 tap-tests = ["sim-driver", "dep:saw-driver-serial-tap"]
+
+# The same for the Pinecil V2 driver (#534 step 7): its tests run the real
+# driver code under this supervisor, over the daemon's `command` link with a
+# scripted `busctl`, and the daemon's host loop on top for the joint watch.
+iron-tests = ["sim-driver", "dep:saw-driver-pinecil"]
 
 [[bin]]
 name = "saw-driver-launch"
@@ -75,6 +80,16 @@ required-features = ["radar-tests"]
 name = "serial-tap-under-test"
 path = "src/bin/serial-tap-under-test.rs"
 required-features = ["tap-tests"]
+
+[[bin]]
+name = "pinecil-under-test"
+path = "src/bin/pinecil-under-test.rs"
+required-features = ["iron-tests"]
+
+[[test]]
+name = "pinecil"
+path = "tests/pinecil.rs"
+required-features = ["iron-tests"]
 
 [[test]]
 name = "serial_tap"
@@ -122,6 +137,7 @@ sawbones-xdm1241 = { path = "../sawbones-xdm1241", optional = true }
 saw-driver-sysfs-sensors = { path = "../saw-driver-sysfs-sensors", optional = true }
 saw-driver-ld2410 = { path = "../saw-driver-ld2410", optional = true }
 saw-driver-serial-tap = { path = "../saw-driver-serial-tap", optional = true }
+saw-driver-pinecil = { path = "../saw-driver-pinecil", optional = true }
 
 # Sealed executable copy and the stage-1 sandbox (Linux only); the same safe
 # crates the plugin host and the serial crates already use.

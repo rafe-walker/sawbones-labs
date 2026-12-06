@@ -1339,6 +1339,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "saw-driver-pinecil"
+version = "0.0.0"
+dependencies = [
+ "sawbones-devargs",
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-pinecil",
+ "sawbones-reading",
+]
+
+[[package]]
 name = "saw-driver-serial-tap"
 version = "0.0.0"
 dependencies = [
@@ -1408,6 +1419,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sawbones-devargs"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "sawbones-driver-host"
 version = "0.0.0"
 dependencies = [
@@ -1415,6 +1433,7 @@ dependencies = [
  "rustix",
  "saw-driver-ld2410",
  "saw-driver-owon-xdm",
+ "saw-driver-pinecil",
  "saw-driver-serial-tap",
  "saw-driver-sysfs-sensors",
  "sawbones-capture",
@@ -1507,6 +1526,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sawbones-joint"
+version = "0.0.0"
+dependencies = [
+ "sawbones-reading",
+ "thiserror",
+]
+
+[[package]]
 name = "sawbones-ld2410"
 version = "0.0.0"
 dependencies = [
@@ -1559,10 +1586,12 @@ dependencies = [
  "rustix",
  "sawbones-brain",
  "sawbones-capture",
+ "sawbones-devargs",
  "sawbones-driver-host",
  "sawbones-driver-protocol",
  "sawbones-export",
  "sawbones-instrument",
+ "sawbones-joint",
  "sawbones-ld2410",
  "sawbones-mcp",
  "sawbones-mvp-host",
@@ -1609,7 +1638,9 @@ dependencies = [
 name = "sawbones-pinecil"
 version = "0.0.0"
 dependencies = [
+ "sawbones-devargs",
  "sawbones-instrument",
+ "sawbones-joint",
  "sawbones-reading",
  "serde_json",
  "thiserror",

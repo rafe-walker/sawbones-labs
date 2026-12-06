@@ -125,26 +125,20 @@
 
 #![forbid(unsafe_code)]
 
-mod address;
 mod bulk;
 mod busctl;
 mod discover;
 mod gatt;
-mod joint;
 mod pinecil;
 mod runner;
 mod uuid;
 
-pub use address::{AdapterName, AddressError, BluetoothAddress};
 pub use bulk::{parse_bulk, x10_text, BulkData, DecodeError, OperatingMode, PowerSource, BULK_LEN};
 pub use busctl::{BusctlConfig, BusctlGatt, MAX_VALUE_BYTES};
 pub use discover::{
     list_known_devices, list_known_pinecils, KnownDevice, MAX_LISTED_DEVICES, PINECIL_NAME_PREFIX,
 };
 pub use gatt::{GattSource, ScriptedGatt};
-pub use joint::{
-    JointOutcome, JointReport, JointSample, JointThresholds, JointWatch, ThresholdError, WatchError,
-};
 pub use pinecil::{
     Pinecil, BUILD_MAX_BYTES, CHANNELS as POLL_CHANNELS, DEFAULT_RECEIVE_UNCERTAINTY_NS,
     MODEL_LABEL,
@@ -152,6 +146,10 @@ pub use pinecil::{
 pub use runner::{
     BusCommand, BusMethod, CommandRunner, Exit, PathNotAbsolute, ProcessRunner, RunError,
     RunLimits, RunOutput, ScriptedRunner,
+};
+pub use sawbones_devargs::{AdapterName, AddressError, BluetoothAddress};
+pub use sawbones_joint::{
+    JointOutcome, JointReport, JointSample, JointThresholds, JointWatch, ThresholdError, WatchError,
 };
 pub use uuid::{
     Uuid128, UuidParseError, CHAR_BUILD, CHAR_BULK_LIVE_DATA, CHAR_DEVICE_ID, CHAR_DEVICE_SERIAL,
