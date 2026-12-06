@@ -278,7 +278,7 @@ fn regression_534_generic_open_a_command_link_needs_a_command_table() {
 
 #[test]
 fn regression_534_generic_open_canonical_text_of_the_generic_keys_is_pinned() {
-    let text = "[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\nsysfs = \"/sys/bus/x/devices/1\"\nport = \"/dev/ttyUSB3\"\nline = \"9600-8N1\"\ndriver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
+    let text = "[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\nsysfs = \"/sys/bus/x/devices/1\"\nport = \"/dev/ttyUSB3\"\nline = \"9600-8N1\"\ndriver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
     let c = config::parse(text).unwrap();
     assert_eq!(
         c.instruments[0].endpoint,
@@ -330,7 +330,7 @@ fn regression_534_generic_open_canonical_text_of_the_generic_keys_is_pinned() {
 #[test]
 fn regression_534_generic_open_only_the_generic_keys_are_accepted() {
     let base = "[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\n";
-    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
+    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
     // A line without a port, and a bad path or line, are refused.
     for (extra, want) in [
         ("line = \"9600-8N1\"\n", "goes with 'port'"),

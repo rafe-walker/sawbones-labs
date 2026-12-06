@@ -612,7 +612,13 @@ pub fn generic_plan(manifest: &Manifest, endpoint: &Endpoint) -> Result<GenericP
     };
     let sysfs = if has(LinkKind::Sysfs) {
         match sysfs {
-            Some(dir) if dir.starts_with("/sys/") => Some(dir.clone()),
+            Some(dir)
+                if dir
+                    .to_str()
+                    .is_some_and(|d| d.len() > 5 && d.starts_with("/sys/")) =>
+            {
+                Some(dir.clone())
+            }
             Some(_) => return Err("the 'sysfs' directory must be under /sys/".into()),
             None => {
                 return Err(
