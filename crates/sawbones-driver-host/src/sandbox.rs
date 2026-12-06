@@ -194,6 +194,10 @@ mod linux {
         if process::getppid().is_none_or(|p| p.is_init()) {
             return Err(SandboxError("the daemon is gone".into()));
         }
+        // List the open descriptors while /proc/self/fd is still ours: once
+        // the process is not dumpable, /proc/self/* belongs to root, and a
+        // driver user cannot list it.
+        let leaked = extra_descriptors()?;
         process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
             .map_err(|e| err("dumpable", e))?;
         let no_core = Rlimit {
@@ -213,7 +217,6 @@ mod linux {
                 return Err(err("RLIMIT_CORE", e));
             }
         }
-        let leaked = extra_descriptors()?;
         // apply_filter sets no_new_privs first.
         seccompiler::apply_filter(&clone3_program()?).map_err(|e| err("seccomp install", e))?;
         seccompiler::apply_filter(&deny_list_program()?).map_err(|e| err("seccomp install", e))?;
