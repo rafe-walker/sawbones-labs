@@ -147,16 +147,16 @@ pub struct Reply {
 /// simulated modes), which plans but never writes ([`WriteJournal::writes_on`]).
 pub enum WriteJournal {
     /// The daemon's journal, in the state directory.
-    File(FileJournal),
+    File(Box<FileJournal>),
     /// No journal on this connection: plans only, every commit is refused.
-    Memory(MemoryJournal),
+    Memory(Box<MemoryJournal>),
 }
 
 impl WriteJournal {
     /// A journal that plans and writes nothing.
     #[must_use]
     pub fn none() -> Self {
-        WriteJournal::Memory(MemoryJournal::ordered())
+        WriteJournal::Memory(Box::new(MemoryJournal::ordered()))
     }
 
     /// Whether commits may write: a file journal that has not failed a write.
@@ -172,7 +172,7 @@ impl WriteJournal {
     #[must_use]
     pub fn file(&self) -> Option<&FileJournal> {
         match self {
-            WriteJournal::File(j) => Some(j),
+            WriteJournal::File(j) => Some(j.as_ref()),
             WriteJournal::Memory(_) => None,
         }
     }

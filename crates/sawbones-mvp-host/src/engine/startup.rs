@@ -290,7 +290,7 @@ pub fn start(state_dir: &Path, me: u32, epoch: i64, first_after: u64) -> EngineJ
             );
         }
     };
-    match SawEngine::live(WriteJournal::File(journal), first_after) {
+    match SawEngine::live(WriteJournal::File(Box::new(journal)), first_after) {
         Ok(engine) => EngineJournal::Ready(Box::new(Ready {
             engine,
             legacy,
