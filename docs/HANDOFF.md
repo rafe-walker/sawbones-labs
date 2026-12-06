@@ -1,4 +1,4 @@
-# Handoff: S.A.W. bench MVP (updated 5 December 2026)
+# Handoff: S.A.W. MVP (updated 5 December 2026)
 
 The outgoing lead agent wrote this when it stood down. The next lead agent should start here, then read `CLAUDE.md`, `CONTRIBUTING.md`, `docs/triage-ax-design.md`, `docs/DECISIONS.md` and `docs/REGRESSIONS.md`.
 
@@ -60,17 +60,17 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
    - first, the receive-only tap check on the inverter and battery ports (#349);
    - nothing powered or switchable is connected while the agent holds full root;
    - then prove the access kit on the real Pi.
-2. MCP phase A. Done: the keeper daemon (#369), the v1 result shape (#379), the persistent store (#377), `server/discover` (#394), bench-drawn charts (#398; they report to the latch since #412; bars and histogram kinds and tidy-ups #405/#408 in PR #423; charts of handles kept across a restart #407), versions that follow the host's observation (#397), `orient`, the one-call answer to where things stand, which replaces `bench_status` (#413, PR #428; follow-ups #430), the MCP conformance suite and mcp-check grading in CI (#399, #400), `rd-N` handles from the persistent store (#417), the `inventory` and `describe` split with honest annotations (#414, PR #436), `explain` (#415, unit fix #443), `wait_for` (#416, PR #435), reset-on-open per port (#419, PR #431) and the per-principal chart budget (#418, PR #467), and charts over a time window with time buckets (#434, PR #470; follow-ups #472 done in PR #520; time marks #469 wait for phase B). What is left of phase A:
+2. MCP phase A. Done: the keeper daemon (#369), the v1 result shape (#379), the persistent store (#377), `server/discover` (#394), unit-drawn charts (#398; they report to the latch since #412; bars and histogram kinds and tidy-ups #405/#408 in PR #423; charts of handles kept across a restart #407), versions that follow the host's observation (#397), `orient`, the one-call answer to where things stand, which replaces `bench_status` (#413, PR #428; follow-ups #430), the MCP conformance suite and mcp-check grading in CI (#399, #400), `rd-N` handles from the persistent store (#417), the `inventory` and `describe` split with honest annotations (#414, PR #436), `explain` (#415, unit fix #443), `wait_for` (#416, PR #435), reset-on-open per port (#419, PR #431) and the per-principal chart budget (#418, PR #467), and charts over a time window with time buckets (#434, PR #470; follow-ups #472 done in PR #520; time marks #469 wait for phase B). What is left of phase A:
    - `job-N` handles in `render` (#406), once phase B captures exist;
    - reopening a port through its identity check (#373), at bring-up.
 3. Phase B onward, as in `docs/triage-ax-design.md`. Done in phase B by 5 December:
-   - the owner-signed configuration with port marks and power flags (#445, PR #466), and its security fixes: the trust anchor comes from the daemon's start arguments, signatures are bound to a bench id and a rising serial, power flags have an undeclared state, and `read` reports the real signature state (#496, #497, #498, #502, PR #508; hardening follow-ups in #468 and #510). Existing signatures were invalidated once, before the owner signed a real bench config;
+   - the owner-signed configuration with port marks and power flags (#445, PR #466), and its security fixes: the trust anchor comes from the daemon's start arguments, signatures are bound to a unit id and a rising serial, power flags have an undeclared state, and `read` reports the real signature state (#496, #497, #498, #502, PR #508; hardening follow-ups in #468 and #510). Existing signatures were invalidated once, before the owner signed a real bench config;
    - the intent journal (#446), idempotency keys (#447), the journal's consistency checks and file lock (#499) and what receipts need from it (#500);
    - `plan` (#448, PR #488) and its audit gaps (#501, PR #517; follow-ups in #489);
    - the fault-injecting simulator (#453) and the write checker (#454). The library side of the approval helper (#452, PR #522): kinds with one key and namespace each, the fixed prompt, the request fetched from the daemon, 120 s, the per-kind counter. Still open under #452: the Mac signing backend and the proof on the owner's Mac (#529), and the brain-side verifier (#528).
 
    Next, in order:
-   1. `invoke_safe` (#449, PR #518), the first tool that changes anything on the bench (notes and holds only).
+   1. `invoke_safe` (#449, PR #518), the first tool that changes anything on the S.A.W. (notes and holds only).
    2. `operator.request` (#450): built (probe placement, moved-into-band rule, `[[node]]` in the signed configuration, the job store and the label for hand-held sources). The hand-held label shows in the text of `read` and `wait_for` (#549), `orient` lists the nodes in its text and `explain` has rows for the new codes (#551). The label (`asked`) is in the structured halves of `read` and `wait_for`, and `orient` lists `nodes` there too. `explain` describes a `job-N` of the caller's own (operator request or capture; #551). After a current function the instruction and `orient` say to check the lead's jack for 24 hours (#550; memory only, a restart forgets it, and the line says "a current function" rather than the function's name). Still open: job persistence and `job.cancel` for operator jobs (the capture persistence thread). The completing reading now gets an `rd-N` of its asker's (`OperatorJobs::mint_ended`, at the next observe, when the persistent handle backend is open).
    3. Capture stop and mark conditions (#451): the grammar, evaluator and job table are on main (#541, #554); `capture.start`, `capture.stop` and `job.cancel` through `plan` and `invoke_safe` are in the stage 2b PR; `render` charts a `job-N` of the caller's own (the readings it kept, bounded) and lists its marks with `marks: true` (text only; stage 3 PR). A job that ends gets a daemon-minted `rd-N` owned by its principal (`HandleBackend::mint_span`, minted by `CaptureLane::mint_ended` at the next observe; `render` of the job says it). Still to do: marks drawn on the picture and `timemark.add` on an `rd-N` (#469), persisting jobs across a restart.
    4. The approval helper on the owner's Mac (#452, #529): **on hold by the owner's decision of 6 December** (a program without Apple signing can set the prompt's words but cannot make a key only it can use; see `docs/DECISIONS.md`). Signing stays by hand with `ssh-keygen`. The brain-side switch (#582) waits for a signer.
@@ -85,7 +85,7 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 - There is one approval key per kind of approval, and the prompt names the kind. The unlock is its own kind.
 - A root login on the brain is for emergencies only.
 - The agent never sets a meter mode that applies a stimulus.
-- The bench is read-only at 12 V or below.
+- The S.A.W. is read-only at 12 V or below.
 - Nothing private goes in this repository: no addresses, hostnames, serial numbers, keys, tokens or raw site recordings.
 - Protected paths need the `guards-change` label and a clean-room review. Every fix carries a `regression_<issue>_*` check and a row in `docs/regressions/<issue>.md`.
 - Merge only with green CI and a review. Squash-merge. Author: `Joshua Bryan <45343084+rafe-walker@users.noreply.github.com>`. End messages with the `Co-Authored-By` and `Claude-Session` trailers from your own session.
@@ -93,7 +93,7 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 ## Prompt for the next lead agent (copy and paste)
 
 ```
-You are the new lead engineer and PM for the Sawbones S.A.W. bench MVP, repo rafe-walker/sawbones-labs (public). Start by reading, in order: docs/HANDOFF.md, CLAUDE.md, CONTRIBUTING.md, docs/triage-ax-design.md, docs/DECISIONS.md, docs/REGRESSIONS.md, and the claude.ai Project docs "S.A.W. bench MVP - current status" and "Cross-team log".
+You are the new lead engineer and PM for the Sawbones S.A.W. MVP, repo rafe-walker/sawbones-labs (public). Start by reading, in order: docs/HANDOFF.md, CLAUDE.md, CONTRIBUTING.md, docs/triage-ax-design.md, docs/DECISIONS.md, docs/REGRESSIONS.md, and the claude.ai Project docs "S.A.W. bench MVP - current status" and "Cross-team log".
 
 Non-negotiable rules from the owner:
 1. All tests run on GitHub's free Actions runners. Push a branch and read the CI logs. You and your subagents do not run test suites, loops or stress runs locally.

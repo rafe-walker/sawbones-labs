@@ -328,7 +328,7 @@ pub const REFUSALS: [Refusal; 42] = [
     Refusal {
         code: "guarantee_unavailable",
         tools: &["plan"],
-        rule: "the floor asked for is stronger than the bench can meet for this list (compensated is not built); the refusal names the strongest it can",
+        rule: "the floor asked for is stronger than the S.A.W. can meet for this list (compensated is not built); the refusal names the strongest it can",
         rule_word: "guarantee_floor_too_high",
         passes_when: "ask for the strongest guarantee the refusal names, or a weaker floor, or split the list",
         needs_word: "guarantee_floor_is_met",
@@ -360,7 +360,7 @@ pub const REFUSALS: [Refusal; 42] = [
     Refusal {
         code: "conflicting_steps",
         tools: &["plan"],
-        rule: "two hold steps in one plan act on the same instrument, and each step is judged against the bench as it is now",
+        rule: "two hold steps in one plan act on the same instrument, and each step is judged against the S.A.W. as it is now",
         rule_word: "two_hold_steps_one_instrument",
         passes_when: "plan one hold step per instrument, and the next after it commits",
         needs_word: "one_hold_step_per_instrument",
@@ -376,7 +376,7 @@ pub const REFUSALS: [Refusal; 42] = [
     Refusal {
         code: "journal_unavailable",
         tools: &["session_query", "plan"],
-        rule: "the bench keeps no intent journal in this mode, or the daemon could not open it at start (plan is refused only in the second case: it cannot see unsettled intents)",
+        rule: "the S.A.W. keeps no intent journal in this mode, or the daemon could not open it at start (plan is refused only in the second case: it cannot see unsettled intents)",
         rule_word: "journal_not_open",
         passes_when: "ask a daemon whose journal opened; its log says why one did not",
         needs_word: "journal_is_open",
@@ -408,7 +408,7 @@ pub const REFUSALS: [Refusal; 42] = [
     Refusal {
         code: "within_too_short",
         tools: &["plan"],
-        rule: "a condition's within_ms is below the source's period plus the latency from the instrument to the daemon, so the bench could not act on it in time",
+        rule: "a condition's within_ms is below the source's period plus the latency from the instrument to the daemon, so the S.A.W. could not act on it in time",
         rule_word: "within_below_period_and_latency",
         passes_when: "raise within_ms to at least the source's period plus 250 ms",
         needs_word: "within_covers_period",
@@ -552,7 +552,7 @@ impl Touch<'_> {
 /// Runs the tool. Reads the host, the caller's store and the vocabularies,
 /// and touches the latch only through [`Envelope::claim`] and the structured
 /// claim, for lines a device's report shapes.
-#[allow(clippy::too_many_arguments)] // the bench's parts, passed one by one so this module owns no bench type
+#[allow(clippy::too_many_arguments)] // the unit's parts, passed one by one so this module owns no unit type
 pub fn run(
     host: &Host,
     latch: &mut HostLatch,

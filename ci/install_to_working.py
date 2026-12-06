@@ -398,14 +398,14 @@ def run_session(cmd, settle_s=60, principal=None):
 # someone looks.
 REFUSED_UNMAPPED = (
     '{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"refused: the user '
-    'running this connection is not a principal of this bench"}}'
+    'running this connection is not a principal of this S.A.W."}}'
 )
 DAEMON_CLOSED = (
-    "sawd front: the bench daemon closed the connection (it may have restarted, or "
+    "sawd front: the daemon closed the connection (it may have restarted, or "
     "refused this user); start the client again"
 )
 NO_SOCKET = (
-    "sawd front: cannot reach the bench daemon's socket (is it running, and is this "
+    "sawd front: cannot reach the daemon's socket (is it running, and is this "
     "user in the socket's group?)"
 )
 # Groups that open instruments, or the S.A.W.'s own. A login in any of them

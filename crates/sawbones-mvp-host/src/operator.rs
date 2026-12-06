@@ -192,7 +192,7 @@ pub fn parse_args(args: &Map<String, Value>) -> Result<Request, Refusal> {
     };
     let instruction = Instruction::parse(word).ok_or(refuse(
         "not_in_vocabulary",
-        "instruction: probe_on or probe_off; nothing else is asked of a person on this bench",
+        "instruction: probe_on or probe_off; nothing else is asked of a person at this S.A.W.",
     ))?;
     let Some(Value::Object(expect)) = args.get("expect") else {
         return Err(bad_shape);

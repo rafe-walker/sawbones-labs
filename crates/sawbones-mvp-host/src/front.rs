@@ -42,10 +42,10 @@ pub const REPLACED: &str =
     "sawd front: this connection was closed because the same user opened a newer one (it was the longest idle); start the client again if it is still wanted\n";
 /// What is written to stderr when the daemon closed the connection.
 pub const DAEMON_CLOSED: &str =
-    "sawd front: the bench daemon closed the connection (it may have restarted, or refused this user); start the client again\n";
+    "sawd front: the daemon closed the connection (it may have restarted, or refused this user); start the client again\n";
 /// What is written to stderr when the socket cannot be reached.
 pub const NO_SOCKET: &str =
-    "sawd front: cannot reach the bench daemon's socket (is it running, and is this user in the socket's group?)\n";
+    "sawd front: cannot reach the daemon's socket (is it running, and is this user in the socket's group?)\n";
 
 /// Why a relay ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

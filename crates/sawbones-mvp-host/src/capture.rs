@@ -294,7 +294,7 @@ fn parse_cond(
     if within_ms < least {
         return Err(refuse(
             "within_too_short",
-            "within_ms is below the source's period plus its latency, so the bench could not act in time",
+            "within_ms is below the source's period plus its latency, so the S.A.W. could not act in time",
         ));
     }
     let hold_ms = match m.get("hold_ms") {
@@ -397,7 +397,7 @@ pub fn parse(arguments: &Value, cat: &dyn Catalog) -> Result<Spec, Refusal> {
         if !cat.owns_numeric(&target, s) {
             return Err(refuse(
                 "invalid_arguments",
-                "a captured source must be a bench-owned numeric source of the target instrument",
+                "a captured source must be a unit-owned numeric source of the target instrument",
             ));
         }
     }

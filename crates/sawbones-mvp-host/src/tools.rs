@@ -1,4 +1,4 @@
-//! The bench MVP's T.R.I.A.G.E. tools: a [`sawbones_mcp::Backend`] over the
+//! The S.A.W. MVP's T.R.I.A.G.E. tools: a [`sawbones_mcp::Backend`] over the
 //! [`Host`].
 //!
 //! Every tool is in the read class, named and listed the way `sawbones-mcp`
@@ -137,7 +137,7 @@ pub struct Bench {
     /// channels from.
     vocab: Vocab,
     /// Which subject changed when, for `orient`'s cursor. Fed only by
-    /// [`Bench::observe`]; bench-wide, never per principal.
+    /// [`Bench::observe`]; unit-wide, never per principal.
     changes: ChangeLog,
     /// Served mode: every principal's latch state, set by the daemon before
     /// each call so `orient` can show them all. Host data only.
@@ -459,7 +459,7 @@ impl Bench {
     /// two reads still gets three tokens, and what one principal reads never
     /// changes a token another principal sees.
     ///
-    /// Cost per call: one digest of each subject's stable content (the bench,
+    /// Cost per call: one digest of each subject's stable content (the S.A.W.,
     /// the inventory, each instrument, the cross-checks, the energy totals,
     /// the joints), which is bounded by the configured instruments and the
     /// host's bounded histories; the one expensive subject, the sysfs scan
@@ -516,8 +516,8 @@ impl Bench {
         self.principals = latches;
     }
 
-    /// The bench's change cursor now: `c-<8 hex of the version epoch>-<n>`.
-    /// Bench-wide, and moved only by [`Bench::observe`], never by a read.
+    /// The S.A.W.'s change cursor now: `c-<8 hex of the version epoch>-<n>`.
+    /// Unit-wide, and moved only by [`Bench::observe`], never by a read.
     #[must_use]
     pub fn cursor_now(&self) -> String {
         make_cursor(self.ledger.epoch(), self.changes.last_seq())
@@ -590,7 +590,7 @@ impl Bench {
     /// Runs the tool `name` for the principal `who`, with that principal's
     /// latch and this connection's store in place of the backend's own for
     /// the length of the call. The result is what [`Backend::call_tool`]
-    /// returns for the same bench state, except that `orient` also
+    /// returns for the same unit state, except that `orient` also
     /// names the principal. Nothing is ticked here.
     pub fn call_tool_as(
         &mut self,
@@ -660,7 +660,7 @@ impl Bench {
     }
 
     /// The latch and the vocabularies, for [`crate::wait`] to build a result.
-    /// The bench's version token, as `orient` gives it (looked up, never
+    /// The S.A.W.'s version token, as `orient` gives it (looked up, never
     /// advanced).
     pub(crate) fn unit_version(&self) -> (String, Sterile) {
         let stable = unit_stable(&self.host, &self.vocab, self.config_signed.is_signed());
@@ -677,7 +677,7 @@ impl Bench {
         (&mut self.latch, &self.vocab)
     }
 
-    /// How this bench moves time while a wait runs.
+    /// How this unit moves time while a wait runs.
     pub(crate) fn wait_clock(&self) -> crate::wait::WaitClock {
         match self.mode {
             Mode::Sim(_) => crate::wait::WaitClock::Sim,
@@ -883,7 +883,7 @@ pub const TOOLS: [HostTool; 12] = [
     },
 ];
 
-// The bench MVP registers only the read class, and this fails the build
+// The S.A.W. MVP registers only the read class, and this fails the build
 // otherwise.
 const _: () = {
     let mut i = 0;
@@ -893,7 +893,7 @@ const _: () = {
     }
 };
 
-/// The tools that change something on the bench: the safe lane's commit.
+/// The tools that change something on the S.A.W.: the safe lane's commit.
 /// Kept apart from [`TOOLS`], which stays read class only (and the build-time
 /// guard above with it).
 pub const ACT_TOOLS: [HostTool; 1] = [HostTool {
@@ -919,7 +919,7 @@ pub fn find_any(name: &str) -> Option<&'static HostTool> {
     find(name).or_else(|| ACT_TOOLS.iter().find(|t| t.name == name))
 }
 
-/// Whether the bench has a tool of this name, read or act.
+/// Whether the S.A.W. has a tool of this name, read or act.
 #[must_use]
 pub fn has_tool(name: &str) -> bool {
     find_any(name).is_some()
@@ -1166,7 +1166,7 @@ fn render_schema() -> Value {
 }
 
 /// `invoke_safe` (design 9.4, #449): see [`crate::invoke`]. It commits through
-/// the same planner and journal `plan` uses, and reads the bench through the
+/// the same planner and journal `plan` uses, and reads the S.A.W. through the
 /// same state `plan` does (with the journal and the holds left out of that
 /// state, because the lane holds them itself).
 fn invoke_safe(bench: &mut Bench, arguments: Value) -> Envelope {
@@ -2428,7 +2428,7 @@ fn pair_counts(host: &Host) -> (u64, u64, u64, u64, Vec<String>) {
     (agree, disagree, other, waiting, loud)
 }
 
-/// The fields of `orient` that change only when the bench does (no
+/// The fields of `orient` that change only when the S.A.W. does (no
 /// clock, no age, no handle count): what its version covers. Shared by the
 /// tool and by [`Bench::observe`].
 fn unit_stable(host: &Host, vocab: &Vocab, signed: bool) -> Vec<(&'static str, Sterile)> {
@@ -2767,7 +2767,7 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         w(if detailed { "detailed" } else { "concise" }),
     ));
 
-    // bench:
+    // unit:
     let (serving, starting, withheld) = state_counts(host);
     let withheld_list: Vec<(String, &'static str)> = host
         .slots()
@@ -2817,7 +2817,7 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         .filter(|s| s.is_detached())
         .map(|s| id_text(vocab, s.id().as_str()))
         .collect();
-    // Said only once the inventory has changed since start, so a bench that
+    // Said only once the inventory has changed since start, so a unit that
     // never reloads reads as it always has.
     if host.inventory_epoch() > 1 || !detached.is_empty() {
         env.host(format!(
@@ -2925,7 +2925,7 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         ),
     ));
     // budget (design 7.3, #418): the caller's own, and volatile (it moves
-    // with time and use, not with the bench's content), so it is not in the
+    // with time and use, not with the S.A.W.'s content), so it is not in the
     // version.
     let lowest = bench
         .budgets
@@ -3850,7 +3850,7 @@ fn inventory_content(host: &Host) -> Value {
             row
         }).collect::<Vec<_>>(),
     });
-    // Only once the inventory has changed since start, so a bench that never
+    // Only once the inventory has changed since start, so a unit that never
     // reloads has the content (and the version tokens) it always had.
     if host.inventory_epoch() > 1 {
         if let Some(c) = content.as_object_mut() {
@@ -5381,7 +5381,7 @@ pub(crate) fn window_digest(hash: &[u8; 32], from: Option<u32>, to: Option<u32>)
 }
 
 /// `plan` (design 9.2): see [`crate::plan_tool`]. Changes nothing on the
-/// bench; the planner's own table of live plans is the only state it touches.
+/// S.A.W.; the planner's own table of live plans is the only state it touches.
 fn plan(bench: &mut Bench, arguments: Value) -> Envelope {
     let now_ms = u64::try_from(bench.started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let Bench {
@@ -5633,7 +5633,7 @@ mod tests {
         }
     }
 
-    /// A daemon-style bench (nothing ticks it but the test) on a simulated
+    /// A daemon-style unit (nothing ticks it but the test) on a simulated
     /// world, with a spy for a ledger.
     fn served() -> (Bench, SimWorld, Spy) {
         let world = SimWorld::new().unwrap();
@@ -5808,7 +5808,7 @@ mod tests {
     }
 
     /// #380: a reader that was opened again moves the version of its
-    /// instrument, of the inventory and of the bench status, with every
+    /// instrument, of the inventory and of the unit status, with every
     /// other figure the same.
     #[test]
     fn regression_380_a_reopen_with_identical_content_moves_the_instrument_version() {
@@ -5831,7 +5831,7 @@ mod tests {
         ledger.observe(&subject, &stable_digest(&reopened));
         let (t1, _) = live_version(&ledger, vocab, &subject, &reopened, true);
         assert_ne!(t0, t1);
-        // The inventory and the bench status carry the count too.
+        // The inventory and the unit status carry the count too.
         let inv = inventory_content(host);
         assert_eq!(inv["instruments"][0]["opens"], json!(slot.opens()));
         let status = unit_content(host, &unit_stable(host, vocab, false));
@@ -6122,7 +6122,7 @@ mod tests {
     }
 
     /// #413: the text half of orient stays under 6,000 bytes (1,500 tokens)
-    /// on the largest simulated bench, with and without a cursor, concise and
+    /// on the largest simulated unit, with and without a cursor, concise and
     /// detailed.
     #[test]
     fn regression_413_orient_fits_its_budget() {
@@ -6572,7 +6572,7 @@ mod tests {
         let mut bench = journaled("holds");
         let id = bench.host().slots()[0].id().as_str().to_owned();
         invoke_as(&mut bench, "agent-1", hold_args(&id, "key-00000001"));
-        // Both principals are known to the bench's names.
+        // Both principals are known to the S.A.W.'s names.
         let mine = orient_as(&mut bench, "agent-1", &mut HostLatch::new(), json!({}));
         assert!(
             mine.text
@@ -6767,7 +6767,7 @@ mod tests {
         let n_notes = NAMED_CONCISE + 2;
         assert!(
             ids.len() >= n_holds,
-            "the sim bench has {} instruments",
+            "the sim unit has {} instruments",
             ids.len()
         );
         for (n, id) in ids.iter().take(n_holds).enumerate() {
