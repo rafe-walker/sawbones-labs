@@ -1,11 +1,11 @@
 //! The `plan` tool and the journal lookup of `session_query`
-//! (T.R.I.A.G.E. design, sections 9.2, 9.5 and 9.6): the bench's side of
+//! (T.R.I.A.G.E. design, sections 9.2, 9.5 and 9.6): the S.A.W.'s side of
 //! [`crate::plan`].
 //!
-//! - `State` is the planner's [`UnitView`] over the bench: the principal's
+//! - `State` is the planner's [`UnitView`] over the S.A.W.: the principal's
 //!   latch, the enrolled instruments, the stored sets of readings and the
 //!   intent journal. It only reads.
-//! - `run` is `plan {ops, guarantee?}`. It changes nothing on the bench: the
+//! - `run` is `plan {ops, guarantee?}`. It changes nothing on the S.A.W.: the
 //!   only state it touches is the planner's own table of live plans, which
 //!   lives in memory and is void at restart.
 //! - `query_key` is `session_query {idempotency_key}`: what a principal's key
@@ -19,7 +19,7 @@
 //! only from closed words, counts and ids that passed those checks.
 //!
 //! A plan's `next_call` is served by `invoke_safe` ([`crate::invoke`], #449),
-//! which uses the bench's own planner and journal. `State` gives the planner
+//! which uses the S.A.W.'s own planner and journal. `State` gives the planner
 //! the safe lane's holds, so `hold.*` steps are planned against them.
 
 use serde::Deserialize;
@@ -52,7 +52,7 @@ use crate::tools::{
 /// The principal name of stdio and simulated modes, which have one caller.
 pub const LOCAL_PRINCIPAL: &str = "local";
 
-/// What the planner reads of the bench for one call.
+/// What the planner reads of the S.A.W. for one call.
 pub(crate) struct State<'a> {
     /// The host: its enrolled instruments.
     pub host: &'a Host,
@@ -70,7 +70,7 @@ pub(crate) struct State<'a> {
     /// The caller's name in served mode; `None` in stdio and simulated modes.
     pub who: Option<&'a str>,
     /// The safe lane's holds (`hold.acquire`, `hold.release`), when the call
-    /// should see them. `invoke_safe` reads the bench through this same
+    /// should see them. `invoke_safe` reads the S.A.W. through this same
     /// state with the journal and the holds left out, because it holds them
     /// itself.
     pub holds: Option<&'a HoldStore>,
@@ -106,7 +106,7 @@ impl State<'_> {
     }
 }
 
-/// What `invoke_safe` reads of the bench: the same latch, enrolment and
+/// What `invoke_safe` reads of the S.A.W.: the same latch, enrolment and
 /// versions `plan` reads, so a plan's versions are the ones its commit checks.
 impl crate::invoke::UnitFacts for State<'_> {
     fn latch_state(&self) -> JournalLatch {
@@ -168,14 +168,14 @@ impl UnitView for State<'_> {
     }
 
     fn latch_clear(&self, _: &Principal) -> bool {
-        // The latch the bench holds for this call is the caller's own: the
+        // The latch the S.A.W. holds for this call is the caller's own: the
         // daemon swaps in the principal's, stdio has the one. Today's
         // `HostLatch` starts tripped and nothing clears it, so this is false
         // until a clear exists; no kind needs a clear latch yet.
         !self.latch.view().tripped
     }
 
-    /// The latch state the bench holds for this call: clear or tripped, by
+    /// The latch state the S.A.W. holds for this call: clear or tripped, by
     /// what, and in which turn. There is no arm-cycle counter yet (design 8's
     /// latch epoch), so these stand in for it.
     fn latch_stamp(&self, _: &Principal) -> LatchStamp {
@@ -371,9 +371,9 @@ fn parse_floor(s: &str) -> Option<Guarantee> {
     }
 }
 
-/// `plan {ops, guarantee?}`: validates the whole list against the bench and,
+/// `plan {ops, guarantee?}`: validates the whole list against the S.A.W. and,
 /// when every step would apply or be a no-op, keeps a plan under a short id.
-/// Changes nothing on the bench.
+/// Changes nothing on the S.A.W.
 pub(crate) fn run(
     planner: &mut Planner,
     state: &State<'_>,
@@ -459,7 +459,7 @@ struct After {
     words: Vec<&'static str>,
 }
 
-/// Whether a kind changes one of the bench's settings. None of today's four
+/// Whether a kind changes one of the S.A.W.'s settings. None of today's four
 /// does (they add records or change holds); a new kind must say.
 const fn changes_a_setting(kind: OpKind) -> bool {
     match kind {
@@ -972,7 +972,7 @@ mod tests {
     use crate::sim::SimWorld;
     use crate::tools::Bench;
 
-    /// A stdio-style bench (no journal, one caller, `local`).
+    /// A stdio-style unit (no journal, one caller, `local`).
     fn bench() -> Bench {
         Bench::sim_seeded(SimWorld::new().unwrap(), UtcNanos::from_unix_nanos(5)).unwrap()
     }
@@ -1237,7 +1237,7 @@ mod tests {
     #[test]
     fn regression_501_stdio_and_sim_plan_ids_do_not_restart_at_one() {
         // `sim` and `live` start their ids at a random value above zero; a
-        // seeded bench (tests) starts at pl-1.
+        // seeded unit (tests) starts at pl-1.
         let mut b = Bench::sim(SimWorld::new().unwrap()).unwrap();
         let r = b.call_tool_result("plan", note_plan());
         assert!(!r.is_error, "{}", r.text);

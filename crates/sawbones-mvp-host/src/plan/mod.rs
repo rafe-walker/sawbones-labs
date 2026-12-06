@@ -4,13 +4,13 @@
 //! [`Planner::plan`] runs the real validation path for a list of operations
 //! (kind, target, arguments, versions, latch, dependencies, limits, the
 //! guarantee) with the effect stage removed. It changes nothing: it reads
-//! the bench through a [`UnitView`] and, when every step would apply or be
+//! the S.A.W. through a [`UnitView`] and, when every step would apply or be
 //! a no-op, keeps a [`PlanRecord`] under a short id, `pl-N`.
 //!
 //! - A list in which any step would be refused gets **no plan id**; each
 //!   step says what it would do, and a refused one carries its typed code
 //!   and what would fix it.
-//! - `guarantee` is a floor. The bench MVP builds `all_or_nothing` and
+//! - `guarantee` is a floor. The S.A.W. MVP builds `all_or_nothing` and
 //!   `ordered_stop`; `compensated` is on paper only (owner decision 2), so a
 //!   floor of `compensated` is always refused (`guarantee_unavailable`, 9.3),
 //!   even when the list would get `all_or_nothing`, and so is any other floor
@@ -29,7 +29,7 @@
 //!   the principal's latch state when it was made and the vocabulary
 //!   version. It binds the versions of the objects it touches, not the
 //!   journal's head.
-//! - `next_call` is the exact commit, with a key the bench suggests from the
+//! - `next_call` is the exact commit, with a key the S.A.W. suggests from the
 //!   plan digest and the targets' last settled journal sequence.
 //!
 //! The commit (`invoke_safe`, #449) takes the record with [`Planner::take`],
@@ -37,7 +37,7 @@
 //! record's digest as its fingerprint (9.5).
 //!
 //! The `plan` tool serves this ([`crate::plan_tool`]) and `invoke_safe`
-//! ([`crate::invoke`], #449) commits what it plans, over the bench's own
+//! ([`crate::invoke`], #449) commits what it plans, over the S.A.W.'s own
 //! planner, journal and holds.
 
 use std::collections::BTreeMap;
@@ -116,7 +116,7 @@ pub fn random_start() -> u64 {
 
 /// The state of a principal's latch when a plan was made (design 8). The
 /// design binds a plan to the latch epoch, a counter that rises at each arm
-/// cycle; the bench has no arm cycle yet, so the state and the turn of the
+/// cycle; the S.A.W. has no arm cycle yet, so the state and the turn of the
 /// last taint stand in for it: any change to either changes the digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LatchStamp {
@@ -141,7 +141,7 @@ pub struct OpRequest {
     pub if_version: Option<String>,
 }
 
-/// A hold, as the bench knows it.
+/// A hold, as the S.A.W. knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoldInfo {
     /// The hold's id, `hd-N`.
@@ -152,7 +152,7 @@ pub struct HoldInfo {
     pub principal: Principal,
 }
 
-/// What the planner reads of the bench. The daemon implements it over its
+/// What the planner reads of the S.A.W. The daemon implements it over its
 /// instruments, stores, holds and journal; it changes nothing.
 pub trait UnitView {
     /// Whether the principal's latch is clear now.
@@ -186,11 +186,11 @@ pub trait UnitView {
         None
     }
     /// Reads `capture.start`'s arguments for instrument `target` against the
-    /// bench (its sources, periods and limits).
+    /// S.A.W. (its sources, periods and limits).
     ///
     /// # Errors
     ///
-    /// The refusal, when the bench has no captures or the arguments fail.
+    /// The refusal, when the S.A.W. has no captures or the arguments fail.
     fn capture_spec(
         &self,
         _target: &str,
@@ -205,7 +205,7 @@ pub trait UnitView {
     fn capture_on(&self, _instrument: &str) -> Option<crate::capture::JobInfo> {
         None
     }
-    /// The capture `job-N`, if the bench holds it.
+    /// The capture `job-N`, if the S.A.W. holds it.
     fn capture_job(&self, _id: &str) -> Option<crate::capture::JobInfo> {
         None
     }
@@ -237,7 +237,7 @@ pub struct PlannedStep {
     /// The target, if it is well formed.
     pub target: Option<Target>,
     /// Whether the target passed its kind's own check (an `rd-N` the caller
-    /// can see, an enrolled instrument, the caller's own hold, `bench`): only
+    /// can see, an enrolled instrument, the caller's own hold, `unit`): only
     /// then is it a resolved target and not the caller's text, and only then
     /// may a refusal print it (#489).
     pub target_seen: bool,
@@ -256,7 +256,7 @@ pub struct PlannedStep {
     pub verdict: StepVerdict,
 }
 
-/// A plan the bench can commit (design 9.2).
+/// A plan the S.A.W. can commit (design 9.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanRecord {
     /// The plan's number: its id is `pl-<n>`.
@@ -275,7 +275,7 @@ pub struct PlanRecord {
     pub digest: Digest32,
     /// Monotonic milliseconds when it stops being valid.
     pub expires_ms: u64,
-    /// The key the bench suggests for the commit.
+    /// The key the S.A.W. suggests for the commit.
     pub suggested_key: String,
 }
 
@@ -310,7 +310,7 @@ pub enum PlanRefusal {
     Steps(Vec<PlannedStep>),
     /// Every step would apply, but not under the floor asked for.
     Guarantee {
-        /// The strongest guarantee the bench could meet for this list.
+        /// The strongest guarantee the S.A.W. could meet for this list.
         strongest: Guarantee,
         /// The steps, as they would run under it.
         steps: Vec<PlannedStep>,
@@ -456,7 +456,7 @@ fn check_args(kind: OpKind, args: &Map<String, Value>) -> Result<Map<String, Val
             Ok(r) => out = r.args(),
             Err(r) => return Err(refused(r.code, r.fix)),
         },
-        // The arguments are read against the bench in `check_step`; here they
+        // The arguments are read against the S.A.W. in `check_step`; here they
         // are kept as sent, and the digest binds them.
         OpKind::CaptureStart => out = args.clone(),
         OpKind::CaptureStop | OpKind::JobCancel => {
@@ -468,7 +468,7 @@ fn check_args(kind: OpKind, args: &Map<String, Value>) -> Result<Map<String, Val
     Ok(out)
 }
 
-/// Checks one step against the bench. Returns the step with its verdict.
+/// Checks one step against the S.A.W. Returns the step with its verdict.
 fn check_step(
     index: usize,
     op: &OpRequest,
@@ -804,7 +804,7 @@ impl Planner {
     }
 
     /// Plans `ops` for `principal` with an optional guarantee floor. Changes
-    /// nothing on the bench.
+    /// nothing on the S.A.W.
     ///
     /// # Errors
     ///
@@ -872,7 +872,7 @@ impl Planner {
             .enumerate()
             .map(|(i, op)| check_step(i, op, principal, view))
             .collect();
-        // Each step is judged against the bench as it is now, so two steps
+        // Each step is judged against the S.A.W. as it is now, so two steps
         // on one instrument's hold would be judged against a state the
         // first changes. Such a list is refused: one hold step per
         // instrument per plan.

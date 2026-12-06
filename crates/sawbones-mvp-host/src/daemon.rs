@@ -1,6 +1,6 @@
-//! `sawd daemon`: the one long-lived process that holds the bench.
+//! `sawd daemon`: the one long-lived process that holds the S.A.W.
 //!
-//! **This is the trust boundary of the bench MCP.** The daemon is the only
+//! **This is the trust boundary of the S.A.W. MCP.** The daemon is the only
 //! process that opens an instrument or the state directory. At start it
 //! opens every configured port ([`Daemon::start`] ticks the host once before
 //! it listens), and no tool call opens one: calls are served by
@@ -24,25 +24,25 @@
 //! host-written line and disconnected before a byte of its input is read.
 //! Nothing a client sends can name, change or influence the principal: the
 //! connection's principal is fixed when it is accepted and handed to the
-//! bench with each call by the daemon's own code.
+//! S.A.W. with each call by the daemon's own code.
 //!
 //! Unix only. Linux only: `SO_PEERCRED` is read through `rustix`.
 //!
-//! ## One thread owns the bench
+//! ## One thread owns the S.A.W.
 //!
 //! The host, the readings, the cross-check pairs, the outbox writer and
-//! every principal's latch live on one thread (the *bench thread*). A
+//! every principal's latch live on one thread (the *unit thread*). A
 //! connection thread reads and frames lines ([`crate::frame`]), runs the
 //! MCP server for its connection, and for a tool call sends the principal
-//! and the call to the bench thread and waits. So two connections see the
+//! and the call to the unit thread and waits. So two connections see the
 //! same readings, an instrument is polled only by the host's own schedule,
-//! and the outbox has one writer, with no lock to get wrong. The bench
+//! and the outbox has one writer, with no lock to get wrong. The S.A.W.
 //! thread ticks the host when an instrument is due and not on any caller's
 //! account.
 //!
 //! ## One latch per principal
 //!
-//! [`crate::latch::PrincipalLatches`], on the bench thread. A taint returned
+//! [`crate::latch::PrincipalLatches`], on the unit thread. A taint returned
 //! to any connection of a principal is on that principal's latch for all its
 //! connections, now and later, and on nobody else's. Handles (`rd-N`) stay
 //! per connection, as the single-process mode had them.
@@ -63,13 +63,13 @@
 //!   over a limit costs the accept loop one short write.
 //! - Quiet: a connection is never closed for being quiet. When a principal
 //!   that holds a connection needs another place (it is at its own limit, or
-//!   the bench has none left for it), its own longest-idle connection is
+//!   the S.A.W. has none left for it), its own longest-idle connection is
 //!   closed with a host-written reason and the new one takes the place; no
 //!   other principal's connection is ever closed for it ([`crate::slots`]).
 //!   The replaced connection is closed at once from the accept path (reason
 //!   line, then both directions shut) and stays counted against the total
 //!   until its thread ends, so threads and descriptors never exceed the
-//!   connection limit, except that in a full bench the replaced connection's
+//!   connection limit, except that in a full unit the replaced connection's
 //!   place passes to its successor at once (one such hand-over per principal
 //!   at a time: the limit plus the number of principals at most, R369-22); a
 //!   principal may replace 4 connections a second, and is refused with a
@@ -87,7 +87,7 @@
 //!   refuses writes.
 //! - One daemon per state directory: an exclusive `flock` on
 //!   `<state>/daemon.lock`, held for the daemon's life.
-//! - A panic on the bench thread ends the daemon (R369-5): the bench thread
+//! - A panic on the unit thread ends the daemon (R369-5): the unit thread
 //!   catches it only to print one fixed line, then returns, `serve` returns
 //!   an error and the process exits non-zero, so systemd restarts it with the
 //!   latch record intact. It is not contained and carried on from, because
@@ -102,7 +102,7 @@
 //!   handle index in the state directory ([`crate::handles`]), a pointer into
 //!   the reading store: at most 256 per principal and 4096 in all, 8 MiB at
 //!   most, and a principal resolves only its own, also after a restart.
-//! - A call waits at most 60 s for the bench thread.
+//! - A call waits at most 60 s for the unit thread.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -140,11 +140,11 @@ use crate::wait;
 const READ_POLL: Duration = Duration::from_secs(1);
 /// How long a write may stay blocked before the reader is cut off.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a call waits for the bench thread.
+/// How long a call waits for the unit thread.
 const CALL_BOUND: Duration = Duration::from_secs(60);
-/// The longest the bench thread sleeps between looks at the host.
+/// The longest the unit thread sleeps between looks at the host.
 const MAX_WAIT: Duration = Duration::from_millis(1000);
-/// How often the bench thread checks the whole state tree.
+/// How often the unit thread checks the whole state tree.
 const STATE_SWEEP: Duration = Duration::from_secs(30);
 /// The lock file in the state directory.
 const LOCK_FILE: &str = "daemon.lock";
@@ -154,16 +154,16 @@ const STACK: usize = 512 * 1024;
 const GROUP_FILE_MAX: u64 = 1024 * 1024;
 
 /// What an unmapped user is told. A fixed JSON-RPC error line.
-pub const REFUSED_UNMAPPED: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"refused: the user running this connection is not a principal of this bench"}}"#;
+pub const REFUSED_UNMAPPED: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"refused: the user running this connection is not a principal of this S.A.W."}}"#;
 /// What a connection over a limit is told.
-pub const REFUSED_BUSY: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32003,"message":"refused: too many connections for this principal, or for the bench"}}"#;
+pub const REFUSED_BUSY: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32003,"message":"refused: too many connections for this principal, or for the S.A.W."}}"#;
 /// What a principal is told when it replaces its connections too fast.
 pub const REFUSED_TOO_FAST: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32005,"message":"refused: this principal is opening replacement connections too fast; wait a moment"}}"#;
-const UNIT_GONE: &str = "the bench host is not running; this connection is closing";
+const UNIT_GONE: &str = "the S.A.W. host is not running; this connection is closing";
 /// What a call gets when the taint its reply would carry could not be
 /// recorded. Host-written, fixed.
 const RECORD_REFUSED: &str = "refused: this reply would carry outside text, and the host could not record that you read it (the latch record is not writable), so none was sent; orient says whether the record can be written";
-const UNIT_SLOW: &str = "the bench host did not answer in time";
+const UNIT_SLOW: &str = "the S.A.W. host did not answer in time";
 
 /// Why the daemon would not start or stopped. Host-written; no path text and
 /// nothing from a peer.
@@ -190,8 +190,8 @@ pub enum DaemonError {
     /// The host could not be built.
     #[error("the host could not be started: {0}")]
     Host(String),
-    /// The bench thread ended.
-    #[error("the bench thread ended; the daemon is stopping")]
+    /// The unit thread ended.
+    #[error("the unit thread ended; the daemon is stopping")]
     UnitEnded,
     /// An operating-system error.
     #[error("an operating-system error: {0}")]
@@ -261,7 +261,7 @@ pub struct Settings {
     /// the daemon's `--config-allowed-signers` argument, never a key in the
     /// file it vouches for (#496). `None` leaves the configuration unsigned.
     pub allowed_signers: Option<PathBuf>,
-    /// This bench's id: the daemon's `--unit-id` argument. A signature counts
+    /// This unit's id: the daemon's `--unit-id` argument. A signature counts
     /// only if the signed `unit_id` is this (#497). `None` leaves the
     /// configuration unsigned (`no_unit_id`).
     pub unit_id: Option<String>,
@@ -272,7 +272,7 @@ pub struct Settings {
     pub allow_own_uid: bool,
 }
 
-/// What a [`Req::Call`] asks of the bench thread.
+/// What a [`Req::Call`] asks of the unit thread.
 enum Job {
     /// Run a tool.
     Tool { name: String, arguments: Value },
@@ -310,9 +310,9 @@ struct Inner {
     counts: Mutex<Slots>,
     /// When the daemon started: the zero of the connections' activity clock.
     began: Instant,
-    /// Connections that have ended; the bench thread drops their stores.
+    /// Connections that have ended; the unit thread drops their stores.
     closed: Arc<Mutex<Vec<u64>>>,
-    /// How many connections the bench thread holds a store for.
+    /// How many connections the unit thread holds a store for.
     stores: Arc<AtomicUsize>,
     socket: PathBuf,
 }
@@ -342,7 +342,7 @@ pub struct Stopper {
 }
 
 impl Stopper {
-    /// How many connections the bench thread holds a handle store for (a
+    /// How many connections the unit thread holds a handle store for (a
     /// store is dropped within about a second of its connection ending).
     #[must_use]
     pub fn stores_held(&self) -> usize {
@@ -356,7 +356,7 @@ impl Stopper {
     ///
     /// # Errors
     ///
-    /// The reason the reload was refused, or that the bench thread is gone.
+    /// The reason the reload was refused, or that the unit thread is gone.
     pub fn reload(&self) -> Result<Vec<String>, String> {
         let (reply, answer) = mpsc::sync_channel(1);
         self.inner
@@ -368,7 +368,7 @@ impl Stopper {
             .map_err(|_| "the bench thread did not answer".to_owned())?
     }
 
-    /// Asks the daemon to stop: the bench thread ends, connections close
+    /// Asks the daemon to stop: the unit thread ends, connections close
     /// within a second and [`Daemon::serve`] returns.
     pub fn stop(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
@@ -379,11 +379,11 @@ impl Stopper {
 }
 
 impl Daemon {
-    /// Builds the host on the bench thread with `make_host`, opens every
+    /// Builds the host on the unit thread with `make_host`, opens every
     /// port once (one tick), then makes the socket and listens.
     ///
     /// Nothing is listening until the ports have been opened, so no caller
-    /// can be served before the bench is up, and nothing that connects
+    /// can be served before the S.A.W. is up, and nothing that connects
     /// causes an open.
     ///
     /// # Errors
@@ -451,7 +451,7 @@ impl Daemon {
                     unit_thread(make_host, &ctx, &rx, &ready_tx);
                 }));
                 if ran.is_err() {
-                    eprintln!("sawd: the bench thread panicked; the daemon is stopping");
+                    eprintln!("sawd: the unit thread panicked; the daemon is stopping");
                 }
             })
             .map_err(|e| io_err(&e))?;
@@ -514,13 +514,13 @@ impl Daemon {
         &self.inner.socket
     }
 
-    /// Accepts connections until stopped, or until the bench thread ends
+    /// Accepts connections until stopped, or until the unit thread ends
     /// (an error: the daemon must not keep a socket open with nothing
     /// behind it). Removes the socket file on the way out.
     ///
     /// # Errors
     ///
-    /// [`DaemonError::UnitEnded`] when the bench thread stopped by itself.
+    /// [`DaemonError::UnitEnded`] when the unit thread stopped by itself.
     pub fn serve(mut self) -> Result<(), DaemonError> {
         let watcher = {
             let inner = Arc::clone(&self.inner);
@@ -561,7 +561,7 @@ impl Daemon {
 }
 
 /// The host the daemon runs: the real readers, on the system clock, with the
-/// export outbox in `state_dir`. Built on the bench thread (the host is not
+/// export outbox in `state_dir`. Built on the unit thread (the host is not
 /// `Send`), so it is a function to call there.
 ///
 /// # Errors
@@ -571,7 +571,7 @@ impl Daemon {
 /// cannot be built.
 pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    // A mark or power date later than the bench clock's date is refused
+    // A mark or power date later than the unit clock's date is refused
     // before any port is opened (#498).
     config
         .check_dates_at(clock.now().as_unix_nanos())
@@ -590,17 +590,17 @@ pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
         attach_clock,
         Some(state_dir.to_path_buf()),
     )));
-    // If the outbox cannot open, the bench still serves readings and
+    // If the outbox cannot open, the S.A.W. still serves readings and
     // orient says the outbox is off.
     match OutboxSink::open(state_dir, stated, heartbeat) {
         Ok(sink) => host.set_sink(Box::new(sink)),
         Err(e) => eprintln!("sawd: {e}; serving without the outbox"),
     }
     // The persistent reading store. If it cannot be opened (a state directory
-    // that is not private, a full disk), the bench still serves readings.
+    // that is not private, a full disk), the S.A.W. still serves readings.
     match ReadingStore::open(state_dir, current_uid(), StoreConfig::default(), host.now()) {
         Ok(mut store) => {
-            // The bench thread must never wait for the disk: syncs are made
+            // The unit thread must never wait for the disk: syncs are made
             // by a thread of their own.
             if let Err(e) = store.start_background_sync() {
                 eprintln!("sawd: {e}; the reading store syncs on the bench thread");
@@ -840,9 +840,9 @@ fn group_id(name: &str) -> Result<u32, DaemonError> {
     gid_in_group_file(&text, name).ok_or(DaemonError::Socket("the socket's group does not exist"))
 }
 
-/// The bench thread: builds the host, opens every port once, then serves
+/// The unit thread: builds the host, opens every port once, then serves
 /// calls and ticks the host when an instrument is due.
-/// What the bench thread is given besides its host.
+/// What the unit thread is given besides its host.
 struct UnitCtx {
     principals: Vec<String>,
     state_dir: PathBuf,
@@ -1303,7 +1303,7 @@ fn send_without_waiting(h: &UnixStream, bytes: &[u8]) {
     let _ = (h, bytes);
 }
 
-/// Counts a connection while it lives and tells the bench thread when it
+/// Counts a connection while it lives and tells the unit thread when it
 /// ends.
 struct ConnGuard {
     inner: Arc<Inner>,
@@ -1338,12 +1338,12 @@ fn refuse(mut stream: UnixStream, line: &str) {
     let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
-/// The MCP backend of one connection: constants for the lists, the bench
+/// The MCP backend of one connection: constants for the lists, the S.A.W.
 /// thread for the calls. It holds the principal the daemon decided on.
 struct ConnBackend<'a> {
     inner: &'a Inner,
     /// Set when this connection was replaced (#416 review): a wait running on
-    /// it ends at once instead of polling the bench for up to 110 s.
+    /// it ends at once instead of polling the S.A.W. for up to 110 s.
     evict: &'a AtomicBool,
     tx: SyncSender<Req>,
     conn: u64,
@@ -1351,7 +1351,7 @@ struct ConnBackend<'a> {
 }
 
 impl ConnBackend<'_> {
-    /// One request to the bench thread and its answer, within [`CALL_BOUND`].
+    /// One request to the unit thread and its answer, within [`CALL_BOUND`].
     fn ask<T>(&self, make: impl FnOnce(SyncSender<T>) -> Req) -> Result<T, ToolResult> {
         let (reply, answer) = mpsc::sync_channel(1);
         if self.tx.send(make(reply)).is_err() {
@@ -1379,7 +1379,7 @@ impl ConnBackend<'_> {
     }
 }
 
-/// A `wait_for` on a connection thread: the bench thread is asked for quick
+/// A `wait_for` on a connection thread: the unit thread is asked for quick
 /// checks and is never held for the wait.
 impl wait::WaitPort for ConnBackend<'_> {
     fn check(
