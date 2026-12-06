@@ -21,8 +21,8 @@ use mws_engine::memory_journal::MemoryJournal;
 use mws_engine::principal::{Principal, PrincipalSource};
 use sawbones_mvp_host::daemon_config::PrincipalMap;
 use sawbones_mvp_host::engine::{connection_id, MemoryFacts, SawEngine, SawPrincipals};
+use sawbones_mvp_host::engine::{first_after, OpRequest};
 use sawbones_mvp_host::journal::Guarantee;
-use sawbones_mvp_host::plan::{first_after, OpRequest};
 use sawbones_policy::ops::{Lane, OpKind};
 use serde_json::{json, Map, Value};
 
@@ -30,6 +30,12 @@ use serde_json::{json, Map, Value};
 /// engine path's, and how this file applies it to the pinned side. A
 /// difference that is not here fails the comparison.
 const EXPECTED_DIFFERENCES: &[&str] = &[
+    // Stage 5: `plan` names the engine's suggested key (`p-<16 hex>` of the
+    // engine's digest, no settled sequence), a failure after a step landed
+    // is put back (`not_applied` with code `rolled_back`, not `rolled_back`),
+    // and the key view has no `settlement`/`key_released` beyond what the
+    // engine journal knows (`live` or `read_at_restart`; never released).
+    "stage 5: suggested key, put-back item word, key view",
     // The tool layer, not the engine, writes these (PR 5 keeps them in
     // plan_tool.rs): dropped from the pinned `plan` answers.
     "plan answer: `line`, `view` and `after` are the plan tool's rendering",
@@ -53,6 +59,11 @@ const EXPECTED_DIFFERENCES: &[&str] = &[
     // checks come from SawFacts, still the host's ledger. The `saw/` to `mws/`
     // tag change is PR 5's.
     "v:/pv: tokens: none minted on this path yet (normalised to <v#n> anyway)",
+    // Restart: the engine settles every intent a restart left open as
+    // `unknown` at start, so the targets of those intents are writable again
+    // (the old path kept them refused with `outcome_unknown` until the person
+    // looked). Not in a transcript: the oracle never restarts.
+    "restart: open intents are settled `unknown` at start, so their targets are writable again",
 ];
 
 // ---- the pinned files ------------------------------------------------------

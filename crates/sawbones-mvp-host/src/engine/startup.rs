@@ -1,8 +1,6 @@
-//! The engine's file journal at daemon start, behind the option (switch
-//! stage 4, #538).
+//! The engine's file journal at daemon start (switch stages 4 and 5, #538).
 //!
-//! [`start`] is what the daemon runs when it is started with the engine
-//! journal on (`sawd daemon --engine-journal`):
+//! [`start`] is what the daemon runs at every start:
 //!
 //! 1. the legacy fence ([`crate::journal::legacy::fence`]) looks at the old
 //!    journal in the state directory. A settled one is set aside; one with
@@ -13,11 +11,11 @@
 //! 3. intents it holds with no outcome are settled ([`settle_unsettled`]);
 //! 4. the engine is built over it, which reads the idempotency index back.
 //!
-//! Nothing routes a tool to the engine yet (stage 5). The result is kept on
-//! the bench, checked, and reported by `orient`.
+//! The engine is the bench's write path: `plan`, `invoke_safe` and
+//! `session_query {idempotency_key}` run on it. A refused start keeps writes
+//! refused, and `orient` says why.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mws_engine::file_journal::FileJournal;
@@ -28,7 +26,7 @@ use mws_engine::receipt::{
 };
 use serde_json::{json, Value};
 
-use super::{MemoryFacts, SawEngine};
+use super::{SawEngine, WriteJournal};
 use crate::journal::legacy::{self, Fence};
 
 /// How many unsettled legacy handles `orient` names.
@@ -45,8 +43,8 @@ pub enum Legacy {
 
 /// The engine journal, ready.
 pub struct Ready {
-    /// The engine over the file journal. Not yet used by any tool.
-    pub engine: SawEngine<FileJournal>,
+    /// The engine over the file journal: the bench's write path.
+    pub engine: SawEngine<WriteJournal>,
     /// What became of the legacy journal.
     pub legacy: Legacy,
     /// Entries the engine journal held at start.
@@ -66,7 +64,7 @@ pub struct Refused {
     pub unsettled: Vec<u64>,
 }
 
-/// The state of the engine journal on a daemon started with the option.
+/// The state of the engine journal on a daemon.
 pub enum EngineJournal {
     /// Started and checked.
     Ready(Box<Ready>),
@@ -98,22 +96,28 @@ impl EngineJournal {
         matches!(self, EngineJournal::Ready(_))
     }
 
-    /// The line `orient` prints. Host-written; no file content.
+    /// The line `orient` prints: the journal is ready (with what became of an
+    /// old one and of intents a restart left open), or why it did not start.
+    /// Host-written; no file content.
     #[must_use]
-    pub fn orient_line(&self) -> String {
+    pub fn orient_line(&self) -> Option<String> {
         match self {
-            EngineJournal::Ready(r) => format!(
-                "engine journal: ready ({} entries; settled at restart: {}; old journal: {}) | not serving writes yet: the tools still use the old path",
+            EngineJournal::Ready(r) => Some(format!(
+                "engine journal: ready ({} entries; settled at restart: {}; old journal: {})",
                 r.entries,
                 r.settled_at_restart,
                 match r.legacy {
                     Legacy::None => "none".to_owned(),
                     Legacy::SetAside(n) => format!("set aside, {n} entries"),
                 }
-            ),
+            )),
             EngineJournal::Refused(r) => {
-                let named: Vec<String> =
-                    r.unsettled.iter().take(NAMED).map(|s| format!("jr-{s}")).collect();
+                let named: Vec<String> = r
+                    .unsettled
+                    .iter()
+                    .take(NAMED)
+                    .map(|s| format!("jr-{s}"))
+                    .collect();
                 let more = r.unsettled.len().saturating_sub(NAMED);
                 let list = if named.is_empty() {
                     String::new()
@@ -121,13 +125,17 @@ impl EngineJournal {
                     format!(
                         " [{}{}]",
                         named.join(", "),
-                        if more > 0 { format!(" (+{more} more)") } else { String::new() }
+                        if more > 0 {
+                            format!(" (+{more} more)")
+                        } else {
+                            String::new()
+                        }
                     )
                 };
-                format!(
+                Some(format!(
                     "engine journal: refused, {}{list}: {} | writes: read-only",
                     r.why, r.sentence
-                )
+                ))
             }
         }
     }
@@ -247,7 +255,7 @@ pub fn settle_unsettled(journal: &mut FileJournal) -> Result<usize, String> {
 
 /// Fences the legacy journal, opens the engine's, settles what a restart
 /// left open and builds the engine over it. `epoch` names a set-aside legacy
-/// journal; `first_after` is the plan-id start ([`crate::plan::first_after`]).
+/// journal; `first_after` is the plan-id start ([`crate::engine::first_after`]).
 #[must_use]
 pub fn start(state_dir: &Path, me: u32, epoch: i64, first_after: u64) -> EngineJournal {
     let legacy = match legacy::fence(state_dir, me, epoch) {
@@ -282,7 +290,7 @@ pub fn start(state_dir: &Path, me: u32, epoch: i64, first_after: u64) -> EngineJ
             );
         }
     };
-    match SawEngine::new(journal, Arc::new(MemoryFacts::new()), first_after) {
+    match SawEngine::live(WriteJournal::File(Box::new(journal)), first_after) {
         Ok(engine) => EngineJournal::Ready(Box::new(Ready {
             engine,
             legacy,

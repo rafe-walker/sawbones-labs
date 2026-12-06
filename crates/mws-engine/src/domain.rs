@@ -15,7 +15,7 @@
 //! every step passes, [`Domain::validate_batch`] sees the whole list once
 //! (cycle checks and the like).
 
-use crate::engine::PlanRecord;
+use crate::engine::{PlanRecord, PlannedStep};
 use crate::principal::Principal;
 use crate::step::Step;
 use crate::version::Version;
@@ -212,6 +212,28 @@ pub trait Domain {
     fn validate_batch(&self, ctx: &Ctx<'_>, steps: &[Step], staged: &dyn Staged) -> BatchCheck {
         let _ = (ctx, steps, staged);
         BatchCheck::default()
+    }
+
+    /// Judges one planned step again, at commit, against the facts as they
+    /// are now. The engine calls it for every step of the plan (a step that
+    /// planned as a no-op included) under the commit's lock, after the plan's
+    /// reads were compared and before the intent is journaled. An error
+    /// refuses the commit before any effect, exactly as a stale read does:
+    /// the plan is used up and the key stays free.
+    ///
+    /// This is for what a step checked at plan time without naming it in its
+    /// `reads`: a rule that holds or not, with no version to compare. The
+    /// step carries `no_op`, so a domain can also refuse a step that planned
+    /// as a no-op and would now apply. Default: `Ok`, nothing re-judged.
+    ///
+    /// # Errors
+    ///
+    /// A [`Problem`] naming the step; the engine fills in the index if
+    /// `step` is `None`. The code `version_conflict` is receipted as a
+    /// conflict (`repeat: read_first`), as a stale read is.
+    fn recheck(&self, ctx: &Ctx<'_>, planned: &PlannedStep) -> Result<(), Problem> {
+        let _ = (ctx, planned);
+        Ok(())
     }
 
     /// Whether the step only tightens (stop, off, cancel, restore). Such a

@@ -274,7 +274,6 @@ fn try_start_signed(
             allowed_signers,
             unit_id: unit_id.map(str::to_owned),
             allow_own_uid,
-            engine_journal: false,
         },
         move || real_host(config, &state),
     )?;
@@ -1787,7 +1786,6 @@ fn review_369_5_a_panic_on_the_bench_thread_ends_the_daemon_and_cuts_every_conne
             allowed_signers: None,
             unit_id: None,
             allow_own_uid: true,
-            engine_journal: false,
         },
         move || {
             let mut h = real_host(config, &state)?;
@@ -2686,7 +2684,6 @@ fn regression_498_a_mark_dated_after_the_bench_clock_stops_the_daemon_starting()
             allowed_signers: None,
             unit_id: None,
             allow_own_uid: true,
-            engine_journal: false,
         },
         move || real_host(config, &state),
     );
@@ -2704,10 +2701,10 @@ fn regression_498_a_mark_dated_after_the_bench_clock_stops_the_daemon_starting()
     }
 }
 
-// ---- Switch stage 4 (#538): the legacy-journal fence and the engine journal,
-// behind `--engine-journal` (`Settings::engine_journal`), off by default. ----
+// ---- Switch stages 4 and 5 (#538): the legacy-journal fence and the engine
+// journal, which every daemon start runs. ----
 
-/// [`try_start`] with the engine journal on.
+/// A start that does not wait for the daemon to be reachable.
 fn start_with_engine_journal(world: &World) -> Running {
     let text = world.config_text("", &[("mac-1", current_uid())]);
     std::fs::write(world.config_path(), text).unwrap();
@@ -2722,7 +2719,6 @@ fn start_with_engine_journal(world: &World) -> Running {
             allowed_signers: None,
             unit_id: None,
             allow_own_uid: true,
-            engine_journal: true,
         },
         move || real_host(config, &state),
     )
@@ -2824,18 +2820,22 @@ fn assert_fenced(w: &World, why: &str, before: &[u8], mirror_before: Option<&[u8
     text
 }
 
+/// There is no option any more: every start fences a legacy journal. A
+/// settled one is set aside, untouched, and the engine's journal starts.
 #[test]
-fn regression_538_engine_journal_is_off_by_default_and_leaves_a_legacy_journal_alone() {
-    let w = World::new("ej-off");
+fn regression_538_the_daemon_always_fences_a_legacy_journal_at_start() {
+    let w = World::new("ej-always");
     write_legacy_journal(&w.state, 1, false);
     let before = std::fs::read(legacy_file(&w.state)).unwrap();
     let d = start(&w, &[("mac-1", current_uid())]);
     let text = orient_text(&w);
-    assert!(!text.contains("engine journal"), "{text}");
+    assert!(text.contains("engine journal: ready"), "{text}");
+    assert!(text.contains("old journal: set aside, 2 entries"), "{text}");
     assert!(text.contains("writes: on"), "{text}");
     d.stop();
-    assert_eq!(std::fs::read(legacy_file(&w.state)).unwrap(), before);
-    assert!(named(&w.state.join("journal"), "intents.jrn.saw1").is_empty());
+    let aside = named(&w.state.join("journal"), "intents.jrn.saw1.");
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    assert_eq!(std::fs::read(&aside[0]).unwrap(), before);
 }
 
 #[test]
@@ -2849,8 +2849,8 @@ fn regression_538_fresh_state_starts_an_empty_engine_journal() {
         ),
         "{text}"
     );
-    // The old path has no journal beside it: it refuses writes.
-    assert!(text.contains("writes: read-only"), "{text}");
+    // The engine's journal is the only one: writes are on.
+    assert!(text.contains("writes: on"), "{text}");
     d.stop();
     assert_eq!(
         first_line_of(&legacy_mirror(&w.state)),

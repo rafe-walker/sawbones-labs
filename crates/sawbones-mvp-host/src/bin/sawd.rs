@@ -37,10 +37,10 @@ use sawbones_mvp_host::readers::real_opener_in;
 use sawbones_mvp_host::sim::SimWorld;
 use sawbones_mvp_host::{Bench, Host};
 
-const USAGE: &str = "usage: sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH] [--engine-journal]\n       sawd front [--socket PATH]\n       sawd config canonical FILE\n       sawd config diff FILE --state-dir DIR\n       sawd reload --state-dir DIR\n       sawd --sim | sawd --config FILE [--state-dir DIR] [--headless]   (single-process development mode, not for the brain)\n       sawd --help";
+const USAGE: &str = "usage: sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH]\n       sawd front [--socket PATH]\n       sawd config canonical FILE\n       sawd config diff FILE --state-dir DIR\n       sawd reload --state-dir DIR\n       sawd --sim | sawd --config FILE [--state-dir DIR] [--headless]   (single-process development mode, not for the brain)\n       sawd --help";
 
 /// Printed by `--help`.
-const HELP: &str = "sawd: the S.A.W. MVP host\n\nOn the brain:\n  sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH]\n      The S.A.W. host, run by the service user. It alone opens the instruments and the\n      state directory, opens each port once at start, and serves MCP on the Unix\n      socket named in the configuration (default /run/sawbones/sawd.sock). It\n      takes each caller from the socket's peer credentials and keeps one taint latch\n      per principal. The owner's signature on the configuration counts only with\n      --unit-id equal to the file's unit_id, and an allowed-signers file (default\n      /etc/sawbones/config_allowed_signers) that root or the daemon's user owns, in\n      directories only they can write.\n      --engine-journal (off by default, for the switch onto mws-engine): starts the engine's file\n      journal in the state directory after fencing the old journal (a settled one is renamed\n      aside, anything else keeps writes refused and orient says why). Checked and reported only:\n      no tool uses it yet, and until the switch the old write path refuses writes.\n  sawd front [--socket PATH]\n      What the MCP client runs (over ssh): connects to the daemon's socket and\n      relays bytes. Opens no device or state file and is trusted for nothing.\n  sawd config canonical FILE\n      Prints the canonical text of the parsed configuration: the text the owner signs\n      (ssh-keygen -Y sign -n sawbones-config). Comments, spacing and order do not change it.\n  sawd config diff FILE --state-dir DIR\n      Prints the lines that differ from the canonical text the daemon last accepted as\n      signed (config.signed in the state directory): '- ' removed, '+ ' added.\n  sawd reload --state-dir DIR\n      Run as the daemon's user: asks the running daemon to reload its configuration file\n      without a restart. It applies only a newly signed file (same signature checks as at\n      start, config_serial above the running one) that adds, removes or version-swaps\n      instrument drivers; anything else is refused with a restart-needed reason.\n\n\nSingle-process development mode (not for the brain: no principals, no separation,\nruns everything as whoever started it):\n  sawd --sim\n  sawd --config FILE [--state-dir DIR] [--headless]\n";
+const HELP: &str = "sawd: the S.A.W. MVP host\n\nOn the brain:\n  sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH]\n      The S.A.W. host, run by the service user. It alone opens the instruments and the\n      state directory, opens each port once at start, and serves MCP on the Unix\n      socket named in the configuration (default /run/sawbones/sawd.sock). It\n      takes each caller from the socket's peer credentials and keeps one taint latch\n      per principal. The owner's signature on the configuration counts only with\n      --unit-id equal to the file's unit_id, and an allowed-signers file (default\n      /etc/sawbones/config_allowed_signers) that root or the daemon's user owns, in\n      directories only they can write.\n  sawd front [--socket PATH]\n      What the MCP client runs (over ssh): connects to the daemon's socket and\n      relays bytes. Opens no device or state file and is trusted for nothing.\n  sawd config canonical FILE\n      Prints the canonical text of the parsed configuration: the text the owner signs\n      (ssh-keygen -Y sign -n sawbones-config). Comments, spacing and order do not change it.\n  sawd config diff FILE --state-dir DIR\n      Prints the lines that differ from the canonical text the daemon last accepted as\n      signed (config.signed in the state directory): '- ' removed, '+ ' added.\n  sawd reload --state-dir DIR\n      Run as the daemon's user: asks the running daemon to reload its configuration file\n      without a restart. It applies only a newly signed file (same signature checks as at\n      start, config_serial above the running one) that adds, removes or version-swaps\n      instrument drivers; anything else is refused with a restart-needed reason.\n\n\nSingle-process development mode (not for the brain: no principals, no separation,\nruns everything as whoever started it):\n  sawd --sim\n  sawd --config FILE [--state-dir DIR] [--headless]\n";
 
 /// The longest the loop sleeps between instrument polls.
 const MAX_WAIT: Duration = Duration::from_millis(1000);
@@ -353,7 +353,6 @@ fn daemon_main(args: Vec<std::ffi::OsString>) -> ! {
     let mut config_path: Option<PathBuf> = None;
     let mut state_dir: Option<PathBuf> = None;
     let mut allow_own_uid = false;
-    let mut engine_journal = false;
     let mut unit_id: Option<String> = None;
     let mut allowed_signers = PathBuf::from(sawbones_mvp_host::daemon::DEFAULT_ALLOWED_SIGNERS);
     let mut it = args.into_iter();
@@ -364,12 +363,6 @@ fn daemon_main(args: Vec<std::ffi::OsString>) -> ! {
         #[cfg(debug_assertions)]
         if arg.to_str() == Some("--allow-own-uid") {
             allow_own_uid = true;
-            continue;
-        }
-        // Off by default (switch stage 4): the engine's file journal beside the
-        // legacy-journal fence, checked and reported but not yet used by a tool.
-        if arg.to_str() == Some("--engine-journal") {
-            engine_journal = true;
             continue;
         }
         match (arg.to_str(), it.next()) {
@@ -407,7 +400,6 @@ fn daemon_main(args: Vec<std::ffi::OsString>) -> ! {
         allowed_signers: Some(allowed_signers),
         unit_id,
         allow_own_uid,
-        engine_journal,
     };
     // The host is built on the daemon's unit thread: it is not `Send`.
     let dir = state_dir;

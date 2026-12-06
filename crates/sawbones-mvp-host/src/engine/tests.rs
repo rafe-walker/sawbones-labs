@@ -11,9 +11,9 @@ use serde_json::{json, Map, Value};
 
 use super::*;
 use crate::daemon_config::PrincipalMap;
-use crate::plan::{check_step, UnitView};
+use crate::engine::check::{check_step, UnitView};
 
-fn who(name: &str) -> Principal {
+pub(super) fn who(name: &str) -> Principal {
     Principal {
         agent: name.to_owned(),
         session: SESSION.to_owned(),
@@ -21,7 +21,7 @@ fn who(name: &str) -> Principal {
     }
 }
 
-fn op(kind: &str, target: &str, args: Value) -> OpRequest {
+pub(super) fn op(kind: &str, target: &str, args: Value) -> OpRequest {
     OpRequest {
         op: kind.to_owned(),
         target: target.to_owned(),
@@ -30,7 +30,7 @@ fn op(kind: &str, target: &str, args: Value) -> OpRequest {
     }
 }
 
-fn note(text: &str) -> OpRequest {
+pub(super) fn note(text: &str) -> OpRequest {
     op("note.add", "unit", json!({ "text": text }))
 }
 
@@ -41,9 +41,9 @@ fn rig() -> (SawEngine<MemoryJournal>, Arc<MemoryFacts>) {
     (e, facts)
 }
 
-const KEY: &str = "unit-test-key-01";
+pub(super) const KEY: &str = "unit-test-key-01";
 
-fn mws(r: &Reply) -> Value {
+pub(super) fn mws(r: &Reply) -> Value {
     r.receipt.as_ref().unwrap()["mws"].clone()
 }
 
@@ -60,14 +60,14 @@ fn the_config_is_pinned_to_the_saw_limits() {
     assert_eq!(c.hold_max_ttl_ms, 900_000);
     assert_eq!(c.max_holds_per_principal, 4);
     assert_eq!(c.commit_tool, "invoke_safe");
-    assert_eq!(c.max_steps, crate::plan::MAX_STEPS);
-    assert_eq!(c.plan_ttl_ms, crate::plan::PLAN_TTL_MS);
+    assert_eq!(c.max_steps, crate::engine::MAX_STEPS);
+    assert_eq!(c.plan_ttl_ms, crate::engine::PLAN_TTL_MS);
     assert_eq!(
         c.max_plans_per_principal,
-        crate::plan::MAX_PLANS_PER_PRINCIPAL
+        crate::engine::MAX_PLANS_PER_PRINCIPAL
     );
-    assert_eq!(c.max_live_plans, crate::plan::MAX_LIVE_PLANS);
-    assert_eq!(c.max_lapsed_ids, crate::plan::MAX_LAPSED_IDS);
+    assert_eq!(c.max_live_plans, crate::engine::MAX_LIVE_PLANS);
+    assert_eq!(c.max_lapsed_ids, crate::engine::MAX_LAPSED_IDS);
     // The engine's own default is the S.A.W.'s too, apart from the hold limits.
     let d = mws_engine::config::EngineConfig::default();
     assert_eq!(
@@ -331,17 +331,14 @@ fn a_misplaced_irreversible_step_is_refused_by_the_batch_check() {
 }
 
 #[test]
-fn kinds_without_an_effect_here_are_refused_at_plan_time_and_gaps_are_named() {
+fn timemark_is_planned_and_the_other_gaps_are_named() {
     let (mut e, facts) = rig();
     let a = who("agent-1");
     facts.set_handle("agent-1", "rd-1", "v:aaaa");
     let mark = op("timemark.add", "rd-1", json!({ "label": "step_one" }));
-    assert_eq!(
-        e.plan(&a, 0, std::slice::from_ref(&mark), None)
-            .unwrap_err()
-            .code(),
-        "not_in_this_phase"
-    );
+    // `timemark.add` is planned, as on the old path; it has no effect, so a
+    // commit of it is refused (`SawEngine::invoke` before the plan is used up).
+    assert!(e.plan(&a, 0, std::slice::from_ref(&mark), None).is_ok());
     // A stale version is still named first, as on the old path.
     let stale = OpRequest {
         if_version: Some("v:0000".to_owned()),
@@ -387,13 +384,13 @@ fn what_a_step_relies_on_is_what_the_domain_reads_back() {
     let mark_request = op("timemark.add", "rd-1", json!({ "label": "x" }));
     struct V<'a> {
         f: &'a MemoryFacts,
-        h: &'a crate::invoke::HoldStore,
+        h: &'a crate::engine::HoldStore,
     }
     impl UnitView for V<'_> {
         fn latch_clear(&self, w: &SawPrincipal) -> bool {
             self.f.latch_stamp(w).clear
         }
-        fn latch_stamp(&self, w: &SawPrincipal) -> crate::plan::LatchStamp {
+        fn latch_stamp(&self, w: &SawPrincipal) -> crate::engine::LatchStamp {
             self.f.latch_stamp(w)
         }
         fn instrument_enrolled(&self, id: &str) -> bool {
@@ -402,17 +399,14 @@ fn what_a_step_relies_on_is_what_the_domain_reads_back() {
         fn handle_version(&self, w: &SawPrincipal, h: &str) -> Option<String> {
             self.f.handle_version(w, h)
         }
-        fn hold_on(&self, i: &str) -> Option<crate::plan::HoldInfo> {
+        fn hold_on(&self, i: &str) -> Option<crate::engine::HoldInfo> {
             self.h.on(i).cloned()
         }
-        fn hold(&self, id: &str) -> Option<crate::plan::HoldInfo> {
+        fn hold(&self, id: &str) -> Option<crate::engine::HoldInfo> {
             self.h.get(id).cloned()
         }
         fn outcome_unknown(&self, _: &str) -> bool {
             false
-        }
-        fn last_settled(&self, _: &str) -> u64 {
-            0
         }
     }
     let d = e.engine().domain();
@@ -466,7 +460,11 @@ fn a_hold_that_changed_since_the_plan_is_a_conflict() {
 fn a_step_that_needs_a_clear_latch_is_stopped_by_the_hook() {
     use mws_engine::domain::{HostHook, Resolved};
     let facts = Arc::new(MemoryFacts::new());
-    let mut hook = SawHook::new(facts.clone(), Arc::new(AtomicBool::new(false)));
+    let mut hook = SawHook::new(
+        facts.clone(),
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(std::sync::Mutex::new(Vec::new())),
+    );
     let a = who("agent-1");
     let ctx = Ctx {
         principal: &a,

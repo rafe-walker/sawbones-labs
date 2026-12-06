@@ -657,20 +657,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         guarantee: Guarantee,
     ) -> Result<PlanRecord, PlanRefusal> {
         self.prune(ctx.now_ms);
-        if steps.is_empty() || steps.len() > self.config.max_steps {
-            return Err(PlanRefusal::one(
-                "invalid_arguments",
-                &format!("a plan holds 1 to {} steps", self.config.max_steps),
-                "send between one and the most steps",
-            ));
-        }
-        if guarantee == Guarantee::Compensated {
-            return Err(PlanRefusal::one(
-                "guarantee_unavailable",
-                "compensated is not built",
-                "ask for all_or_nothing or ordered_stop",
-            ));
-        }
+        self.shape_check(&steps, guarantee)?;
         let mine = ctx.principal.plan_scope();
         if self
             .plans
@@ -687,7 +674,37 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                 "commit or let earlier plans expire, then plan again",
             ));
         }
+        let record = self.build_plan(ctx, steps, guarantee)?;
+        self.plans.insert(record.n, record.clone());
+        Ok(record)
+    }
 
+    fn shape_check(&self, steps: &[Step], guarantee: Guarantee) -> Result<(), PlanRefusal> {
+        if steps.is_empty() || steps.len() > self.config.max_steps {
+            return Err(PlanRefusal::one(
+                "invalid_arguments",
+                &format!("a plan holds 1 to {} steps", self.config.max_steps),
+                "send between one and the most steps",
+            ));
+        }
+        if guarantee == Guarantee::Compensated {
+            return Err(PlanRefusal::one(
+                "guarantee_unavailable",
+                "compensated is not built",
+                "ask for all_or_nothing or ordered_stop",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks every step and builds the record, taking the next plan number;
+    /// it neither counts against a cap nor enters the live table.
+    fn build_plan(
+        &mut self,
+        ctx: &Ctx<'_>,
+        steps: Vec<Step>,
+        guarantee: Guarantee,
+    ) -> Result<PlanRecord, PlanRefusal> {
         let mut staged = StagedMap::default();
         let mut defined: BTreeSet<String> = BTreeSet::new();
         let mut problems: Vec<Problem> = Vec::new();
@@ -813,7 +830,6 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             suggested_key,
             warnings: batch.warnings,
         };
-        self.plans.insert(n, record.clone());
         Ok(record)
     }
 
@@ -914,6 +930,71 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         }
     }
 
+    /// Plans `steps` and commits them in one call, without taking a slot in
+    /// the live-plan table: the plan is built (and every step checked) as
+    /// [`Engine::plan`] does, but it is never stored, so it counts against
+    /// neither `max_live_plans` nor `max_plans_per_principal` and cannot be
+    /// committed a second time. Its number is still taken from the run's
+    /// sequence, so the receipt names a plan id (`pl-<n>`) no other plan has.
+    ///
+    /// The order is [`Engine::commit`]'s, with the key first: a malformed key
+    /// is refused; a key already bound answers with the stored receipt (or
+    /// `in_progress`) **before** the steps are looked at, whatever they are.
+    /// The engine cannot tell whether the repeated request is the same one,
+    /// since no plan digest exists yet: a host that must refuse a reused key
+    /// compares the requests itself first, as S.A.W.'s direct path does. Then
+    /// the plan is built, checked again under the same lock
+    /// ([`Domain::recheck`] included), the intent journaled first, and the
+    /// receipt made as for a committed plan.
+    ///
+    /// # Errors
+    ///
+    /// A [`PlanRefusal`] when the steps would not make a plan; no key is
+    /// bound and nothing is written then.
+    pub fn plan_and_commit(
+        &mut self,
+        ctx: &Ctx<'_>,
+        steps: Vec<Step>,
+        guarantee: Guarantee,
+        key: &str,
+    ) -> Result<Receipt, PlanRefusal> {
+        self.prune(ctx.now_ms);
+        let who = ctx.principal;
+        if !key_ok(key, self.config.max_key_len) {
+            return Ok(self.refused(
+                ctx,
+                "none",
+                None,
+                Refusal::new(
+                    "invalid_arguments",
+                    "the idempotency key is empty, too long or has a character outside A-Z a-z 0-9 . _ : -",
+                    "send a key such as the suggested one",
+                ),
+            ));
+        }
+        match self.index.lookup_bound(who, key) {
+            KeyStatus::Replay(r) => return Ok(self.replay(ctx, "none", &r)),
+            KeyStatus::InFlight { intent } => return Ok(self.in_progress(ctx, "none", intent)),
+            _ => {}
+        }
+        self.shape_check(&steps, guarantee)?;
+        if self.next - self.start >= MAX_PLANS_PER_RUN {
+            return Err(PlanRefusal::one(
+                "too_many_plans",
+                "too many plans this run",
+                "restart the host to continue",
+            ));
+        }
+        let plan = self.build_plan(ctx, steps, guarantee)?;
+        if let Err(r) = self.precheck(ctx, &plan) {
+            return Ok(self.refused(ctx, &plan.id(), Some(&plan), r.used_up()));
+        }
+        Ok(match self.journal.mode() {
+            Mode::Ordered => self.commit_ordered(ctx, &plan, key),
+            Mode::Atomic => self.commit_atomic(ctx, &plan, key),
+        })
+    }
+
     /// What `key` did for this agent, if anything: the stored receipt (with
     /// any version the store minted added), or an `in_progress` receipt for
     /// an intent with no outcome. `None` for a key never bound, or released
@@ -978,7 +1059,8 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         t
     }
 
-    /// Every check that can be made before an effect: versions, then holds.
+    /// Every check that can be made before an effect: versions, the domain's
+    /// own re-judging of each step ([`Domain::recheck`]), then holds.
     // Refusal is large, but it is built once per refused commit and never
     // crosses the crate boundary.
     #[allow(clippy::result_large_err)]
@@ -987,6 +1069,14 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             let current = self.domain.current_version(&target);
             if current.as_ref() != Some(&want) {
                 return Err(Refusal::conflict(&target, current.as_ref(), None));
+            }
+        }
+        for s in &plan.steps {
+            if let Err(p) = self.domain.recheck(ctx, s) {
+                let mut r = Refusal::from_problem(&p);
+                r.step = r.step.or(Some(s.index));
+                r.conflict = p.code == "version_conflict";
+                return Err(r);
             }
         }
         for s in plan.steps.iter().filter(|s| !s.no_op) {

@@ -25,8 +25,6 @@
 //! before a restart never equals one made after it), and a persistent store
 //! can implement the trait later without any tool changing.
 
-use std::collections::BTreeMap;
-
 use sha2::{Digest as _, Sha256};
 
 use sawbones_instrument::vocab::{quantity, unit};
@@ -45,10 +43,6 @@ const MAX_SHIFT: i64 = 40;
 
 /// Tag of the content hash of a stored set of readings.
 pub const EVIDENCE_TAG: &[u8] = b"saw/evidence/rd/1";
-/// Tag of the digest of a subject's content, before versioning.
-pub const CONTENT_TAG: &[u8] = b"saw/version-content/1";
-/// Tag of a version token.
-pub const VERSION_TAG: &[u8] = b"saw/version/1";
 
 /// `text` (a `DecimalValue`: optional sign, digits with an optional point,
 /// optional exponent) in the design's grammar, or `None` when it cannot be
@@ -398,44 +392,6 @@ pub fn evidence_hash(channels: &[(String, Vec<Reading>)]) -> [u8; 32] {
     h.finalize().into()
 }
 
-/// The digest of a subject's content (its stable typed form, as JSON).
-#[must_use]
-pub fn content_digest(canonical: &[u8]) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(CONTENT_TAG);
-    h.update(canonical);
-    h.finalize().into()
-}
-
-/// What counts generations of each subject's content. **The seam for the
-/// persistent store**: a store that remembers generations across restarts
-/// implements this and replaces [`MemoryLedger`] with
-/// `Bench::set_version_ledger`; no tool changes.
-///
-/// Only the host's own observation moves a generation ([`observe`]); a read
-/// only looks up ([`current`]) and records nothing, so what one principal
-/// reads can never change a token another principal sees (#380).
-///
-/// [`observe`]: VersionLedger::observe
-/// [`current`]: VersionLedger::current
-pub trait VersionLedger: Send {
-    /// The host saw `digest` as the content of `subject` at a tick. The
-    /// generation moves (1 the first time) when the digest is not the one
-    /// last observed, and never goes back to one it has used.
-    fn observe(&mut self, subject: &str, digest: &[u8; 32]);
-
-    /// The generation a read of `subject` with `digest` uses, recording
-    /// nothing: the last observed generation when `digest` is the one last
-    /// observed, one more when it is not (the content changed since the last
-    /// tick; the next observation of it will count the same generation), and
-    /// 0 for a subject never observed.
-    fn current(&self, subject: &str, digest: &[u8; 32]) -> u64;
-
-    /// A value that differs between runs of the host, hashed into every
-    /// token so tokens never repeat across a restart that resets the count.
-    fn epoch(&self) -> i64;
-}
-
 /// A version epoch that differs between runs of the host: the system clock
 /// and the process id. The simulated unit's own clock always starts at the
 /// same instant, so it cannot seed one. The daemon does not trust this (a
@@ -447,90 +403,15 @@ pub fn process_epoch() -> UtcNanos {
     UtcNanos::from_unix_nanos(now.wrapping_add(i64::from(std::process::id())))
 }
 
-/// Generations in memory. They start again when the host does.
-#[derive(Debug)]
-pub struct MemoryLedger {
-    epoch: i64,
-    seen: BTreeMap<String, ([u8; 32], u64)>,
-}
+/// The version ledger, the content digest and the minted `v:`/`pv:` token
+/// are the engine's ([`mws_engine::version`]): the tags are `mws/...`, and the
+/// ledger is the seam for a persistent store (`Bench::set_version_ledger`).
+pub use mws_engine::version::{content_digest, token, MemoryLedger, VersionLedger};
 
-impl MemoryLedger {
-    /// A ledger whose epoch is `start`, the host clock's time at its start.
-    #[must_use]
-    pub fn new(start: UtcNanos) -> Self {
-        MemoryLedger::with_epoch(start.nanos_since(UtcNanos::from_unix_nanos(0)))
-    }
-
-    /// A ledger with this epoch.
-    #[must_use]
-    pub fn with_epoch(epoch: i64) -> Self {
-        MemoryLedger {
-            epoch,
-            seen: BTreeMap::new(),
-        }
-    }
-
-    /// The generation last observed for `subject`, if any (for tests).
-    #[must_use]
-    pub fn observed(&self, subject: &str) -> Option<u64> {
-        self.seen.get(subject).map(|(_, g)| *g)
-    }
-
-    /// How many subjects have been observed (for tests).
-    #[must_use]
-    pub fn subjects(&self) -> usize {
-        self.seen.len()
-    }
-}
-
-impl VersionLedger for MemoryLedger {
-    fn observe(&mut self, subject: &str, digest: &[u8; 32]) {
-        match self.seen.get_mut(subject) {
-            Some((last, generation)) => {
-                if last != digest {
-                    *last = *digest;
-                    *generation = generation.saturating_add(1);
-                }
-            }
-            None => {
-                self.seen.insert(subject.to_owned(), (*digest, 1));
-            }
-        }
-    }
-
-    fn current(&self, subject: &str, digest: &[u8; 32]) -> u64 {
-        match self.seen.get(subject) {
-            Some((last, generation)) if last == digest => *generation,
-            Some((_, generation)) => generation.saturating_add(1),
-            None => 0,
-        }
-    }
-
-    fn epoch(&self) -> i64 {
-        self.epoch
-    }
-}
-
-/// A version token for `subject` at `generation` with `digest`.
-/// `complete` is true for a complete read (`v:`), false for a projected or
-/// cut one (`pv:`).
+/// A ledger whose epoch is `start`, the host clock's time at its start.
 #[must_use]
-pub fn token(
-    epoch: i64,
-    subject: &str,
-    generation: u64,
-    digest: &[u8; 32],
-    complete: bool,
-) -> String {
-    let mut h = Sha256::new();
-    h.update(VERSION_TAG);
-    h.update(epoch.to_be_bytes());
-    put(&mut h, subject.as_bytes());
-    h.update(generation.to_be_bytes());
-    h.update(digest);
-    h.update([u8::from(complete)]);
-    let out: [u8; 32] = h.finalize().into();
-    format!("{}{}", if complete { "v:" } else { "pv:" }, hex(&out[..8]))
+pub fn ledger_at(start: UtcNanos) -> MemoryLedger {
+    MemoryLedger::with_epoch(start.nanos_since(UtcNanos::from_unix_nanos(0)))
 }
 
 #[cfg(test)]
@@ -665,7 +546,7 @@ mod tests {
 
     #[test]
     fn a_token_never_comes_back_after_a_b_a() {
-        let mut ledger = MemoryLedger::new(UtcNanos::from_unix_nanos(5));
+        let mut ledger = ledger_at(UtcNanos::from_unix_nanos(5));
         let a = content_digest(b"A");
         let b = content_digest(b"B");
         let mut seen = Vec::new();
@@ -688,7 +569,7 @@ mod tests {
     /// someone reads, so A, B, A with no read during B gives a new token.
     #[test]
     fn regression_380_a_token_never_comes_back_after_a_b_a_without_a_read() {
-        let mut ledger = MemoryLedger::new(UtcNanos::from_unix_nanos(5));
+        let mut ledger = ledger_at(UtcNanos::from_unix_nanos(5));
         let a = content_digest(b"A");
         let b = content_digest(b"B");
         ledger.observe("usb", &a);

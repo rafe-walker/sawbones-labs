@@ -1,10 +1,9 @@
 //! [`SawDomain`]: S.A.W.'s kinds as an [`mws_engine::domain::Domain`].
 //!
-//! Nothing here classifies a step a second time. Each step is judged by the
-//! planner's own [`crate::plan::check_step`] over a [`UnitView`] built from
-//! [`SawFacts`] and the domain's own holds; the effect of the kinds that live
-//! in memory is [`crate::invoke::run_unit_step`], the function the old path
-//! runs. What the engine adds is mapped, not re-derived:
+//! Nothing here classifies a step twice. Each step is judged by
+//! [`super::check::check_step`] over a [`UnitView`] built from [`SawFacts`]
+//! and the domain's own [`Lane`]; the effect of every kind is
+//! [`Lane::run`]. What the engine adds is mapped, not re-derived:
 //!
 //! - what a step relies on (`relies_on`) becomes an engine *read*: a subject
 //!   and a [`Version`]. The subject carries the principal and the kind of
@@ -20,19 +19,27 @@ use std::sync::Arc;
 use mws_engine::domain::{
     Applied, BatchCheck, Check, Ctx, Domain, Problem, Resolved, Staged, Vocabulary,
 };
+use mws_engine::engine::PlannedStep;
 use mws_engine::step::Step;
 use mws_engine::version::Version;
 use sawbones_policy::ops::OpKind;
-use serde_json::json;
+use sawbones_reading::UtcNanos;
+use serde_json::{json, Value};
 
-use crate::invoke::{self, HoldStore, NoteLog};
+use super::check::{self, HoldInfo, LatchStamp, OpRequest, StepVerdict, UnitView, VOCAB_VERSION};
+use super::lane::{HoldStore, Landed, Lane, NoteLog, Undo};
+use crate::capture;
 use crate::journal::Principal as SawPrincipal;
-use crate::plan::{self, HoldInfo, LatchStamp, OpRequest, StepVerdict, UnitView, VOCAB_VERSION};
+use crate::operator::{NodeInfo, Seen};
+
+/// The kind of the step the engine's put-back applies to take back a landed
+/// step ([`Domain::inverse`]). It is never planned or validated.
+pub const UNDO_KIND: &str = "saw.undo";
 
 /// What the engine path reads of the S.A.W. besides its own holds and notes.
 ///
 /// The daemon implements it once, over the instruments, each principal's
-/// latch and store, and the journal. Unlike [`crate::invoke::UnitFacts`] it is
+/// latch and store, and the journal. It is
 /// not made per call: the engine lives for the whole run and serves every
 /// principal, so each question names the principal.
 pub trait SawFacts: Send + Sync {
@@ -53,6 +60,35 @@ pub trait SawFacts: Send + Sync {
     /// What the host does after a step landed (the latch's trip after a step
     /// that brings outside content in). The default does nothing.
     fn after_step(&self, _who: &SawPrincipal, _kind: Option<OpKind>, _summary: &str) {}
+    /// The node `name` for `operator.request`: the owner's signed statement
+    /// and the meter's state now. `None`: there is no such node.
+    fn node(&self, _name: &str) -> Option<NodeInfo> {
+        None
+    }
+    /// One look at `source` now, the baseline a request is judged from.
+    fn seen(&self, _source: &str) -> Option<Seen> {
+        None
+    }
+    /// Reads `capture.start`'s arguments for instrument `target` against the
+    /// S.A.W.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, when the S.A.W. keeps no captures or the arguments fail.
+    fn capture_spec(
+        &self,
+        _target: &str,
+        _args: &serde_json::Map<String, Value>,
+    ) -> Result<capture::Spec, capture::Refusal> {
+        Err(capture::Refusal {
+            code: "not_in_this_phase",
+            reason: "this S.A.W. keeps no captures here",
+        })
+    }
+    /// The host's time.
+    fn now(&self) -> UtcNanos {
+        UtcNanos::from_unix_nanos(0)
+    }
 }
 
 /// The word the digest and the re-check use for a latch stamp.
@@ -61,29 +97,24 @@ pub fn latch_word(s: LatchStamp) -> String {
     format!("latch:{}:{}:{}", u8::from(s.clear), s.by, s.turn)
 }
 
-/// The kinds the engine path has an effect for. The others are refused at
-/// plan time with `not_in_this_phase` until their state (jobs, captures)
-/// moves in.
+/// The kinds the engine path has an effect for: every kind but
+/// `timemark.add`, which is planned and has no effect built yet (a commit
+/// that holds one is refused before any effect, `not_in_this_phase`).
 #[must_use]
 pub const fn kind_is_served(kind: OpKind) -> bool {
-    matches!(
-        kind,
-        OpKind::NoteAdd | OpKind::HoldAcquire | OpKind::HoldRelease
-    )
+    !matches!(kind, OpKind::TimemarkAdd)
 }
 
 /// S.A.W.'s kinds over the engine's [`Domain`] trait.
 pub struct SawDomain {
     facts: Arc<dyn SawFacts>,
-    holds: HoldStore,
-    notes: NoteLog,
+    lane: Lane,
 }
 
 impl std::fmt::Debug for SawDomain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SawDomain")
-            .field("holds", &self.holds.list().len())
-            .field("notes", &self.notes.notes().len())
+            .field("lane", &self.lane)
             .finish_non_exhaustive()
     }
 }
@@ -91,7 +122,7 @@ impl std::fmt::Debug for SawDomain {
 /// The planner's [`UnitView`] over the facts and the domain's holds.
 struct View<'a> {
     facts: &'a dyn SawFacts,
-    holds: &'a HoldStore,
+    lane: &'a Lane,
 }
 
 impl UnitView for View<'_> {
@@ -111,17 +142,29 @@ impl UnitView for View<'_> {
         self.facts.handle_version(who, handle)
     }
     fn hold_on(&self, instrument: &str) -> Option<HoldInfo> {
-        self.holds.on(instrument).cloned()
+        self.lane.holds.on(instrument).cloned()
     }
     fn hold(&self, id: &str) -> Option<HoldInfo> {
-        self.holds.get(id).cloned()
+        self.lane.holds.get(id).cloned()
     }
     fn outcome_unknown(&self, target: &str) -> bool {
         self.facts.outcome_unknown(target)
     }
-    fn last_settled(&self, _target: &str) -> u64 {
-        // The engine suggests its own key, from the digest alone.
-        0
+    fn node(&self, name: &str) -> Option<NodeInfo> {
+        self.facts.node(name)
+    }
+    fn capture_spec(
+        &self,
+        target: &str,
+        args: &serde_json::Map<String, Value>,
+    ) -> Result<capture::Spec, capture::Refusal> {
+        self.facts.capture_spec(target, args)
+    }
+    fn capture_on(&self, instrument: &str) -> Option<capture::JobInfo> {
+        self.lane.captures.on(instrument)
+    }
+    fn capture_job(&self, id: &str) -> Option<capture::JobInfo> {
+        self.lane.captures.job(id)
     }
 }
 
@@ -142,6 +185,15 @@ fn refused(index: usize, code: &str, fix: &str) -> Check {
         &format!("the step would be refused ({code})"),
         fix,
     )])
+}
+
+/// The refusal for a plan whose highest step is not in the safe lane: the
+/// code and the name of the tool that takes it (#449).
+#[must_use]
+pub(crate) fn lane_refusal(
+    lane: sawbones_policy::ops::Lane,
+) -> Option<(&'static str, &'static str)> {
+    (lane != sawbones_policy::ops::Lane::Safe).then(|| ("wrong_tool", lane.tool()))
 }
 
 /// The planner's request for an engine step.
@@ -179,33 +231,85 @@ pub fn latch_subject(who: &SawPrincipal) -> String {
 }
 
 impl SawDomain {
-    /// A domain with empty holds and notes over `facts`.
+    /// A domain with an empty lane over `facts`; job handles start above
+    /// `job_start`.
     #[must_use]
-    pub fn new(facts: Arc<dyn SawFacts>) -> Self {
+    pub fn new(facts: Arc<dyn SawFacts>, job_start: u64) -> Self {
         Self {
             facts,
-            holds: HoldStore::default(),
-            notes: NoteLog::default(),
+            lane: Lane::new(job_start),
         }
     }
 
     /// The holds (`hd-N`).
     #[must_use]
     pub fn holds(&self) -> &HoldStore {
-        &self.holds
+        &self.lane.holds
     }
 
     /// The unit log (`nt-N`).
     #[must_use]
     pub fn notes(&self) -> &NoteLog {
-        &self.notes
+        &self.lane.notes
+    }
+
+    /// The holds, the notes, the requests and the captures.
+    #[must_use]
+    pub fn lane(&self) -> &Lane {
+        &self.lane
+    }
+
+    /// The lane, to change it (the daemon's tick).
+    pub fn lane_mut(&mut self) -> &mut Lane {
+        &mut self.lane
+    }
+
+    /// Every step of `ops` judged as it is now (what `plan` reports for a
+    /// refused list), in the caller's order.
+    pub(crate) fn verdicts(
+        &self,
+        who: &SawPrincipal,
+        ops: &[OpRequest],
+    ) -> Vec<check::PlannedStep> {
+        check::verdicts(ops, who, &self.view())
     }
 
     fn view(&self) -> View<'_> {
         View {
             facts: &*self.facts,
-            holds: &self.holds,
+            lane: &self.lane,
         }
+    }
+}
+
+/// What a landed step left, as the journaled `before` the put-back reads.
+fn undo_json(undo: &Undo) -> Option<Value> {
+    match undo {
+        Undo::None => None,
+        Undo::ReleaseHold(id) => Some(json!({ "undo": "release_hold", "id": id })),
+        Undo::RestoreHold(h) => {
+            Some(json!({ "undo": "restore_hold", "id": h.id, "instrument": h.instrument }))
+        }
+        Undo::RemoveNote(id) => Some(json!({ "undo": "remove_note", "id": id })),
+        Undo::CancelJob(id) => Some(json!({ "undo": "cancel_job", "id": id })),
+        Undo::CancelCapture(id) => Some(json!({ "undo": "cancel_capture", "id": id })),
+    }
+}
+
+fn undo_step(how: &str, id: &str, instrument: Option<&str>) -> Step {
+    let mut args = serde_json::Map::new();
+    args.insert("how".into(), json!(how));
+    if let Some(i) = instrument {
+        args.insert("instrument".into(), json!(i));
+    }
+    Step {
+        kind: UNDO_KIND.to_owned(),
+        target: Some(id.to_owned()),
+        args,
+        if_version: None,
+        bind: None,
+        fences: std::collections::BTreeMap::new(),
+        for_each: None,
     }
 }
 
@@ -241,15 +345,30 @@ impl Domain for SawDomain {
             "latch" => latch_word(self.facts.latch_stamp(&who)),
             "rd" => self.facts.handle_version(&who, id)?,
             "hold" if id.starts_with("hd-") => {
-                let h = self.holds.get(id).filter(|h| h.principal == who)?;
+                let h = self.lane.holds.get(id).filter(|h| h.principal == who)?;
                 format!("hold:{}", h.id)
             }
-            "hold" => match self.holds.on(id) {
+            "hold" => match self.lane.holds.on(id) {
                 None => "hold:none".to_owned(),
                 Some(h) if h.principal == who => "hold:self".to_owned(),
                 Some(_) => "hold:other".to_owned(),
             },
-            // Jobs and captures keep their state in the daemon, not here.
+            "capture" => match self.lane.captures.on(id) {
+                None => "capture:none".to_owned(),
+                Some(_) => "capture:running".to_owned(),
+            },
+            "job" => {
+                let j = self
+                    .lane
+                    .captures
+                    .job(id)
+                    .filter(|j| j.owner == who.as_str())?;
+                format!(
+                    "job:{}:{}",
+                    j.id,
+                    if j.running { "running" } else { "ended" }
+                )
+            }
             _ => return None,
         };
         Some(Version(word))
@@ -274,16 +393,9 @@ impl Domain for SawDomain {
                 "op, target, args and if_version, nothing else",
             );
         }
-        let planned = plan::check_step(index, &op_request(step), &who, &self.view());
+        let planned = check::check_step(index, &op_request(step), &who, &self.view());
         if let StepVerdict::Refused { code, fix } = planned.verdict {
             return refused(index, code, fix);
-        }
-        if !planned.kind.is_some_and(kind_is_served) {
-            return refused(
-                index,
-                "not_in_this_phase",
-                "this kind has no effect on the engine path yet; leave it out",
-            );
         }
         if planned.verdict == StepVerdict::NoOp {
             return Check::NoOp;
@@ -315,7 +427,7 @@ impl Domain for SawDomain {
         // A plan above the safe lane goes through another tool; this engine's
         // commit tool is invoke_safe. (No kind is above safe today.)
         let lane = kinds.iter().map(|k| k.declaration().lane).max();
-        if let Some((code, tool)) = lane.and_then(invoke::lane_refusal) {
+        if let Some((code, tool)) = lane.and_then(lane_refusal) {
             out.problems.push(problem(
                 None,
                 code,
@@ -323,7 +435,7 @@ impl Domain for SawDomain {
                 &format!("this plan goes through {tool}"),
             ));
         }
-        if let Err((code, fix)) = plan::strongest(&kinds) {
+        if let Err((code, fix)) = check::strongest(&kinds) {
             out.problems.push(problem(
                 None,
                 code,
@@ -335,13 +447,28 @@ impl Domain for SawDomain {
         // the S.A.W. as it is now, not as the earlier step leaves it.
         if let Ok(who) = who_of(ctx) {
             let mut seen: Vec<String> = Vec::new();
+            let mut capturing: Vec<String> = Vec::new();
             for (i, s) in steps.iter().enumerate() {
+                if OpKind::parse(&s.kind) == Some(OpKind::CaptureStart) {
+                    let t = s.target.clone().unwrap_or_default();
+                    if capturing.contains(&t) {
+                        out.problems.push(problem(
+                            Some(i),
+                            "conflicting_steps",
+                            "two capture.start steps on one instrument in one plan",
+                            "one capture.start per instrument in a plan; plan the next after this one commits",
+                        ));
+                    } else {
+                        capturing.push(t);
+                    }
+                    continue;
+                }
                 let instrument = match OpKind::parse(&s.kind) {
                     Some(OpKind::HoldAcquire) => s.target.clone(),
                     Some(OpKind::HoldRelease) => s
                         .target
                         .as_deref()
-                        .and_then(|t| self.holds.get(t))
+                        .and_then(|t| self.lane.holds.get(t))
                         .filter(|h| h.principal == who)
                         .map(|h| h.instrument.clone()),
                     _ => None,
@@ -363,6 +490,43 @@ impl Domain for SawDomain {
         out
     }
 
+    /// The commit's judgement of every step again, by the same `check_step`
+    /// that planned it, over the facts as they are now. `relies_on` covers
+    /// what a step named (a reading's version, a hold, a running capture, the
+    /// latch); this covers the rest, which `invoke_safe`'s revalidation
+    /// always re-ran: the `operator.request` stimulus-function and node
+    /// rules, an intent of unknown outcome on the target, an instrument
+    /// enrolled and then detached. A step that planned fine and is now
+    /// refused, or that planned as a no-op and would now apply, refuses the
+    /// commit before any effect.
+    fn recheck(&self, ctx: &Ctx<'_>, planned: &PlannedStep) -> Result<(), Problem> {
+        let who = who_of(ctx).map_err(|p| Problem {
+            step: Some(planned.index),
+            ..p
+        })?;
+        let now = check::check_step(
+            planned.index,
+            &op_request(&planned.step),
+            &who,
+            &self.view(),
+        );
+        match now.verdict {
+            StepVerdict::Refused { code, fix } => Err(problem(
+                Some(planned.index),
+                code,
+                &format!("the step is now refused ({code})"),
+                fix,
+            )),
+            StepVerdict::WouldApply if planned.no_op => Err(problem(
+                Some(planned.index),
+                "version_conflict",
+                "the step planned as a no-op and would now change something",
+                "read it again, then plan again; the key is free",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     fn only_tightens(&self, step: &Step) -> bool {
         // Ending a job or a capture is the one thing that only stops things.
         matches!(
@@ -376,40 +540,101 @@ impl Domain for SawDomain {
             step: Some(step.index),
             ..p
         })?;
-        let kind = OpKind::parse(&step.step.kind);
         let target = step.step.target.as_deref().unwrap_or("");
-        let tripped = !self.facts.latch_stamp(&who).clear;
-        let before = (kind == Some(OpKind::HoldRelease))
-            .then(|| self.holds.get(target))
-            .flatten()
-            .map(|h| json!({ "id": h.id, "instrument": h.instrument }));
-        match invoke::run_unit_step(
-            &mut self.holds,
-            &mut self.notes,
-            kind.filter(|k| kind_is_served(*k)),
-            target,
-            &step.step.args,
-            &who,
-            tripped,
-        ) {
-            Some(Ok(landed)) => Ok(Applied {
-                target: landed.id,
-                before,
-                version: None,
-                summary: format!("{} landed", step.step.kind),
-            }),
-            Some(Err(code)) => Err(problem(
-                Some(step.index),
-                code,
-                &format!("the step could not run ({code})"),
-                "nothing was changed by this step",
-            )),
-            None => Err(problem(
-                Some(step.index),
-                "not_in_this_phase",
-                "this kind has no effect on the engine path yet",
-                "leave it out",
-            )),
+        if step.step.kind == UNDO_KIND {
+            return self.undo(step, &who, target);
         }
+        let kind = OpKind::parse(&step.step.kind);
+        let tripped = !self.facts.latch_stamp(&who).clear;
+        let landed: Landed = self
+            .lane
+            .run(kind, target, &step.step.args, &who, tripped, &*self.facts)
+            .map_err(|code| {
+                problem(
+                    Some(step.index),
+                    code,
+                    &format!("the step could not run ({code})"),
+                    "nothing was changed by this step",
+                )
+            })?;
+        let summary = landed
+            .notice
+            .clone()
+            .unwrap_or_else(|| format!("{} landed", step.step.kind));
+        Ok(Applied {
+            target: landed.id,
+            before: undo_json(&landed.undo),
+            version: None,
+            summary,
+        })
+    }
+
+    /// Takes a landed step back from what `apply` journaled in `before`. Every
+    /// kind has an inverse, so an `all_or_nothing` list that fails after a step
+    /// landed is put back, as `invoke_safe` always did; a step that left
+    /// nothing (a hold already held, a job already ended) has a step that
+    /// keeps.
+    fn inverse(
+        &self,
+        step: &Step,
+        before: Option<&Value>,
+        _after_version: Option<&Version>,
+    ) -> Option<Step> {
+        let b = before.and_then(Value::as_object);
+        let word = b.and_then(|b| b.get("undo")).and_then(Value::as_str);
+        let id = b
+            .and_then(|b| b.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let instrument = b.and_then(|b| b.get("instrument")).and_then(Value::as_str);
+        let _ = step;
+        Some(match word {
+            Some(w) => undo_step(w, id, instrument),
+            None => undo_step("keep", "-", None),
+        })
+    }
+}
+
+impl SawDomain {
+    fn undo(
+        &mut self,
+        step: &Resolved,
+        who: &SawPrincipal,
+        target: &str,
+    ) -> Result<Applied, Problem> {
+        let how = step
+            .step
+            .args
+            .get("how")
+            .and_then(Value::as_str)
+            .unwrap_or("keep");
+        let at = self.facts.now();
+        let landed = match how {
+            "release_hold" => Undo::ReleaseHold(target.to_owned()),
+            "restore_hold" => {
+                let instrument = step
+                    .step
+                    .args
+                    .get("instrument")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                Undo::RestoreHold(HoldInfo {
+                    id: target.to_owned(),
+                    instrument: instrument.to_owned(),
+                    principal: who.clone(),
+                })
+            }
+            "remove_note" => Undo::RemoveNote(target.to_owned()),
+            "cancel_job" => Undo::CancelJob(target.to_owned()),
+            "cancel_capture" => Undo::CancelCapture(target.to_owned()),
+            _ => Undo::None,
+        };
+        self.lane.undo(landed, at);
+        Ok(Applied {
+            target: None,
+            before: None,
+            version: None,
+            summary: "put back".to_owned(),
+        })
     }
 }
