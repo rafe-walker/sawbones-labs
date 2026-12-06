@@ -55,7 +55,7 @@ pub use broker::{
 };
 pub use config::{Limits, ProcLimits, SpawnSpec};
 pub use process::{CallError, Stats, StatsSnapshot};
-pub use remote::{RemoteConfig, RemoteInstrument, RemoteState, SwapError, SwapTo};
+pub use remote::{RemoteConfig, RemoteInstrument, RemoteState, SubscribeSpec, SwapError, SwapTo};
 pub use scpi::ScpiMeterTable;
 pub use sysfs::{SysfsLink, SysfsRead};
 pub use widen::{widening, Widening};

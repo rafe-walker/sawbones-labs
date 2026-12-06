@@ -48,6 +48,28 @@ pub struct RemoteConfig {
     pub write_check: Box<dyn WriteCheck>,
     /// The time source for health.
     pub clock: Arc<dyn Clock>,
+    /// Ask the driver to stream observations after `open` (the `subscribe`
+    /// verb) instead of answering `read` for each poll: a listen-only stream
+    /// such as the radar's (#534 step 5). `None`: the driver is polled.
+    pub subscribe: Option<SubscribeSpec>,
+}
+
+/// What to ask a driver to stream (the `subscribe` verb).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscribeSpec {
+    /// The channels to stream (the part of the source id after the
+    /// instrument id).
+    pub channels: Vec<Ident>,
+    /// Most observations per second per channel.
+    pub max_rate_hz: u32,
+}
+
+/// What the driver's own counters said at the last poll of a subscribed
+/// instrument, to tell what changed since.
+#[derive(Debug, Clone, Copy, Default)]
+struct SubSeen {
+    timeouts: u64,
+    malformed: u64,
 }
 
 impl RemoteConfig {
@@ -70,6 +92,7 @@ impl RemoteConfig {
             limits: Limits::default(),
             write_check: Box::new(crate::broker::DenyAllWrites),
             clock: Arc::new(SystemClock),
+            subscribe: None,
         }
     }
 }
@@ -410,6 +433,11 @@ pub struct RemoteInstrument {
     closed: bool,
     backoff: Duration,
     not_before: Option<Instant>,
+    subscribe: Option<SubscribeSpec>,
+    sub_seen: SubSeen,
+    /// When the last observation of a subscribed instrument arrived (or it
+    /// was started), for the wait a timeout reports.
+    last_heard: Instant,
 }
 
 impl RemoteInstrument {
@@ -443,6 +471,9 @@ impl RemoteInstrument {
             closed: false,
             backoff,
             not_before: None,
+            subscribe: config.subscribe,
+            sub_seen: SubSeen::default(),
+            last_heard: Instant::now(),
         })
     }
 
@@ -629,6 +660,82 @@ impl RemoteInstrument {
         }
     }
 
+    /// One poll of a streaming driver (`subscribe`, #534 step 5). The driver
+    /// sends `observations` events as it decodes the bytes the daemon reads
+    /// from the link, and each one has been checked against the manifest when
+    /// it arrived. What a poll returns is the newest observation of each
+    /// channel since the last poll.
+    ///
+    /// With none, the poll says what a listen-only reader says. The driver's
+    /// own counters (`health`) tell whether its decoder timed out (silence
+    /// after frames) or only rejected frames (noise), and the daemon's own
+    /// read of the link tells whether the port is gone; nothing at all is a
+    /// quiet poll. These are errors of the line, never of the process: they
+    /// are counted and returned, and the driver is not killed for them (a
+    /// silent radar keeps its reader and serves again when frames do).
+    fn poll_subscribed(&mut self) -> Result<Vec<Observation>, InstrumentError> {
+        self.ensure_running()?;
+        if let Err(e) = self.drain_events() {
+            return Err(self.fail(e));
+        }
+        let deadline = self.limits.request_deadline;
+        let health = match self.rpc(Request::Health {}, deadline, false) {
+            Ok(Reply::Health { health }) => health,
+            Ok(Reply::Error { error }) => return Err(self.driver_error(error.into())),
+            Ok(_) => return Err(self.fail(CallError::Fault("wrong reply to health".into()))),
+            Err(e) => return Err(self.fail(e)),
+        };
+        let failure = self.links.take_link_failure();
+        // The newest observation of each channel: a stream is served at the
+        // poll's rate, as a polled reader serves its latest report.
+        let mut kept: Vec<Observation> = Vec::new();
+        for o in self.pending.drain(..) {
+            match kept.iter_mut().find(|k| k.source_id == o.source_id) {
+                Some(slot) => *slot = o,
+                None => kept.push(o),
+            }
+        }
+        let timeouts = health.timeouts.saturating_sub(self.sub_seen.timeouts);
+        let malformed = health.malformed.saturating_sub(self.sub_seen.malformed);
+        self.sub_seen = SubSeen {
+            timeouts: health.timeouts,
+            malformed: health.malformed,
+        };
+        if !kept.is_empty() {
+            // The time of receipt is the host's, never the driver's.
+            let received = self.clock.now();
+            for o in &mut kept {
+                o.received_at = received;
+            }
+            self.last_heard = Instant::now();
+            self.counters.record_ok(self.clock.now());
+            self.backoff = self.limits.restart_floor;
+            return Ok(kept);
+        }
+        let err = if let Some(absent) = failure {
+            if absent {
+                InstrumentError::Absent("the port went away".into())
+            } else {
+                InstrumentError::Io("a link read failed".into())
+            }
+        } else if malformed > 0 {
+            InstrumentError::Malformed(WorldText::new(
+                "the driver's decoder rejected frames and decoded none",
+                96,
+            ))
+        } else if timeouts > 0 {
+            InstrumentError::Timeout {
+                waited_ms: u64::try_from(self.last_heard.elapsed().as_millis()).unwrap_or(u64::MAX),
+            }
+        } else {
+            // Nothing heard and nothing wrong: a quiet line.
+            self.counters.record_quiet();
+            return Ok(Vec::new());
+        };
+        self.counters.record_error(&err);
+        Err(err)
+    }
+
     fn schedule_restart(&mut self) {
         self.not_before = Some(Instant::now() + self.backoff);
         self.backoff = (self.backoff * 2).min(self.limits.restart_cap);
@@ -704,6 +811,12 @@ impl RemoteInstrument {
         let err = match &e {
             // Say what the driver last wrote to stderr: outside text, bounded.
             CallError::Exited => InstrumentError::Io(self.exit_detail()),
+            // For a streaming driver a timeout means silence on the line (the
+            // host holds the radar as silent, and keeps its reader). A driver
+            // that missed its deadline is something else: a fault.
+            CallError::Timeout { .. } if self.subscribe.is_some() => {
+                InstrumentError::Io("the driver did not answer in time".into())
+            }
             other => call_error(other),
         };
         self.counters.record_error(&err);
@@ -889,6 +1002,26 @@ impl RemoteInstrument {
                 if identity.instrument_id != *parts.id {
                     return Err(StartError::WrongInstrument);
                 }
+                // A streaming driver is asked to stream before it serves.
+                if let Some(sub) = &self.subscribe {
+                    match exchange(
+                        &mut proc,
+                        &mut parts,
+                        Request::Subscribe {
+                            channels: sub.channels.clone(),
+                            max_rate_hz: sub.max_rate_hz,
+                        },
+                        deadline,
+                        false,
+                    )? {
+                        Reply::Subscribe {} => {}
+                        Reply::Error { error } => return Err(StartError::Driver(error)),
+                        _ => return Err(StartError::WrongReply),
+                    }
+                    // The new process counts from zero.
+                    self.sub_seen = SubSeen::default();
+                    self.last_heard = Instant::now();
+                }
                 Ok((proc, identity))
             }
             Reply::Error { error } => Err(StartError::Driver(error)),
@@ -965,6 +1098,9 @@ impl Instrument for RemoteInstrument {
         // dial position standing.
         self.dial = None;
         self.dial_current = None;
+        if self.subscribe.is_some() {
+            return self.poll_subscribed();
+        }
         self.ensure_running()?;
         // Only a FUNC? exchange that starts after this point counts (#586).
         // The reset comes before the drain, so a FUNC? the drain lets the

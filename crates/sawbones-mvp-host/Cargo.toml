@@ -13,15 +13,22 @@ workspace = true
 [features]
 default = []
 # The simulated world and the tests run the readers in process (#534). The Pi
-# build leaves both features off: the meter and the hwmon and IIO sensors run
-# as driver programs and the daemon links neither reader crate.
+# build leaves every one of these features off: the meter, the hwmon and IIO
+# sensors and the radar run as driver programs and the daemon links none of
+# their reader crates.
 #
-# `in-process-meter` also turns on `in-process-sensors`: the simulated bench
-# (`sawd --sim`, the fakes, the CI smoke jobs that build with
-# `--features in-process-meter`) has the meter and the sensors together, and
-# the CI workflow that builds it is a protected file.
-in-process-meter = ["dep:sawbones-xdm1241", "in-process-sensors"]
+# `in-process-meter` also turns on `in-process-sensors` and
+# `in-process-radar`: the simulated bench (`sawd --sim`, the fakes, the CI
+# smoke jobs that build with `--features in-process-meter`) has the meter, the
+# sensors and the radar together, and the CI workflow that builds it is a
+# protected file.
+in-process-meter = [
+    "dep:sawbones-xdm1241",
+    "in-process-sensors",
+    "in-process-radar",
+]
 in-process-sensors = ["dep:sawbones-powerz", "dep:sawbones-sysfs-sensors"]
+in-process-radar = ["dep:sawbones-ld2410"]
 
 [[bin]]
 name = "sawd"
@@ -37,7 +44,10 @@ sawbones-brain = { path = "../sawbones-brain" }
 # The export envelope and outbox: the reading sink writes there.
 sawbones-export = { path = "../sawbones-export" }
 sawbones-instrument = { path = "../sawbones-instrument" }
-sawbones-ld2410 = { path = "../sawbones-ld2410" }
+# The radar's in-process reader, only for the simulated world and the tests
+# (feature `in-process-radar`). The Pi build leaves it off: the radar runs as
+# a driver program (#534) and the daemon does not link the reader.
+sawbones-ld2410 = { path = "../sawbones-ld2410", optional = true }
 # SHA-256 for content hashes, version tokens and the identity fingerprint kept
 # with each stored reading (already in the tree through sawbones-export; same
 # pin and features as the other users).

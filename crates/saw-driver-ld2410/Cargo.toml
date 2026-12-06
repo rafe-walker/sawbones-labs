@@ -1,0 +1,25 @@
+[package]
+name = "saw-driver-ld2410"
+description = "PROVISIONAL driver program for the Hi-Link HLK-LD2410C radar (#534, step 5): wraps the sawbones-ld2410 reader with the driver SDK, so the daemon runs the radar as a separate, sandboxed process that gets the bytes of a listen-only serial link, streams its observations with subscribe, and no longer links the reader. Has a sim mode that replays the vendor document's example frame. Not yet run against a real module."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "saw_driver_ld2410"
+path = "src/lib.rs"
+
+[[bin]]
+name = "saw-driver-ld2410"
+path = "src/main.rs"
+
+[dependencies]
+sawbones-driver-sdk = { path = "../sawbones-driver-sdk" }
+sawbones-instrument = { path = "../sawbones-instrument" }
+sawbones-ld2410 = { path = "../sawbones-ld2410" }
+sawbones-reading = { path = "../sawbones-reading" }
