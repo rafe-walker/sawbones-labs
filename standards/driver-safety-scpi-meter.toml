@@ -62,7 +62,7 @@ any_word_starts_with = ["PRES"]
 
 # The allow-list (#586). The deny-list above is not enough on its own: a
 # partial abbreviation (`CONF:RE`), or a command nobody thought of (`TRIG`,
-# `INIT`, `*SAV`, `MEM`), is not on it. So a frame is written only if it
+# `INIT`, the store command, `MEM`), is not on it. So a frame is written only if it
 # passes the deny-list AND, upper-cased, is EXACTLY one of the frames below or
 # one of the pure queries. No prefix matching, no long forms, no extra spaces,
 # no arguments that are not listed: the OWON driver's manifest uses these
