@@ -435,6 +435,9 @@ pub struct JobView {
     pub marks: Vec<JobMark>,
     /// Marks left out because the job held its most.
     pub marks_dropped: u64,
+    /// The `rd-N` the daemon minted when the job ended (the job's owner's
+    /// own stored handle for its readings), if one was made.
+    pub rd: Option<String>,
 }
 
 /// Where a `job-N` handle is looked up: the caller's own jobs only.
@@ -834,6 +837,13 @@ pub fn run<L: Latch + ?Sized>(
         }
         env.claim(&mut *latch, Origin::Device, line);
     }
+    for (label, v) in &job_marks {
+        if let Some(rd) = &v.rd {
+            env.host(format!(
+                "{label} ended and its readings are kept as {rd}: yours, served by session_query and render like a read's handle"
+            ));
+        }
+    }
     if a.marks == Some(true) {
         if job_marks.is_empty() {
             env.host(
@@ -1000,6 +1010,7 @@ mod tests {
                 value: "2.0".into(),
             }],
             marks_dropped: 0,
+            rd: None,
         }
     }
 
