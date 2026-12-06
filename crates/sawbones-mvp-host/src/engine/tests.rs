@@ -337,7 +337,9 @@ fn kinds_without_an_effect_here_are_refused_at_plan_time_and_gaps_are_named() {
     facts.set_handle("agent-1", "rd-1", "v:aaaa");
     let mark = op("timemark.add", "rd-1", json!({ "label": "step_one" }));
     assert_eq!(
-        e.plan(&a, 0, &[mark.clone()], None).unwrap_err().code(),
+        e.plan(&a, 0, std::slice::from_ref(&mark), None)
+            .unwrap_err()
+            .code(),
         "not_in_this_phase"
     );
     // A stale version is still named first, as on the old path.
