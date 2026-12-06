@@ -1010,6 +1010,141 @@ jobs:
       - name: regression_538_mws_builds_without_sawbones
         run: ci/check_mws_standalone.sh
 
+  mws-tiny-tracker:
+    name: "mws tiny-tracker (MCP conformance, mcp-check)"
+    # The official MCP conformance suite and mcp-check against the mws-mcp
+    # `tiny_tracker` example host (stdio only, so the CI bridge sits in front
+    # of it, as for the sim job). The example has no arguments (#538).
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      # Cache family: x86-dev; reader only (the build job saves it) (#455).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: x86-dev
+          save-if: false
+      - name: Build the tiny_tracker example
+        run: |
+          cargo build --locked -p mws-mcp --example tiny_tracker
+          test -x target/debug/examples/tiny_tracker
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+      - name: Install the pinned suite (lock file, no install scripts)
+        working-directory: ci/mcp-conformance
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Start the bridge in front of tiny_tracker
+        run: |
+          nohup python3 -I ci/mcp_conformance_bridge.py --port 18766 -- "$PWD/target/debug/examples/tiny_tracker" \
+            > "$RUNNER_TEMP/bridge.log" 2>&1 &
+          for _ in $(seq 1 50); do
+            if python3 -c "import socket,sys; socket.create_connection(('127.0.0.1',18766),1).close()" 2>/dev/null; then
+              echo "bridge is up"; exit 0
+            fi
+            sleep 0.2
+          done
+          echo "the bridge did not start"; cat "$RUNNER_TEMP/bridge.log"; exit 1
+      - name: Run the official conformance suite (revision 2026-07-28)
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p results
+          ci/mcp-conformance/node_modules/.bin/conformance server \
+            --url http://127.0.0.1:18766/mcp \
+            --requirements 2026-07-28 \
+            --expected-failures ci/mcp-conformance/baseline-mws-2026-07-28.yml \
+            --output-dir results/2026-07-28 --verbose \
+            2>&1 | tee "$RUNNER_TEMP/conformance-mws.log"
+          exit "${PIPESTATUS[0]}"
+      - name: Print every failing check (the log is the record; artifacts may be unreachable)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I - <<'PY'
+          import json, pathlib
+          for f in sorted(pathlib.Path("results").rglob("checks.json")):
+              try:
+                  checks = json.loads(f.read_text())
+              except ValueError:
+                  print(f"UNREADABLE {f}")
+                  continue
+              for c in checks if isinstance(checks, list) else []:
+                  st = str(c.get("status", "")).upper()
+                  if st in ("FAILURE", "WARNING"):
+                      rel = f.parent.relative_to("results")
+                      msg = str(c.get("errorMessage") or "").replace("\n", " ")[:300]
+                      print(f"{'FAIL' if st == 'FAILURE' else 'WARN'}\t{rel}\t{c.get('id')}\t{c.get('name')}\t{msg}")
+          PY
+      - name: Upload the conformance results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mws-mcp-conformance-results
+          path: |
+            results/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Install the pinned checker (lock file, no install scripts)
+        if: ${{ !cancelled() }}
+        working-directory: ci/mcp-check
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Grade the live catalogue (the checker starts tiny_tracker)
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RUNNER_TEMP/mcp-check-mws"
+          mkdir -p "$out"
+          bin=ci/mcp-check/node_modules/.bin/mcp-check
+          min_grade="$(tr -d '[:space:]' < ci/mcp-check/min-grade)"
+          set +e
+          "$bin" --command "\"$PWD/target/debug/examples/tiny_tracker\"" \
+            --sections spec,anthropic,security \
+            --min-grade "$min_grade" \
+            --save "$out/live-tools.json" \
+            --format json -o "$out/report.json"
+          rc=$?
+          set -e
+          echo "mcp-check exit code: $rc (0 pass, 1 below grade, 2 usage, 3 unreachable)"
+          if [ -s "$out/live-tools.json" ]; then
+            "$bin" "$out/live-tools.json" --sections spec,anthropic,security \
+              --format md -o "$out/report.md" || true
+            cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+            cat "$out/live-tools.json"
+          fi
+          python3 -I - "$out/report.json" <<'PY'
+          import json, sys
+          try:
+              r = json.load(open(sys.argv[1]))
+          except (OSError, ValueError):
+              print("no readable JSON report")
+              sys.exit(0)
+          secs = r.get("sections", {})
+          for name in sorted(secs):
+              s = secs[name]
+              print(f"GRADE\t{name}\t{s.get('grade') if isinstance(s, dict) else s}")
+          fs = list(r.get("server", []))
+          for t in r.get("tools", []):
+              fs.extend(t.get("findings", []))
+          for f in fs:
+              msg = str(f.get("message", "")).replace("\n", " ")[:300]
+              print(f"FINDING\t{f.get('id')}\t{f.get('severity')}\t{f.get('tool', '-')}\t{msg}")
+          print(f"{len(fs)} finding(s)")
+          PY
+          exit "$rc"
+      - name: Upload the live list and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mws-mcp-check-results
+          path: |
+            ${{ runner.temp }}/mcp-check-mws/
+          if-no-files-found: warn
+          retention-days: 30
+
   ci-ok:
     name: ci-ok
     # The one gate. Runs even when a needed job failed or was skipped, and
@@ -1018,7 +1153,7 @@ jobs:
     # #581), or for every code job on a docs-only diff (#484). `quick`, `build`
     # and `test` are never accepted as skipped on a code change.
     if: always()
-    needs: [changes, quick, lint, deploy-scripts, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, deny]
+    needs: [changes, quick, lint, deploy-scripts, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, mws-tiny-tracker, deny]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1046,7 +1181,7 @@ jobs:
                 fi
                 if [ "$EVENT" = pull_request ]; then
                   case "$job" in
-                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
+                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|mws-tiny-tracker|deny)
                       echo "$job: skipped (runs on main and nightly, not on pull requests)"
                       continue ;;
                   esac
