@@ -115,6 +115,11 @@ impl SysfsLink {
     }
 }
 
+/// How many times an `openat2` that the kernel answers with EAGAIN (a rename
+/// or mount raced the lookup) is tried before it counts as a failure.
+#[cfg(target_os = "linux")]
+const OPENAT2_TRIES: u32 = 8;
+
 /// What the `openat2` route came to.
 #[cfg(target_os = "linux")]
 enum Beneath {
@@ -144,13 +149,24 @@ fn beneath(real: &Path, name: &str) -> Beneath {
     };
     // NONBLOCK so that opening a FIFO that slipped in cannot hang; the file
     // type is checked before anything is read.
-    let opened = openat2(
-        &dirfd,
-        name,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
-    );
+    // EAGAIN: with RESOLVE_BENEATH the kernel gives up a lookup that walks
+    // `..` (a link such as ../../devices/...) when any rename or mount
+    // happens on the system meanwhile, and asks the caller to retry (#629:
+    // seen in CI under parallel tests). A few retries, then it is a failure.
+    let mut tries = 0;
+    let opened = loop {
+        tries += 1;
+        match openat2(
+            &dirfd,
+            name,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
+        ) {
+            Err(Errno::AGAIN) if tries < OPENAT2_TRIES => continue,
+            other => break other,
+        }
+    };
     match opened {
         Ok(fd) => Beneath::Done(read_regular(fs::File::from(fd))),
         Err(Errno::NOSYS) => Beneath::NoOpenat2,
