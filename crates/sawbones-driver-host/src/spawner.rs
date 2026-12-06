@@ -1004,7 +1004,10 @@ mod tests {
     #[test]
     fn killing_a_group_writes_one_to_cgroup_kill() {
         // A plain directory stands in for the cgroup: the file is just a file.
+        // A real cgroup has `cgroup.kill` already and the spawner never
+        // creates it (#586), so the test makes it first.
         let dir = scratch("kill");
+        std::fs::write(dir.join("cgroup.kill"), "").unwrap();
         kill_group(&dir);
         assert_eq!(
             std::fs::read_to_string(dir.join("cgroup.kill")).unwrap(),
