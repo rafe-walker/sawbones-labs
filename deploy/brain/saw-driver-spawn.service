@@ -2,7 +2,7 @@
 #
 # The binary is crates/sawbones-driver-host (saw-driver-spawn), with its
 # launcher (saw-driver-launch) beside it. Instrument drivers are separate,
-# untrusted programs (docs/driver-contract.md, #534). The daemon (saw-bench,
+# untrusted programs (docs/driver-contract.md, #534). The daemon (sawd,
 # user "sawbones") runs with NoNewPrivileges and cannot switch users, so this
 # small root service does it for it: it listens on a Unix socket that ONLY the
 # daemon's user can reach, takes a sealed executable (a memory file the daemon
@@ -57,12 +57,12 @@
 [Unit]
 Description=Sawbones S.A.W. driver spawner (starts instrument drivers as saw-driver)
 Documentation=https://github.com/rafe-walker/sawbones-labs/blob/main/docs/driver-contract.md
-Before=saw-bench.service
+Before=sawd.service
 ConditionPathExists=/usr/local/bin/saw-driver-spawn
 
 [Service]
 Type=simple
-# --daemon-user is the user of saw-bench.service; --driver-user is the user the
+# --daemon-user is the user of sawd.service; --driver-user is the user the
 # drivers run as (README creates it with its own group and no other).
 ExecStart=/usr/local/bin/saw-driver-spawn --socket /run/saw-driver-spawn/spawn.sock --daemon-user sawbones --driver-user saw-driver --launcher /usr/local/bin/saw-driver-launch --work-dir /var/empty --cgroup-root auto --max-children 16
 Restart=on-failure
@@ -107,7 +107,7 @@ ProtectHostname=yes
 ReadWritePaths=/sys/fs/cgroup
 # The daemon's state, store, journal and configuration are not this service's,
 # nor the drivers' (they run in this service's mount namespace). Names are the
-# ones in saw-bench.service (StateDirectory=sawbones, /etc/sawbones).
+# ones in sawd.service (StateDirectory=sawbones, /etc/sawbones).
 InaccessiblePaths=/var/lib/sawbones /etc/sawbones
 
 # Devices: none. The spawner and its drivers never open one.

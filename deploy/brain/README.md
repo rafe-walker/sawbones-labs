@@ -45,7 +45,7 @@ Files for setting up the S.A.W. bench brain: a CM4 (taken from a spare PiKVM V4 
 
 ## Driver spawner and the saw-driver user (#534, step 2a)
 
-Instrument drivers are separate programs that `saw-bench` does not trust (`docs/driver-contract.md`). They run as their own user, `saw-driver`, in no group, with no access to devices, the state directory, the store, the journal or any key. Because the daemon cannot switch users, a small root service starts them. **This must be installed before the first real driver (the OWON meter) is configured**; until then no driver entry works and the daemon reports the meter as withheld.
+Instrument drivers are separate programs that `sawd` does not trust (`docs/driver-contract.md`). They run as their own user, `saw-driver`, in no group, with no access to devices, the state directory, the store, the journal or any key. Because the daemon cannot switch users, a small root service starts them. **This must be installed before the first real driver (the OWON meter) is configured**; until then no driver entry works and the daemon reports the meter as withheld.
 
 ```text
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin --user-group saw-driver

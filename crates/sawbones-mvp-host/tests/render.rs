@@ -491,12 +491,12 @@ fn a_window_narrows_the_readings_drawn() {
     );
     assert!(!one.is_error, "{}", one.text);
     assert!(
-        one.text.contains("1 reading(s) at positions 0..1"),
+        one.text.contains("1 reading(s) at positions 0 to 0"),
         "{}",
         one.text
     );
     assert!(
-        one.text.contains("slope 0 per reading position"),
+        one.text.contains("slope 0 ") && one.text.contains(" per reading position"),
         "{}",
         one.text
     );

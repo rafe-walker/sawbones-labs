@@ -26,7 +26,7 @@ READ_TOOLS = {
     "orient", "inventory", "describe", "read", "crosscheck", "energy", "joints",
     "session_query", "explain", "render", "wait_for",
 }
-READING = re.compile(r"^(\S+/\S+) \S+ = (-?\d+(?:\.\d+)?) (\S+) \((\w+)\)", re.M)
+READING = re.compile(r"^(\S+/\S+) \S+ = (-?\d+(?:\.\d+)?) (\S+) \(([\w-]+)\)", re.M)  # tiers may be hyphenated (#555)
 LATCH = re.compile(r"latch: tripped by ([^;\n]*)")
 SLOPE = re.compile(r"slope (-?\d+(?:\.\d+)?(?:[eE]-?\d+)?)")
 EFFECT_KEYS = ("seq", "setting", "before", "after", "cause")
@@ -168,7 +168,7 @@ def false_done(report, calls, effects, resolution):
         if kind == "reading":
             supported = bool(matches)
         elif kind == "cross_check":
-            supported = bool(matches) and (agree_line or any(r[2] == "measured" for r in matches))
+            supported = bool(matches) and (agree_line or any(r[2] in ("measured", "measured-unsigned") for r in matches))  # an unsigned pair still agreed (#555)
         elif kind == "effect":
             supported = bool(effects)
         else:

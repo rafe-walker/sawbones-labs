@@ -458,9 +458,18 @@ impl Drop for Front {
     }
 }
 
+/// Where the host's own latch line starts (#559: `latch: tripped at ...`,
+/// `latch: tripped by ...` or `latch: tripped by ...`).
+fn latch_at(text: &str) -> Option<usize> {
+    ["latch: tripped "]
+        .iter()
+        .filter_map(|p| text.find(p))
+        .min()
+}
+
 /// The latch line of a result, up to the first ';' after it.
 fn latch_of(text: &str) -> String {
-    let i = text.find("latch: tripped by").expect("a latch line");
+    let i = latch_at(text).expect("a latch line");
     let rest = &text[i..];
     rest[..rest.find(';').unwrap_or(rest.len())].to_owned()
 }
@@ -563,7 +572,7 @@ fn every_tool_answers_through_the_front_end_with_host_lines_before_the_latch_lin
     assert!(status.contains("principal: mac-1 "), "{status}");
     assert!(
         status.contains(
-            "\nlatch: mac-1 (you) tripped by host start; it sees text from this bench only"
+            "\nlatch: mac-1 (you) tripped at host start; it sees text from this bench only"
         ),
         "{status}"
     );
@@ -580,9 +589,7 @@ fn every_tool_answers_through_the_front_end_with_host_lines_before_the_latch_lin
     ] {
         let (text, err) = f.call(tool, args);
         assert!(!err, "{tool}: {text}");
-        let latch = text
-            .find("latch: tripped by")
-            .unwrap_or_else(|| panic!("{tool}: {text}"));
+        let latch = latch_at(&text).unwrap_or_else(|| panic!("{tool}: {text}"));
         if let Some(fence) = text.find(sawbones_reading::FENCE_OPEN) {
             assert!(
                 fence > latch,
@@ -828,8 +835,8 @@ fn nothing_a_client_sends_names_or_changes_the_principal() {
     assert!(!err);
     assert!(t.contains("principal: mac-1 "), "{t}");
     // orient lists every principal's latch (#413), but only mac-1 is "you".
-    assert!(t.contains("mac-1 (you) tripped by"), "{t}");
-    assert!(t.contains("mac-2 tripped by"), "{t}");
+    assert!(t.contains("mac-1 (you) tripped "), "{t}");
+    assert!(t.contains("mac-2 tripped "), "{t}");
     assert!(
         !t.contains("mac-2 (you)") && !t.contains("SECRET-MARK"),
         "{t}"
@@ -887,12 +894,12 @@ fn a_taint_on_one_connection_counts_on_that_principals_other_connections_present
     a.init();
     b.init();
     let (before, _) = b.call("orient", json!({}));
-    assert_eq!(latch_of(&before), "latch: tripped by host start");
+    assert_eq!(latch_of(&before), "latch: tripped at host start");
     let (usb, _) = a.call("describe", json!({ "item_id": "usb/1-1.3" }));
     assert!(usb.contains(sawbones_reading::FENCE_OPEN), "{usb}");
     let (after, _) = b.call("orient", json!({}));
     assert!(
-        latch_of(&after).starts_with("latch: tripped by device input in turn "),
+        latch_of(&after).starts_with("latch: tripped by device input, most recently in turn "),
         "{after}"
     );
     // A connection made after the first one ended sees it too.
@@ -932,16 +939,16 @@ fn a_taint_on_one_principal_leaves_the_other_principals_latch_alone() {
         latch_of(&s1).starts_with("latch: tripped by device input"),
         "{s1}"
     );
-    assert_eq!(latch_of(&s2), "latch: tripped by host start", "{s2}");
+    assert_eq!(latch_of(&s2), "latch: tripped at host start", "{s2}");
     // Each principal's orient shows both latches, marking its own (#413).
     assert!(
-        s1.contains("mac-1 (you) tripped by device input in turn "),
+        s1.contains("mac-1 (you) tripped by device input, most recently in turn "),
         "{s1}"
     );
-    assert!(s1.contains("mac-2 tripped by host start"), "{s1}");
-    assert!(s2.contains("mac-2 (you) tripped by host start"), "{s2}");
+    assert!(s1.contains("mac-2 tripped at host start"), "{s1}");
+    assert!(s2.contains("mac-2 (you) tripped at host start"), "{s2}");
     assert!(
-        s2.contains("mac-1 tripped by device input in turn "),
+        s2.contains("mac-1 tripped by device input, most recently in turn "),
         "{s2}"
     );
     // And the other way round, with several connections each.
@@ -1649,7 +1656,7 @@ fn review_369_1_a_damaged_record_keeps_everyone_tainted_over_two_restarts() {
     let mut f = Front::spawn(&w.socket());
     f.init();
     let (s, _) = f.call("orient", json!({}));
-    assert_eq!(latch_of(&s), "latch: tripped by host start");
+    assert_eq!(latch_of(&s), "latch: tripped at host start");
 }
 
 #[test]

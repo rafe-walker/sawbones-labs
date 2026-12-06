@@ -5,8 +5,13 @@ name: Perf
 # ci/perf_baseline.json; more than 10% more instructions in any case fails.
 # To re-bless, see CONTRIBUTING.md.
 on:
-  pull_request:
+  # Not on pull requests: the PR run is only build, lint and unit tests (#570).
+  # This runs on main and nightly; a red run opens an issue (main-red.yml).
+  push:
+    branches: [main]
     paths-ignore: ["docs/**", "research/**", "README.md"]
+  schedule:
+    - cron: "29 5 * * *"
   workflow_dispatch:
 
 permissions:
