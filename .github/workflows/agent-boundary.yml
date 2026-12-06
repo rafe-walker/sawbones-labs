@@ -22,16 +22,6 @@ on:
       - "ci/agent-boundary-fixtures/**"
       - "ci/agent_access_checks.sh"
       - "ci/install_to_working.sh"
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/agent-boundary.yml"
-      - "deploy/brain/**"
-      - "ci/agent_boundary_check.py"
-      - "ci/agent-boundary.json"
-      - "ci/agent-boundary-fixtures/**"
-      - "ci/agent_access_checks.sh"
-      - "ci/install_to_working.sh"
   schedule:
     - cron: "11 5 * * *"
   workflow_dispatch:
