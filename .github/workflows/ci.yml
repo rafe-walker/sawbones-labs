@@ -254,7 +254,7 @@ jobs:
           tool: cargo-nextest
       - name: Archive the compiled tests (the only test compile on x86)
         run: cargo nextest archive --workspace --locked --archive-file nextest-archive.tar.zst
-      - name: Build sawd (debug; the bench-sim job runs it)
+      - name: Build sawd (debug; the sim job runs it)
         run: cargo build --locked -p sawbones-mvp-host --features in-process-meter --bin sawd
       - name: Build sawd-fake (debug; the triage-harness job runs it)
         run: cargo build --locked -p sawbones-fakes --bin sawd-fake
@@ -371,7 +371,7 @@ jobs:
         if: ${{ matrix.part != 'root' }}
         env:
           PART: ${{ matrix.part }}
-          # The fake-bench tests would otherwise run `cargo build` for sawd.
+          # The fake-unit tests would otherwise run `cargo build` for sawd.
           SAWD_BIN: ${{ github.workspace }}/target/debug/sawd
         run: |
           set -o pipefail
@@ -656,7 +656,7 @@ jobs:
           cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/build/nextest-archive.tar.zst" --workspace-remap . \
             --no-tests=fail -E 'package(sawbones-plugin-host) & binary(conformance)'
 
-  bench-sim:
+  sim:
     name: "sim (sawd --sim smoke, MCP conformance, mcp-check)"
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     needs: [changes, build]
@@ -1153,7 +1153,7 @@ jobs:
     # #581), or for every code job on a docs-only diff (#484). `quick`, `build`
     # and `test` are never accepted as skipped on a code change.
     if: always()
-    needs: [changes, quick, lint, deploy-scripts, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, mws-tiny-tracker, deny]
+    needs: [changes, quick, lint, deploy-scripts, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, sim, triage-harness, mws-standalone, mws-tiny-tracker, deny]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1181,7 +1181,7 @@ jobs:
                 fi
                 if [ "$EVENT" = pull_request ]; then
                   case "$job" in
-                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|mws-tiny-tracker|deny)
+                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|sim|triage-harness|mws-standalone|mws-tiny-tracker|deny)
                       echo "$job: skipped (runs on main and nightly, not on pull requests)"
                       continue ;;
                   esac
