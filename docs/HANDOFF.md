@@ -54,7 +54,17 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 - **#479** and **#513:** fixed and merged (#525). Left over: #527 (split the boundary-check script) and #570 (pin the directory in the undo; behavioural tests for the FIFO and swapped-link cases).
 - **Older:** #341 (nothing reaches `configure`; decision #311), #349 (code done; hardware proof open), #352, #353, #354 (low), #356 (low), #360 and #362. Closed 6 December by PR #647: #343, #344, #350, #351.
 
-## Status on 6 December
+## Status on 6 December, end of day
+
+**The MVP is code-ready. What remains is hardware day (8 to 12 December).**
+- Engine switch finished (#538 closed); S.A.W. keeps its own MCP server on the shared engine (DECISIONS, #642).
+- Driver step 9b is done for the MVP (#644 to #657): safety table named in the manifest and built into sawd (unknown means no writes), validated family names, generic open for third-party drivers, static-executable admission, conformance suite, authors' guide.
+- Serial issues closed out (#647: #343, #344, #350, #351; #349 code done, hardware proof open). The workspace `unsafe` ban is lifted by owner decision.
+- Meter hardening in: SCPI allow-list (#646), stale-cgroup cleanup (#655), descriptor closing (#656).
+- Deferred after the MVP (owner): part 6b and the `Kind` enum removal, tracked by #658; #534 is closed in favour of #658.
+- Still open on purpose, all hardware or owner steps: #586 (spawner proof on the Pi), #301 to #320 (bring-up), #349 (RS485 adapter check).
+
+## Status on 6 December (details)
 
 - **Engine switch (#538, closed).** The write-safety engine lives in `mws-engine` and `mws-mcp` (release `mws-v0.1.0`, PR #620); stages 1 to 7 are done: oracle tests (#621), Intent.meta and receipt chain hash (#622), SawDomain and SawHook (#625), legacy-journal fence and engine FileJournal (#628), plan, invoke_safe and session_query keys on the engine with the old write path deleted (#632), holds in the engine HoldStore (#633). mcp-check grade A and conformance against the tiny_tracker host run in CI (#598, #613). Owner decision 6 December: S.A.W. keeps its own MCP server on the shared engine, not mws-mcp/rmcp (DECISIONS, PR #642).
 - **Drivers as separate programs (#534).** Steps 0 to 8 merged: contract, protocol/SDK/host, spawner, OWON meter, hot attach/detach/swap (#604), sensors (#611), radar (#616), taps (#619), Pinecil (#624), brain and network checks (#627). sawd's default build links no instrument crate (CI check, #631). Step 9b (capabilities instead of the `Kind` enum): parts 1 to 6a merged: DriverFacts trait (#638), manifest capabilities (#639), host keys on capabilities (#641), safety table named in the manifest and built into sawd, unknown or missing means no writes (owner decision 6 December, #644), config `kind` is a validated family name with third-party families admitted only with all six `driver_*` keys (#645), generic open from manifest links for third-party families (#648). Also merged: only static driver executables are admitted (#649), the conformance suite and `saw-driver-conformance` program (#650), and the authors' guide `docs/driver-authors-guide.md` (#654). Left, deferred until after the MVP by owner decision of 6 December: part 6b (in-process readers out of sawd) and the rest of part 7 (remove `Kind` and the reader traits, which needs 6b; ticket #658).
