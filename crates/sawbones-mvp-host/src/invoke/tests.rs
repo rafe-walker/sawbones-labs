@@ -48,6 +48,34 @@ impl BenchFacts for Facts {
     fn seen(&self, _source: &str) -> Option<operator::Seen> {
         self.seen.clone()
     }
+    fn capture_spec(
+        &self,
+        target: &str,
+        args: &Map<String, Value>,
+    ) -> Result<capture::Spec, capture::Refusal> {
+        capture::parse_for(target, args, &CapCat)
+    }
+}
+
+/// A synthetic catalog: one numeric source per instrument, 1 s period.
+struct CapCat;
+
+impl capture::Catalog for CapCat {
+    fn mode_available(&self, _: &str, mode: capture::Mode) -> bool {
+        mode == capture::Mode::HostPoll
+    }
+    fn owns_numeric(&self, target: &str, source: &str) -> bool {
+        source == format!("{target}/volts_dc")
+    }
+    fn period_ms(&self, _: &str) -> Option<u64> {
+        Some(1_000)
+    }
+    fn min_within_ms(&self, _: &str) -> Option<u64> {
+        Some(1_250)
+    }
+    fn max_rate(&self, _: &str, _: capture::Mode) -> Option<u32> {
+        Some(5)
+    }
 }
 
 fn facts() -> Facts {
@@ -143,7 +171,12 @@ fn req(op: &str, target: &str) -> OpRequest {
 }
 
 fn plan(l: &mut Rig, who: &Principal, f: &Facts, ops: &[OpRequest]) -> PlanRecord {
-    let view = View::new(f, l.lane.holds(), l.journal.as_ref().unwrap());
+    let view = View::new(
+        f,
+        l.lane.holds(),
+        l.lane.captures(),
+        l.journal.as_ref().unwrap(),
+    );
     l.planner.plan(who, ops, None, &view, 1_000).unwrap()
 }
 
@@ -332,11 +365,16 @@ fn regression_449_a_marker_that_cannot_be_journaled_stops_the_step_before_its_ef
         lane, journal, ids, ..
     } = &mut l;
     let SafeLane {
-        holds, notes, jobs, ..
+        holds,
+        notes,
+        jobs,
+        captures,
+        ..
     } = lane;
     let journal = journal.as_mut().unwrap();
     let mut ops = Ops {
         jobs,
+        captures,
         ids,
         facts: &f,
         at: at(),
@@ -1206,4 +1244,105 @@ fn an_operator_request_overtaken_by_a_failed_note_is_cancelled_with_the_plan() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].state, operator::JobState::Cancelled);
     assert_eq!(l.lane.jobs().live(), 0);
+}
+
+// ---- capture.start, capture.stop, job.cancel (#451) -------------------------
+
+fn cap_start(instrument: &str, rate: u64, key: &str) -> Value {
+    json!({
+        "ops": [{
+            "op": "capture.start",
+            "target": instrument,
+            "args": {
+                "mode": "host_poll",
+                "source": format!("{instrument}/volts_dc"),
+                "rate": rate,
+                "duration": 60,
+                "stop_when": [{ "source": format!("{instrument}/volts_dc"), "cmp": "gt",
+                                "value": "30", "within_ms": 2000, "hold_ms": 0 }],
+            },
+        }],
+        "idempotency_key": key,
+    })
+}
+
+#[test]
+fn regression_451_a_capture_starts_as_a_job_and_is_journaled() {
+    let (mut l, _d) = lane("cap-start");
+    let f = facts();
+    let r = run(&mut l, "agent-1", &f, cap_start("dmm1", 1, "key-00000001"));
+    assert!(!r.is_error, "{}", r.line);
+    let job = l.lane.captures().job("job-1").expect("job-1 is held");
+    assert!(job.running);
+    assert_eq!(job.owner, "agent-1");
+    assert!(entries(&l) >= 3, "intent, marker, proof and outcome");
+}
+
+#[test]
+fn regression_451_a_second_capture_on_the_same_instrument_is_refused() {
+    let (mut l, _d) = lane("cap-twice");
+    let f = facts();
+    assert!(!run(&mut l, "agent-1", &f, cap_start("dmm1", 1, "key-00000001")).is_error);
+    let r = run(&mut l, "agent-2", &f, cap_start("dmm1", 1, "key-00000002"));
+    assert!(r.is_error);
+    assert_eq!(code(&r), "already_capturing");
+    assert_eq!(l.lane.captures().jobs().all().count(), 1);
+    // Another instrument is free.
+    assert!(!run(&mut l, "agent-2", &f, cap_start("dmm2", 1, "key-00000003")).is_error);
+}
+
+#[test]
+fn regression_451_a_capture_outside_the_limits_is_refused_before_any_effect() {
+    let (mut l, _d) = lane("cap-limits");
+    let f = facts();
+    let r = run(&mut l, "agent-1", &f, cap_start("dmm1", 6, "key-00000001"));
+    assert!(r.is_error);
+    assert_eq!(code(&r), "limit_out_of_range");
+    assert_eq!(l.lane.captures().jobs().all().count(), 0);
+    assert_eq!(entries(&l), 0, "no intent was journaled");
+}
+
+#[test]
+fn regression_451_only_the_owner_stops_or_cancels_a_job() {
+    let (mut l, _d) = lane("cap-own");
+    let f = facts();
+    assert!(!run(&mut l, "agent-1", &f, cap_start("dmm1", 1, "key-00000001")).is_error);
+    for op in ["capture.stop", "job.cancel"] {
+        let r = run(&mut l, "agent-2", &f, one(op, "job-1", "key-00000002"));
+        assert!(r.is_error, "{op}");
+        assert_eq!(code(&r), "no_such_job", "{op}");
+        assert!(l.lane.captures().job("job-1").unwrap().running);
+    }
+    let r = run(
+        &mut l,
+        "agent-1",
+        &f,
+        one("capture.stop", "job-1", "key-00000003"),
+    );
+    assert!(!r.is_error, "{}", r.line);
+    assert!(!l.lane.captures().job("job-1").unwrap().running);
+}
+
+#[test]
+fn regression_451_a_job_cancel_ends_the_job_and_keeps_its_record() {
+    let (mut l, _d) = lane("cap-cancel");
+    let f = facts();
+    assert!(!run(&mut l, "agent-1", &f, cap_start("dmm1", 1, "key-00000001")).is_error);
+    let r = run(
+        &mut l,
+        "agent-1",
+        &f,
+        one("job.cancel", "job-1", "key-00000002"),
+    );
+    assert!(!r.is_error, "{}", r.line);
+    let job = l.lane.captures().jobs().get("job-1").unwrap();
+    assert!(matches!(
+        job.state,
+        capture::State::Ended {
+            how: capture::Ended::Cancelled,
+            ..
+        }
+    ));
+    // The instrument is free again.
+    assert!(!run(&mut l, "agent-1", &f, cap_start("dmm1", 1, "key-00000003")).is_error);
 }
