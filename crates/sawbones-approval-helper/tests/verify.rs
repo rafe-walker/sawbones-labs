@@ -81,7 +81,7 @@ fn pending(kind: Kind) -> Pending {
     let port = kind.names_a_port();
     let raw = RawRequest {
         kind: kind.wire_name().into(),
-        unit_id: "bench-1".into(),
+        unit_id: "unit-1".into(),
         request_id: "rq-1".into(),
         digest_hex: "cd".repeat(32),
         power: port.then(|| "none".to_string()),
