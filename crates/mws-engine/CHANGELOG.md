@@ -4,6 +4,8 @@ The API is **provisional**. Breaking changes are listed here, and announced in a
 
 ## Unreleased
 
+## 0.1.0 (tag `mws-v0.1.0`)
+
 - A refusal from the re-check at commit (version conflict, lock) says the plan is used up and a new plan is needed, as S.A.W.'s invoke_safe does since #519 (#538).
 - **Breaking (provisional API), for the MCP server in mws-mcp:** `Engine::with_hook` takes a `HostHook + Send`, so an `Engine` over `Send` parts is `Send` and can sit behind a lock. Additive: `HoldStore::list` (default: refuses with `Unavailable`; `MemoryHolds` implements it) (#538).
 - **Breaking (provisional API):** `FenceExpect` gains `tightens`. A target the batch only tightens is now listed in `Expect.fences`, so an atomic journal mints its version; the journal skips the hold check for it (#538).
