@@ -1,10 +1,10 @@
-# What the bench MVP can check and do
+# What the S.A.W. MVP can check and do
 
-Written 2 December 2026, the day the [bench MVP](saw-mvp-parts.md) was ordered. It lists everything the agent and the owner can check or do with the parts ordered that day plus the hardware already on hand, as found in the inventory photos. It is a menu, not a plan: each line is a job the bench can take on once its parts are in.
+Written 2 December 2026, the day the [S.A.W. MVP](saw-mvp-parts.md) was ordered. It lists everything the agent and the owner can check or do with the parts ordered that day plus the hardware already on hand, as found in the inventory photos. It is a menu, not a plan: each line is a job the S.A.W. can take on once its parts are in.
 
 **How to read it.** Every job says which parts it uses. "Agent reads" means the result arrives as data over a link the agent owns, so it can be logged, compared and recorded in C.H.A.R.T. as measured. "Person" means a human places a probe, turns a knob or plugs something in. Lines marked *to verify* rest on something not yet confirmed on the real part.
 
-**What this bench never does.** Nothing on it switches power on command: no relays, no programmable supply, no armed rail. Low voltage only, up to 12 V DC on the bench itself; anything above that is a logged exception. No mains, no PV strings, and no 48 V bank work until the safety-rated meter and the Interlock exist.
+**What this unit never does.** Nothing on it switches power on command: no relays, no programmable supply, no armed rail. Low voltage only, up to 12 V DC on the bench itself; anything above that is a logged exception. No mains, no PV strings, and no 48 V bank work until the safety-rated meter and the Interlock exist.
 
 **Changed 2 December 2026:** sending on a serial port is allowed with the owner's fingerprint approval for each exact message. The solar ports (inverter and battery) are excepted: they stay listen-only, always. Everything else in this paragraph stands.
 
@@ -110,7 +110,7 @@ The KM003C sits between the PinePower and the board under test. The Linux driver
 
 ## 7. Serial ports and the solar system
 
-**What the host serves today (#337).** `sawd` serves a listen-only serial tap (`serial_tap` in its file): it records the line to a file in the state directory and tells the agent only numbers about it (bytes, frames with a good checksum, stretches that matched no good frame, file size, time of the last byte). **What a tap hears never reaches the agent**, in any reply, log line or export. Reading the capture, finding the baud rate and framing from it, and turning it into fixtures is done from the file, by the person or an agent working on the file, not through the bench's tools. The Solar Assistant MQTT reader is a library only and is not wired into the host: it connects to another computer with credentials and brings that computer's text.
+**What the host serves today (#337).** `sawd` serves a listen-only serial tap (`serial_tap` in its file): it records the line to a file in the state directory and tells the agent only numbers about it (bytes, frames with a good checksum, stretches that matched no good frame, file size, time of the last byte). **What a tap hears never reaches the agent**, in any reply, log line or export. Reading the capture, finding the baud rate and framing from it, and turning it into fixtures is done from the file, by the person or an agent working on the file, not through the S.A.W.'s tools. The Solar Assistant MQTT reader is a library only and is not wired into the host: it connects to another computer with credentials and brings that computer's text.
 
 | Job | Parts | Who |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ The KM003C sits between the PinePower and the board under test. The Linux driver
 
 ## 8. Networks and radio
 
-**What the host serves today (#337).** `sawd` serves the passive network checks only: link state (speed, carrier) and the driver's `ethtool -S` counters, through a `netcheck` entry. The cable test, `iperf3` and Wi-Fi scans are libraries, need typed consent and cannot be reached from the host's file, so the rows below that need them are not yet available through the bench's tools.
+**What the host serves today (#337).** `sawd` serves the passive network checks only: link state (speed, carrier) and the driver's `ethtool -S` counters, through a `netcheck` entry. The cable test, `iperf3` and Wi-Fi scans are libraries, need typed consent and cannot be reached from the host's file, so the rows below that need them are not yet available through the S.A.W.'s tools.
 
 | Job | Parts | Who |
 | --- | --- | --- |
@@ -164,8 +164,8 @@ With the second spare PiKVM V4 Mini, at the T.A.B.L.E. or in the pack.
 
 | Gap | Why it matters | Fix |
 | --- | --- | --- |
-| No oscilloscope or logic analyzer | Waveforms, ripple shape, serial and I2C timing cannot be seen, only averages | The HiLetgo 8-channel logic analyzer ($12.69) from the Bench Core list |
-| No precision voltage reference | Nothing on the bench is known to better than the meter itself; instruments only cross-check each other | The AD584 reference module ($15.49) from the Bench Core list (P1.4) |
+| No oscilloscope or logic analyzer | Waveforms, ripple shape, serial and I2C timing cannot be seen, only averages | The HiLetgo 8-channel logic analyzer ($12.69) from the S.A.W. Core list |
+| No precision voltage reference | Nothing on the bench is known to better than the meter itself; instruments only cross-check each other | The AD584 reference module ($15.49) from the S.A.W. Core list (P1.4) |
 | No programmable supply or load | Voltage and current sweeps are by hand, step by step | Deliberate: anything the agent can set is an output, and outputs wait for the Interlock |
 | No switching of anything | The agent cannot power-cycle a board | Deliberate; the switched hub and the trust root come in P1 and P2 |
 | RS485 loopback for the bus guard (P1.5) | One adapter cannot talk to itself on RS485 | A second RS485 transceiver later |
