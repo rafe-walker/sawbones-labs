@@ -156,8 +156,7 @@ fn hex_sha256(text: &str) -> bool {
 }
 
 /// What kind of reader an instrument entry builds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// The OWON XDM1241 meter, over a read-write serial port (SCPI).
     Xdm1241,
@@ -183,10 +182,39 @@ pub enum Kind {
     /// The passive network checks on one wired interface: link state and
     /// driver counters. Nothing that transmits or drops a link.
     Netcheck,
+    /// Any other family name (#534 step 9b.5): an instrument of a third-party
+    /// driver. It is only ever built from a `kind` the host does not know
+    /// AND a complete `driver_*` entry, and takes no endpoint key, no port
+    /// mark, no energy and no tap rules: every path that matches on a kind
+    /// treats it as the most restricted one. The family's own name is in
+    /// [`InstrumentConfig::family`].
+    Other,
 }
 
 impl Kind {
-    /// The kind's name in the file.
+    /// The built-in kind a family name in the file names, or [`Kind::Other`]
+    /// for any name the host does not know. The name itself is validated
+    /// separately (`kind` is a driver-style name).
+    #[must_use]
+    pub fn from_family(name: &str) -> Kind {
+        match name {
+            "xdm1241" => Kind::Xdm1241,
+            "km003c" => Kind::Km003c,
+            "sht45" => Kind::Sht45,
+            "ds18b20" => Kind::Ds18b20,
+            "dht22" => Kind::Dht22,
+            "accel" => Kind::Accel,
+            "ld2410" => Kind::Ld2410,
+            "brain" => Kind::Brain,
+            "pinecil" => Kind::Pinecil,
+            "serial_tap" => Kind::SerialTap,
+            "netcheck" => Kind::Netcheck,
+            _ => Kind::Other,
+        }
+    }
+
+    /// The kind's name in the file. [`Kind::Other`] has no name of its own:
+    /// read [`InstrumentConfig::family`] for it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -201,6 +229,7 @@ impl Kind {
             Kind::Pinecil => "pinecil",
             Kind::SerialTap => "serial_tap",
             Kind::Netcheck => "netcheck",
+            Kind::Other => "other",
         }
     }
 
@@ -538,7 +567,7 @@ enum TempUnitName {
 #[serde(deny_unknown_fields)]
 struct RawInstrument {
     id: String,
-    kind: Kind,
+    kind: String,
     label: Option<String>,
     poll_ms: Option<u64>,
     port: Option<String>,
@@ -637,6 +666,9 @@ pub enum Endpoint {
         /// The device address.
         address: sawbones_devargs::BluetoothAddress,
     },
+    /// No endpoint key: the driver of a [`Kind::Other`] instrument finds its
+    /// own device. Nothing of it is in the file.
+    Driver,
 }
 
 impl Endpoint {
@@ -656,6 +688,7 @@ impl Endpoint {
             Endpoint::Net { interface, .. } => format!("interface {interface}"),
             // The address stays out of every description.
             Endpoint::Bluetooth { adapter, .. } => format!("Bluetooth on {}", adapter.as_str()),
+            Endpoint::Driver => "found by its driver".to_owned(),
         }
     }
 }
@@ -667,6 +700,10 @@ pub struct InstrumentConfig {
     pub id: Ident,
     /// Its reader.
     pub kind: Kind,
+    /// Its family name as the file wrote it: the kind's name for a built-in
+    /// kind, any validated name for [`Kind::Other`]. What the canonical text,
+    /// `inventory` and `describe` show.
+    pub family: String,
     /// The operator's label for it, recorded in provenance in place of a
     /// port path or address. Defaults to the id.
     pub label: Ident,
@@ -961,11 +998,10 @@ fn unit_id(text: &str) -> Result<Ident, ConfigError> {
     }
 }
 
-fn forbid(present: bool, key: &str, id: &Ident, kind: Kind) -> Result<(), ConfigError> {
+fn forbid(present: bool, key: &str, id: &Ident, family: &str) -> Result<(), ConfigError> {
     if present {
         Err(invalid(format!(
-            "instrument {id}: '{key}' does not apply to kind {}",
-            kind.as_str()
+            "instrument {id}: '{key}' does not apply to kind {family}"
         )))
     } else {
         Ok(())
@@ -1032,27 +1068,28 @@ fn driver_entry(raw: &RawInstrument, id: &Ident) -> Result<Option<DriverEntry>, 
 }
 
 fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
-    let kind = raw.kind;
+    let kind = Kind::from_family(&raw.kind);
+    let family = raw.kind.as_str();
     let what = |key: &str| format!("instrument {id}: {key}");
     if kind != Kind::Pinecil {
-        forbid(raw.address.is_some(), "address", id, kind)?;
-        forbid(raw.adapter.is_some(), "adapter", id, kind)?;
+        forbid(raw.address.is_some(), "address", id, family)?;
+        forbid(raw.adapter.is_some(), "adapter", id, family)?;
     }
     if !kind.is_serial() {
         forbid(
             raw.open_resets_device.is_some(),
             "open_resets_device",
             id,
-            kind,
+            family,
         )?;
-        forbid(raw.mark.is_some(), "mark", id, kind)?;
-        forbid(raw.role.is_some(), "role", id, kind)?;
-        forbid(raw.power.is_some(), "power", id, kind)?;
-        forbid(raw.power_declared.is_some(), "power_declared", id, kind)?;
-        forbid(raw.mark_set.is_some(), "mark_set", id, kind)?;
+        forbid(raw.mark.is_some(), "mark", id, family)?;
+        forbid(raw.role.is_some(), "role", id, family)?;
+        forbid(raw.power.is_some(), "power", id, family)?;
+        forbid(raw.power_declared.is_some(), "power_declared", id, family)?;
+        forbid(raw.mark_set.is_some(), "mark_set", id, family)?;
     }
     if kind != Kind::Xdm1241 {
-        forbid(raw.temp_unit.is_some(), "temp_unit", id, kind)?;
+        forbid(raw.temp_unit.is_some(), "temp_unit", id, family)?;
     }
     // The meter, the hwmon and IIO sensors and the radar run as driver
     // programs (#534, steps 2, 4 and 5), and so do the serial taps (step 6)
@@ -1064,6 +1101,7 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         && kind != Kind::Pinecil
         && kind != Kind::Brain
         && kind != Kind::Netcheck
+        && kind != Kind::Other
         && !kind.is_sysfs()
     {
         for (present, key) in [
@@ -1077,16 +1115,32 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
                 "driver_manifest_sha256",
             ),
         ] {
-            forbid(present, key, id, kind)?;
+            forbid(present, key, id, family)?;
         }
     }
     if kind != Kind::SerialTap {
-        forbid(raw.max_seconds.is_some(), "max_seconds", id, kind)?;
-        forbid(raw.max_bytes.is_some(), "max_bytes", id, kind)?;
+        forbid(raw.max_seconds.is_some(), "max_seconds", id, family)?;
+        forbid(raw.max_bytes.is_some(), "max_bytes", id, family)?;
     }
     if kind != Kind::Netcheck {
-        forbid(raw.interface.is_some(), "interface", id, kind)?;
-        forbid(raw.net_root.is_some(), "net_root", id, kind)?;
+        forbid(raw.interface.is_some(), "interface", id, family)?;
+        forbid(raw.net_root.is_some(), "net_root", id, family)?;
+    }
+    if kind == Kind::Other {
+        // A family the host does not know takes no endpoint key at all: its
+        // driver finds its own device. Any key of a known kind is refused,
+        // so a new key has to be added here on purpose.
+        for (present, key) in [
+            (raw.port.is_some(), "port"),
+            (raw.line.is_some(), "line"),
+            (raw.sysfs.is_some(), "sysfs"),
+            (raw.discover.is_some(), "discover"),
+            (raw.sys_root.is_some(), "sys_root"),
+            (raw.proc_root.is_some(), "proc_root"),
+        ] {
+            forbid(present, key, id, family)?;
+        }
+        return Ok(Endpoint::Driver);
     }
     if kind == Kind::Netcheck {
         for (present, key) in [
@@ -1097,7 +1151,7 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
             (raw.sys_root.is_some(), "sys_root"),
             (raw.proc_root.is_some(), "proc_root"),
         ] {
-            forbid(present, key, id, kind)?;
+            forbid(present, key, id, family)?;
         }
         let interface = raw
             .interface
@@ -1128,7 +1182,7 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
             (raw.sys_root.is_some(), "sys_root"),
             (raw.proc_root.is_some(), "proc_root"),
         ] {
-            forbid(present, key, id, kind)?;
+            forbid(present, key, id, family)?;
         }
         // Neither message quotes the value: an address is private.
         let address = raw
@@ -1147,16 +1201,14 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         return Ok(Endpoint::Bluetooth { adapter, address });
     }
     if kind.is_serial() {
-        forbid(raw.sysfs.is_some(), "sysfs", id, kind)?;
-        forbid(raw.discover.is_some(), "discover", id, kind)?;
-        forbid(raw.sys_root.is_some(), "sys_root", id, kind)?;
-        forbid(raw.proc_root.is_some(), "proc_root", id, kind)?;
-        let port = raw.port.as_deref().ok_or_else(|| {
-            invalid(format!(
-                "instrument {id}: kind {} needs 'port'",
-                kind.as_str()
-            ))
-        })?;
+        forbid(raw.sysfs.is_some(), "sysfs", id, family)?;
+        forbid(raw.discover.is_some(), "discover", id, family)?;
+        forbid(raw.sys_root.is_some(), "sys_root", id, family)?;
+        forbid(raw.proc_root.is_some(), "proc_root", id, family)?;
+        let port = raw
+            .port
+            .as_deref()
+            .ok_or_else(|| invalid(format!("instrument {id}: kind {family} needs 'port'")))?;
         let port = path(port, &what("port"))?;
         let line = match &raw.line {
             Some(line) => sawbones_serial::SerialSettings::parse(line)
@@ -1188,13 +1240,13 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         }
         return Ok(Endpoint::Serial { port, line });
     }
-    forbid(raw.port.is_some(), "port", id, kind)?;
-    forbid(raw.line.is_some(), "line", id, kind)?;
+    forbid(raw.port.is_some(), "port", id, family)?;
+    forbid(raw.line.is_some(), "line", id, family)?;
     if kind.is_sysfs() {
-        forbid(raw.sys_root.is_some(), "sys_root", id, kind)?;
-        forbid(raw.proc_root.is_some(), "proc_root", id, kind)?;
+        forbid(raw.sys_root.is_some(), "sys_root", id, family)?;
+        forbid(raw.proc_root.is_some(), "proc_root", id, family)?;
         if !kind.can_discover() {
-            forbid(raw.discover.is_some(), "discover", id, kind)?;
+            forbid(raw.discover.is_some(), "discover", id, family)?;
         }
         return match (&raw.sysfs, &raw.discover) {
             (Some(dir), None) => Ok(Endpoint::Sysfs(path(dir, &what("sysfs"))?)),
@@ -1203,8 +1255,7 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
                 "instrument {id}: give 'sysfs' or 'discover', not both"
             ))),
             (None, None) => Err(invalid(format!(
-                "instrument {id}: kind {} needs 'sysfs'{}",
-                kind.as_str(),
+                "instrument {id}: kind {family} needs 'sysfs'{}",
                 if kind.can_discover() {
                     " or 'discover'"
                 } else {
@@ -1214,8 +1265,8 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         };
     }
     // The brain.
-    forbid(raw.sysfs.is_some(), "sysfs", id, kind)?;
-    forbid(raw.discover.is_some(), "discover", id, kind)?;
+    forbid(raw.sysfs.is_some(), "sysfs", id, family)?;
+    forbid(raw.discover.is_some(), "discover", id, family)?;
     Ok(Endpoint::Roots {
         sys: path(raw.sys_root.as_deref().unwrap_or("/sys"), &what("sys_root"))?,
         proc: path(
@@ -1235,7 +1286,7 @@ fn mark_date(text: &str, key: &str, id: &Ident) -> Result<Date, ConfigError> {
 
 /// The mark, role and power flag of one serial-port instrument.
 fn port_mark(raw: &RawInstrument, id: &Ident) -> Result<Option<PortMark>, ConfigError> {
-    let kind = raw.kind;
+    let kind = Kind::from_family(&raw.kind);
     if !kind.is_serial() {
         return Ok(None);
     }
@@ -1487,6 +1538,20 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
         if !ids.insert(id.as_str().to_owned()) {
             return Err(invalid(format!("instrument {id} is configured twice")));
         }
+        // The family is a name; a name the host does not know is a driver's
+        // own family and is refused without a complete driver entry.
+        if !sawbones_driver_protocol::valid_name(&r.kind) {
+            return Err(invalid(format!(
+                "instrument {id}: kind is a name of [a-z0-9_.], 1 to 32 bytes"
+            )));
+        }
+        let kind = Kind::from_family(&r.kind);
+        if kind == Kind::Other && driver_entry(r, &id)?.is_none() {
+            return Err(invalid(format!(
+                "instrument {id}: kind {} is not built in; a family of a third-party driver needs the driver_* keys",
+                r.kind
+            )));
+        }
         let endpoint = endpoint(r, &id)?;
         let label = match &r.label {
             None => id.clone(),
@@ -1503,7 +1568,7 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
                     ))
                 })?,
         };
-        if r.kind == Kind::SerialTap && label.as_str().contains("synthetic") {
+        if kind == Kind::SerialTap && label.as_str().contains("synthetic") {
             return Err(invalid(format!(
                 "instrument {id}: a tap's label must not contain 'synthetic' (that word marks fixtures, not real captures)"
             )));
@@ -1521,7 +1586,8 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
         let driver = driver_entry(r, &id)?;
         instruments.push(InstrumentConfig {
             id,
-            kind: r.kind,
+            kind,
+            family: r.kind.clone(),
             label,
             endpoint,
             poll_ms,
@@ -1770,7 +1836,6 @@ max_skew_ms = 2000
             "[host]\nallow_stimulous = true",
             "[[instrument]]\nid = \"m\"\nkind = \"xdm1241\"\nport = \"/dev/x\"\npassword = \"x\"",
             "[[pair]]\nname = \"p\"\na = \"a/x\"\nb = \"b/x\"\nrelative_ppm = 1\nabsolute = \"0\"\nmax_skew_ms = 1\nquantity = \"volt_dc\"",
-            "[[instrument]]\nid = \"m\"\nkind = \"oscilloscope\"\nport = \"/dev/x\"",
         ] {
             assert_eq!(err(text), ConfigError::Shape, "{text}");
         }

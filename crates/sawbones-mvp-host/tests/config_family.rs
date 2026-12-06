@@ -318,3 +318,145 @@ fn regression_534_config_family_inventory_and_describe_show_the_kind() {
         );
     }
 }
+
+// ---- Part B: the family is a validated name. ----
+
+fn third_party(extra: &str, with_driver: bool) -> String {
+    let mut t = format!("[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\n{extra}");
+    if with_driver {
+        t.push_str(&driver_keys("thing"));
+    }
+    t
+}
+
+#[test]
+fn regression_534_config_family_unknown_family_with_a_driver_entry_parses_deterministically() {
+    let text = third_party("label = \"bench-scope\"\npoll_ms = 500\n", true);
+    let c = config::parse(&text).expect("an unknown family with a driver entry parses");
+    let i = &c.instruments[0];
+    assert_eq!(i.family, "acme.scope");
+    assert_eq!(i.kind, config::Kind::Other);
+    assert_eq!(i.endpoint, config::Endpoint::Driver);
+    assert!(i.port_mark.is_none());
+    assert!(i.driver.is_some());
+    let a = canonical_with(&c, &[]);
+    let b = canonical_with(&config::parse(&format!("# note\n{text}")).unwrap(), &[]);
+    assert_eq!(a, b);
+    let expected = "sawbones-config canonical v3
+unit_id none
+config_serial 0
+host poll_ms 1000
+host history 64
+host allow_stimulus false
+host max_volts 12
+host usb_sys_root /sys
+host time_source unknown
+host heartbeat_s 60
+instrument thing kind acme.scope
+instrument thing label bench-scope
+instrument thing poll_ms 500
+instrument thing temp_unit none
+instrument thing open_resets_device untested
+<D thing>
+instrument thing mark none
+";
+    let expected: String = expected
+        .lines()
+        .map(|l| {
+            if l == "<D thing>" {
+                format!(
+                    "instrument thing driver drv.thing\ninstrument thing driver_version 1.0.0\ninstrument thing driver_exe /opt/drivers/thing/exe\ninstrument thing driver_exe_sha256 {H1}\ninstrument thing driver_manifest /opt/drivers/thing/manifest.json\ninstrument thing driver_manifest_sha256 {H2}\n"
+                )
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    assert_eq!(a, expected);
+}
+
+#[test]
+fn regression_534_config_family_unknown_family_without_a_driver_entry_is_refused() {
+    let m = config::parse(&third_party("", false))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        m.contains("kind acme.scope is not built in") && m.contains("driver_*"),
+        "{m}"
+    );
+    // A partial driver entry is refused too, by the all-six rule.
+    let m = config::parse(&third_party("driver = \"drv.thing\"\n", false))
+        .unwrap_err()
+        .to_string();
+    assert!(m.contains("a driver needs all of"), "{m}");
+}
+
+#[test]
+fn regression_534_config_family_unknown_family_takes_no_endpoint_or_kind_specific_key() {
+    for extra in [
+        "discover = \"/sys/class/hwmon\"\n",
+        "sysfs = \"/sys/x\"\n",
+        "port = \"/dev/x\"\n",
+        "line = \"9600-8N1\"\n",
+        "sys_root = \"/sys\"\n",
+        "proc_root = \"/proc\"\n",
+        "max_seconds = 10\n",
+        "max_bytes = 10\n",
+        "address = \"00:00:00:00:00:01\"\n",
+        "adapter = \"hci0\"\n",
+        "interface = \"eth0\"\n",
+        "net_root = \"/sys/class/net\"\n",
+        "temp_unit = \"celsius\"\n",
+        "open_resets_device = \"no\"\n",
+        "mark = \"never\"\n",
+        "role = \"inverter\"\n",
+        "power = \"none\"\npower_declared = \"2026-12-01\"\n",
+        "mark_set = \"2026-12-01\"\n",
+    ] {
+        let m = config::parse(&third_party(extra, true))
+            .expect_err(extra)
+            .to_string();
+        assert!(
+            m.contains("does not apply to kind acme.scope"),
+            "{extra}: {m}"
+        );
+    }
+}
+
+#[test]
+fn regression_534_config_family_an_invalid_family_name_is_refused() {
+    for bad in [
+        "",
+        "Acme",
+        "acme scope",
+        "acme/scope",
+        "acme-scope",
+        "..\\\\x",
+        "a\\nb",
+        &"a".repeat(33),
+    ] {
+        let t = format!(
+            "[[instrument]]\nid = \"thing\"\nkind = \"{bad}\"\n{}",
+            driver_keys("thing")
+        );
+        let m = config::parse(&t).expect_err(bad).to_string();
+        assert!(m.contains("kind is a name of"), "{bad:?}: {m}");
+        assert!(
+            !m.contains(bad) || bad.is_empty(),
+            "the name is not echoed: {m}"
+        );
+    }
+}
+
+#[test]
+fn regression_534_config_family_a_known_kind_keeps_its_own_rules() {
+    // The keys of a known kind are still refused on another, and an unknown
+    // word with a known kind's key and no driver is refused as a family.
+    let t = "[[instrument]]\nid = \"m\"\nkind = \"oscilloscope\"\nport = \"/dev/x\"";
+    assert!(config::parse(t).is_err());
+    let t = "[[instrument]]\nid = \"m\"\nkind = \"brain\"\nport = \"/dev/x\"";
+    assert!(config::parse(t)
+        .unwrap_err()
+        .to_string()
+        .contains("does not apply to kind brain"));
+}
