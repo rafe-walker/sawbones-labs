@@ -1234,7 +1234,7 @@ fn plan_and_commit_takes_no_slot_and_ignores_both_caps() {
         )
         .unwrap();
     assert_eq!(mws(&r)["outcome"], "applied", "{r:?}");
-    assert_eq!(mws(&r)["object"]["kind"], "plan");
+    assert_eq!(mws(&r)["object"]["type"], "plan");
     assert_eq!(e.live_plans(), 2);
     // Intent first: one intent and its outcome are in the journal.
     assert_eq!(e.journal().records(1, 10).unwrap().len(), 2);
