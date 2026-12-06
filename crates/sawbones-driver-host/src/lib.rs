@@ -35,6 +35,7 @@ pub mod broker;
 pub mod command;
 pub mod commands;
 pub mod config;
+pub mod conformance;
 pub mod dial;
 pub mod launch;
 pub mod process;
