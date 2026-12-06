@@ -120,7 +120,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "Plan a change",
             "plan, dry run, check before changing: ops (steps, each op, target, args, if_version) and an optional guarantee floor. Runs the host's validation across the whole list with no effect. If every step would apply or be a no-op you get a plan id (pl-N, single use, yours alone, expires), each step's reads, warnings, and the exact next_call with a suggested idempotency_key. If any step would be refused you get no plan id and isError, with each problem's step, location, typed code and fix.",
             &plan_in,
-            ToolAnnotations::new().read_only(true).idempotent(false),
+            ToolAnnotations::new().read_only(true).destructive(false).idempotent(false),
         ),
         annotated(
             "invoke_safe",
@@ -134,7 +134,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "Look up an idempotency key",
             "What your idempotency_key did: bound false if it was never bound (or was released by a refusal before any effect), else bound true with the stored receipt, or an in_progress receipt for an intent with no outcome. Keys belong to the agent, not the session.",
             &query_in,
-            ToolAnnotations::new().read_only(true).idempotent(true),
+            ToolAnnotations::new().read_only(true).destructive(false).idempotent(true),
         ),
         annotated(
             "hold_acquire",
@@ -146,7 +146,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
         annotated(
             "hold_release",
             "Release a hold",
-            "Give back a hold you own, by hold_id.",
+            "Give back a hold you own, by its hold_id, so others can write the target again. Releasing a hold that is gone or not yours answers no_such_hold.",
             &release_in,
             ToolAnnotations::new().read_only(false).destructive(true).idempotent(true),
         ),
@@ -155,7 +155,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "List holds",
             "Every live hold: id, target, who holds it, its fence and when it lapses.",
             &none_in,
-            ToolAnnotations::new().read_only(true).idempotent(true),
+            ToolAnnotations::new().read_only(true).destructive(false).idempotent(true),
         ),
     ]
 }

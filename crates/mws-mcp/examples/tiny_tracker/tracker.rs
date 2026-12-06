@@ -483,12 +483,14 @@ impl HostTool<Tracker, TrackerJournal, TrackerHolds> for ItemGet {
         });
         Tool::new(
             "item_get",
-            "Read one item and its version.",
+            "Read one tracker item by id: its title, parent, links, whether it is cancelled, and the version to pass as if_version in plan.",
             Arc::new(schema.as_object().cloned().unwrap_or_default()),
         )
+        .with_title("Read an item")
         .with_annotations(
             ToolAnnotations::new()
                 .read_only(true)
+                .destructive(false)
                 .idempotent(true)
                 .open_world(false),
         )
