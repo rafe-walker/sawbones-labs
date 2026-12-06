@@ -77,6 +77,7 @@ fn main() -> ExitCode {
     };
     let opened =
         |path: &str| rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty());
+    let mut listed: Option<Vec<u32>> = None;
     let fd = if let Some((u, g)) = switch {
         // The executable is the spawner's memory file, which only root may
         // open: do it before the user changes.
@@ -93,6 +94,15 @@ fn main() -> ExitCode {
                 return ExitCode::from(FAIL_CGROUP);
             }
         }
+        // Listed as root, before the switch: afterwards /proc/self/fd is
+        // root's and the driver user cannot read it.
+        listed = match sawbones_driver_host::sandbox::extra_descriptors() {
+            Ok(l) => Some(l),
+            Err(e) => {
+                eprintln!("saw-driver-launch: sandbox: {e}");
+                return ExitCode::from(FAIL_SANDBOX);
+            }
+        };
         if let Err(e) = sawbones_driver_host::launch::drop_to(u, g) {
             eprintln!("saw-driver-launch: cannot drop privileges: {e}");
             // 76 setgroups, 77 setgid, 78 setuid, 73 the check after.
@@ -113,7 +123,7 @@ fn main() -> ExitCode {
     };
     // Stage 1; without a user switch the executable is opened after it, so
     // it is not among the descriptors it reports.
-    match sawbones_driver_host::sandbox::apply_stage1() {
+    match sawbones_driver_host::sandbox::apply_stage1_listed(listed) {
         Ok(mut leaked) => {
             if let Some(fd) = &fd {
                 leaked.retain(|n| i64::from(*n) != i64::from(fd.as_raw_fd()));

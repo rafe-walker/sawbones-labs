@@ -188,6 +188,14 @@ mod linux {
     /// Applies stage 1 to the calling thread (the launcher is single
     /// threaded). Returns the descriptors beyond 0, 1 and 2 that are open.
     pub fn apply() -> Result<Vec<u32>, SandboxError> {
+        apply_listed(None)
+    }
+
+    /// [`apply`], with the descriptors already listed. A launcher that
+    /// switches user must list them before the switch: a change of user
+    /// makes the process not dumpable, so its /proc/self entries belong to
+    /// root and the driver user cannot read /proc/self/fd.
+    pub fn apply_listed(listed: Option<Vec<u32>>) -> Result<Vec<u32>, SandboxError> {
         process::set_parent_process_death_signal(Some(Signal::KILL))
             .map_err(|e| err("parent death signal", e))?;
         // If the daemon died before the line above, init adopted us: stop.
@@ -197,7 +205,10 @@ mod linux {
         // List the open descriptors while /proc/self/fd is still ours: once
         // the process is not dumpable, /proc/self/* belongs to root, and a
         // driver user cannot list it.
-        let leaked = extra_descriptors()?;
+        let leaked = match listed {
+            Some(l) => l,
+            None => extra_descriptors()?,
+        };
         process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
             .map_err(|e| err("dumpable", e))?;
         let no_core = Rlimit {
@@ -229,7 +240,8 @@ mod linux {
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use linux::{
-    apply as apply_stage1, clone3_program, deny_list_program, extra_descriptors, DENIED_SYSCALLS,
+    apply as apply_stage1, apply_listed as apply_stage1_listed, clone3_program, deny_list_program,
+    extra_descriptors, DENIED_SYSCALLS,
 };
 
 /// On other targets there is no sandbox, so the launcher refuses to run.
@@ -241,6 +253,15 @@ pub fn apply_stage1() -> Result<Vec<u32>, SandboxError> {
     Err(SandboxError(
         "no sandbox for this target: refusing to run drivers".into(),
     ))
+}
+
+/// On other targets there is no sandbox, so the launcher refuses to run.
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+pub fn apply_stage1_listed(_listed: Option<Vec<u32>>) -> Result<Vec<u32>, SandboxError> {
+    apply_stage1()
 }
 
 /// What `/proc/<pid>/status` says about seccomp: the mode (2 is a filter)
