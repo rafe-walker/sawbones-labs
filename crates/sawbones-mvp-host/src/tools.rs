@@ -348,6 +348,22 @@ impl Bench {
         self.handles.mint_span(&self.host, span)
     }
 
+    /// Ends a request job on one stored reading and observes, as the host
+    /// does after a tick; returns the job's `rd-N` for its asker (tests).
+    #[cfg(test)]
+    pub(crate) fn finish_request_for_test(
+        &mut self,
+        who: &str,
+        source: &str,
+        at_ns: i64,
+    ) -> Option<String> {
+        self.safe
+            .jobs_mut()
+            .push_completed_for_test(who, source, at_ns);
+        self.observe();
+        self.safe.jobs().rd_of("job-9", who)
+    }
+
     /// Handle housekeeping (pruning handles whose readings are past
     /// retention); the daemon calls it with its host ticks.
     pub fn maintain_handles(&mut self) {
