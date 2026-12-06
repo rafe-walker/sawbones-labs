@@ -472,6 +472,11 @@
    "setting": "rate"
   }
  ],
+ "capabilities": [
+  {
+   "kind": "dial"
+  }
+ ],
  "failure_modes": [
   {
    "symptom": "no readings and the instrument is withheld as absent",

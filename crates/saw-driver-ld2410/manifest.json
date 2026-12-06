@@ -97,6 +97,11 @@
  "writes": [],
  "sysfs": [],
  "commands": [],
+ "capabilities": [
+  {
+   "kind": "listen_quiet"
+  }
+ ],
  "failure_modes": [
   {
    "symptom": "The radar is withheld as silent: no frame arrives although the port is open",

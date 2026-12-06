@@ -198,6 +198,14 @@
    "deadline_ms": 32000
   }
  ],
+ "capabilities": [
+  {
+   "kind": "joint",
+   "tip": "tip",
+   "setpoint": "setpoint",
+   "heater": "heater"
+  }
+ ],
  "failure_modes": [
   {
    "symptom": "no readings and the instrument is withheld as absent",
