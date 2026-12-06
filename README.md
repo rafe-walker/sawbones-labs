@@ -16,6 +16,7 @@ Sawbones is Old West slang for a field surgeon. This is one for machines: a carr
 | [`docs/saw-mvp-parts.md`](docs/saw-mvp-parts.md) | The S.A.W. MVP: a read-only, low-voltage unit bought ahead of P1. A spare CM4 as the brain, an agent-readable meter, and a power meter for the board under test. |
 | [`docs/saw-mvp-capabilities.md`](docs/saw-mvp-capabilities.md) | Everything the S.A.W. MVP can check and do with the parts ordered on 2 December 2026 and the hardware on hand, and what it cannot do yet. |
 | [`docs/saw-core-cross-reference.md`](docs/saw-core-cross-reference.md) | Every part on that list: why it is needed, what it belongs to, how it works in the system, and what must be checked before ordering. |
+| [`docs/driver-authors-guide.md`](docs/driver-authors-guide.md) | How an outside developer writes, tests, installs and admits a driver for an instrument family this repository does not ship. |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | The decision log, including the calls that were reversed and why. |
 | [`docs/reviews/`](docs/reviews/review-round-1-response.md) | The response to the first round of outside reviews: every point accepted, changed or disputed, and the phases that came out of it. |
 | [`research/`](research/README.md) | The raw research notes behind the document, with confidence and known gaps for each lane, plus the checks run against the reviews. |

@@ -50,10 +50,11 @@ pub mod spawn_client;
 pub mod spawn_wire;
 #[cfg(target_os = "linux")]
 pub mod spawner;
+pub mod static_exe;
 pub mod sysfs;
 pub mod widen;
 
-pub use admit::{Admission, AdmitError, AdmittedDriver};
+pub use admit::{Admission, AdmitError, AdmittedDriver, StaticCheck};
 pub use broker::{
     CommandClass, CommandRequest, DenyAllWrites, HostLink, LinkSet, StaticWriteCheck, WriteCheck,
     WriteClass, WriteRequest,
@@ -66,6 +67,7 @@ pub use config::{Limits, ProcLimits, SpawnSpec};
 pub use process::{CallError, Stats, StatsSnapshot};
 pub use remote::{RemoteConfig, RemoteInstrument, RemoteState, SubscribeSpec, SwapError, SwapTo};
 pub use scpi::ScpiMeterTable;
+pub use static_exe::{check_static_executable, StaticExeError};
 pub use sysfs::{SysfsLink, SysfsRead};
 pub use widen::{widening, Widening};
 

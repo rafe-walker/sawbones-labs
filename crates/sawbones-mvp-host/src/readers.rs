@@ -47,8 +47,8 @@ use sawbones_xdm1241::{ChannelStatus, Function, Settings, Xdm1241};
 use sawbones_driver_host::safety::safety_table;
 use sawbones_driver_host::{
     widening, Admission, AdmittedDriver, CommandLink, DenyAllWrites, HostLink, LinkSet,
-    ProcessExec, RemoteConfig, RemoteInstrument, RemoteState, SpawnSpec, SubscribeSpec, SwapError,
-    SwapTo, SysfsLink, Widening, WriteCheck,
+    ProcessExec, RemoteConfig, RemoteInstrument, RemoteState, SpawnSpec, StaticCheck,
+    SubscribeSpec, SwapError, SwapTo, SysfsLink, Widening, WriteCheck,
 };
 use sawbones_driver_protocol::manifest::{Capability, Manifest};
 use sawbones_instrument::InstrumentKind;
@@ -338,6 +338,18 @@ impl DriverFacts for NoSettings {
     }
 }
 
+/// Whether admission refuses a driver that is not a static executable
+/// (`docs/driver-contract.md`, section 5, #534). Required in every build
+/// except one made with the cargo feature `dynamic-drivers`, which only the
+/// test builds turn on (this crate's and `sawbones-driver-host`'s
+/// dev-dependencies). It is fixed when the daemon is built: no flag, no
+/// environment variable and no configuration key can change it.
+pub const STATIC_CHECK: StaticCheck = if cfg!(feature = "dynamic-drivers") {
+    StaticCheck::Skip
+} else {
+    StaticCheck::Require
+};
+
 /// The socket of the root spawner (`saw-driver-spawn`, #534 step 2a). A
 /// constant: the daemon has no direct-spawn mode.
 pub const DRIVER_SPAWNER_SOCKET: &str = "/run/saw-driver-spawn/spawn.sock";
@@ -371,14 +383,17 @@ pub fn admit_meter_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
 ///
 /// As [`admit_meter_driver`].
 pub fn admit_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
-    let admitted = AdmittedDriver::load(&Admission {
-        name: entry.name.clone(),
-        version: entry.version.clone(),
-        exe_path: entry.exe.clone(),
-        exe_sha256: entry.exe_sha256.clone(),
-        manifest_path: entry.manifest.clone(),
-        manifest_sha256: entry.manifest_sha256.clone(),
-    })
+    let admitted = AdmittedDriver::load_checked(
+        &Admission {
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            exe_path: entry.exe.clone(),
+            exe_sha256: entry.exe_sha256.clone(),
+            manifest_path: entry.manifest.clone(),
+            manifest_sha256: entry.manifest_sha256.clone(),
+        },
+        STATIC_CHECK,
+    )
     .map_err(|e| format!("driver not admitted: {e}"))?;
     let write_check = write_check_for(&admitted.manifest)?;
     Ok(SwapTo {

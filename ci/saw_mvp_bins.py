@@ -8,7 +8,9 @@ Reads the package names in LIST_FILE (see ci/saw-mvp-bins.txt), asks
 has, builds those with `cargo build --release --locked --no-default-features`
 (default features are for tests and the simulated world, never the brain; a
 binary that needs a feature, `required-features`, is a test or sim binary and
-is not built), copies the binaries
+is not built; the `saw-driver-*` packages are built with
+`RUSTFLAGS=-C target-feature=+crt-static` and an explicit `--target` of the
+host, so the real daemon's static-executable check admits them, #534), copies the binaries
 to OUT_DIR, writes OUT_DIR/SHA256SUMS and prints a markdown summary table.
 A listed package that is not in the workspace, or has no binary target, is an
 error: the job fails (the summary still prints a row saying why), so a rename
@@ -18,6 +20,7 @@ characters.
 """
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -85,6 +88,44 @@ def problems(build, skipped):
     return out
 
 
+STATIC_PREFIX = "saw-driver-"
+STATIC_RUSTFLAGS = "-C target-feature=+crt-static"
+
+
+def is_driver(package):
+    """True for a driver program package (saw-driver-*), which is built static (#534)."""
+    return package.startswith(STATIC_PREFIX)
+
+
+def host_triple():
+    """The compiler's host target, e.g. aarch64-unknown-linux-gnu."""
+    out = subprocess.run(["rustc", "-vV"], check=True, capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if line.startswith("host: "):
+            return line[len("host: "):].strip()
+    raise RuntimeError("rustc -vV printed no host line")
+
+
+def build_command(package, bins, triple=None):
+    """The cargo command for one package. A driver gets an explicit --target so
+    that RUSTFLAGS (crt-static) apply to it and not to build scripts and
+    proc-macros, which cannot be static on a gnu host."""
+    command = ["cargo", "build", "--release", "--locked", "--no-default-features", "-p", package]
+    if triple:
+        command += ["--target", triple]
+    for binary in bins:
+        command += ["--bin", binary]
+    return command
+
+
+def driver_env(environ):
+    """The environment for a driver build: the caller's RUSTFLAGS plus crt-static."""
+    env = dict(environ)
+    env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " " + STATIC_RUSTFLAGS).strip()
+    env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    return env
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -132,13 +173,19 @@ def main(argv):
         for failure in failures:
             print(f"saw_mvp_bins: {failure}", file=sys.stderr)
         return 1
-    release = Path(metadata["target_directory"]) / "release"
+    target = Path(metadata["target_directory"])
     rows, sums = [], []
+    triple = None
     for package, bins in build:
-        command = ["cargo", "build", "--release", "--locked", "--no-default-features", "-p", package]
-        for binary in bins:
-            command += ["--bin", binary]
-        subprocess.run(command, check=True)
+        # The driver programs are linked static (#534): the real daemon's
+        # admission refuses a dynamically linked one. Separate invocation, so
+        # sawd and the spawner are built as before.
+        static = is_driver(package)
+        if static and triple is None:
+            triple = host_triple()
+        command = build_command(package, bins, triple if static else None)
+        subprocess.run(command, check=True, env=driver_env(os.environ) if static else None)
+        release = target / triple / "release" if static else target / "release"
         for binary in bins:
             dest = out_dir / binary
             shutil.copy2(release / binary, dest)

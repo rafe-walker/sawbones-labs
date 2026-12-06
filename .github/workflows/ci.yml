@@ -496,6 +496,27 @@ jobs:
           python3 -I ci/saw_mvp_bins.py ci/saw-mvp-bins.txt "$RUNNER_TEMP/saw-mvp-bins" \
             > "$RUNNER_TEMP/bins.md"
           cat "$RUNNER_TEMP/bins.md"
+      - name: regression_534_brain_drivers_are_static
+        # The real sawd refuses a driver that has an interpreter (#534,
+        # docs/driver-contract.md section 5); the drivers are built with
+        # crt-static by ci/saw_mvp_bins.py.
+        run: |
+          set -eu
+          # The driver programs are the packages saw-driver-* in the list
+          # (not saw-driver-spawn and saw-driver-launch, which the spawner
+          # unit runs and nothing admits).
+          n=0
+          for pkg in $(sed 's/#.*//' ci/saw-mvp-bins.txt | grep '^saw-driver-'); do
+            bin="$RUNNER_TEMP/saw-mvp-bins/$pkg"
+            [ -f "$bin" ] || { echo "::error::$bin was not built"; exit 1; }
+            n=$((n + 1))
+            if readelf -lW "$bin" | grep -q INTERP; then
+              echo "::error::$bin has an interpreter: it is dynamically linked, and the real sawd would refuse it."
+              exit 1
+            fi
+          done
+          [ "$n" -ge 7 ] || { echo "::error::expected at least 7 driver binaries, found $n"; exit 1; }
+          echo "$n driver binaries, none with an interpreter."
       - name: Summary of the brain binaries
         if: ${{ !cancelled() }}
         run: |
