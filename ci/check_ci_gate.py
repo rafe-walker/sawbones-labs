@@ -48,7 +48,7 @@ CODE_ONLY = "needs.changes.outputs.code == 'true'"
 # The heavy jobs run on main, nightly and in the merge queue, not on pull requests (#581).
 HEAVY_ONLY = "needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'"
 LIGHT_JOBS = {"quick", "lint", "build", "test"}
-HEAVY_JOBS = {"deploy-scripts", "sudo-rs-refusal", "arm64", "install-to-working", "embedded", "bench-sim", "triage-harness", "mws-standalone", "deny"}
+HEAVY_JOBS = {"deploy-scripts", "sudo-rs-refusal", "arm64", "install-to-working", "embedded", "bench-sim", "triage-harness", "mws-standalone", "mws-tiny-tracker", "deny"}
 # The only job-level `if:` expressions allowed, by job id. A job not listed
 # here may have none. Anything new or changed fails (#483).
 ALLOWED_IF = {
@@ -88,7 +88,7 @@ GATE_STEPS_YAML = """\
                 fi
                 if [ "$EVENT" = pull_request ]; then
                   case "$job" in
-                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
+                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|mws-tiny-tracker|deny)
                       echo "$job: skipped (runs on main and nightly, not on pull requests)"
                       continue ;;
                   esac
