@@ -8,7 +8,7 @@
 //!   append-only, diff-able JSON Lines with integer nanoseconds and
 //!   lower-case hex, read back with strict checks and caps, and the
 //!   [`CaptureWriter`] that enforces [`Limits`] as it writes.
-//! - [`line`]: the [`LineSettings`] a capture records and a port is opened
+//! - [`mod@line`]: the [`LineSettings`] a capture records and a port is opened
 //!   with.
 //!
 //! `sawbones-serial-tap` re-exports both modules, so its paths are
