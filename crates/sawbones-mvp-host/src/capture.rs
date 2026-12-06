@@ -63,7 +63,7 @@ use serde_json::{Map, Value};
 use sawbones_mcp::sterile::is_design_decimal;
 
 use crate::config::Kind;
-use crate::handles::Fact;
+use crate::handles::{Fact, HandleBackend, Span};
 use crate::host::Host;
 use crate::store::decimal::{cmp_dec, parse as parse_dec};
 use crate::wait::{self, Cmp, Freshness};
@@ -713,6 +713,11 @@ pub struct Job {
     pub marks_dropped: u64,
     /// Readings dropped from the front of a source's kept readings.
     pub kept_dropped: u64,
+    /// The `rd-N` the daemon minted for the readings when the job ended,
+    /// owned by the job's principal; `None` until then, or when no handle
+    /// could be made.
+    pub rd: Option<u32>,
+    rd_tried: bool,
     kept: BTreeMap<String, Vec<Fact>>,
     stats: BTreeMap<String, Stats>,
     cond_state: Vec<CondState>,
@@ -736,6 +741,8 @@ impl Job {
             marks: Vec::new(),
             marks_dropped: 0,
             kept_dropped: 0,
+            rd: None,
+            rd_tried: false,
             kept: BTreeMap::new(),
             stats,
             cond_state,
@@ -1359,6 +1366,45 @@ impl CaptureLane {
         if let Some(owner) = self.jobs.get(handle).map(|j| j.owner.clone()) {
             let _ = self.jobs.act(handle, &owner, Ended::Cancelled, now_ns);
         }
+    }
+
+    /// Mints an `rd-N` for each job that has ended and has none yet, owned by
+    /// the job's principal ([`Job::rd`]). Each job is tried once: a job whose
+    /// readings the store cannot hand out as a handle keeps `None`. Returns
+    /// the jobs that got one, as `(job number, rd number)`.
+    pub fn mint_ended(&mut self, host: &Host, handles: &mut dyn HandleBackend) -> Vec<(u64, u32)> {
+        let mut got = Vec::new();
+        for job in self.jobs.jobs.values_mut() {
+            let State::Ended { at_ns, .. } = job.state else {
+                continue;
+            };
+            if job.rd_tried {
+                continue;
+            }
+            job.rd_tried = true;
+            let span = Span {
+                owner: &job.owner,
+                instrument: &job.spec.target,
+                sources: &job.spec.sources,
+                from_ns: job.started_ns,
+                to_ns: at_ns,
+            };
+            if let Some(n) = handles.mint_span(host, &span) {
+                job.rd = Some(n);
+                got.push((job.id, n));
+            }
+        }
+        got
+    }
+
+    /// The `rd-N` minted for `handle` (`job-N`) at its end, to its owner only.
+    #[must_use]
+    pub fn rd_of(&self, handle: &str, principal: &str) -> Option<String> {
+        let j = self.jobs.get(handle)?;
+        (j.owner == principal)
+            .then_some(j.rd)
+            .flatten()
+            .map(|n| format!("rd-{n}"))
     }
 
     /// One look at the host for every running job (see [`pump`]).

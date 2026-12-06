@@ -189,6 +189,21 @@ pub enum Resolved {
     Found(Restored),
 }
 
+/// The readings of one capture, named for [`HandleBackend::mint_span`].
+#[derive(Debug, Clone, Copy)]
+pub struct Span<'a> {
+    /// The principal that owns the handle.
+    pub owner: &'a str,
+    /// The instrument the readings came from.
+    pub instrument: &'a str,
+    /// The sources recorded, one channel of the handle each.
+    pub sources: &'a [String],
+    /// The first receive time wanted, nanoseconds since the epoch.
+    pub from_ns: i64,
+    /// The last receive time wanted (inclusive).
+    pub to_ns: i64,
+}
+
 /// Where a `read`'s handle comes from and where it is looked up afterwards.
 /// **The seam of #417**: the in-memory backend is every mode's default; the
 /// daemon installs [`PersistentHandles`].
@@ -216,6 +231,16 @@ pub trait HandleBackend {
 
     /// Housekeeping at the bench thread's idle moments.
     fn maintain(&mut self, _host: &Host) {}
+
+    /// Mints an `rd-N` for the readings of a finished capture, owned by the
+    /// capture's principal (#451). `None`: the backend keeps no handles, the
+    /// store has no rows in the span, or the span does not fit a handle.
+    /// The handle is looked up afterwards with [`HandleBackend::resolve`] by
+    /// its owner only. The span is read from the reading store, so nothing
+    /// the capture kept in memory has to outlive it.
+    fn mint_span(&mut self, _host: &Host, _span: &Span<'_>) -> Option<u32> {
+        None
+    }
 
     /// False when handles are meant to be kept on disk and are not.
     fn persisted(&self, _host: &Host) -> bool {
@@ -1160,6 +1185,120 @@ impl HandleBackend for PersistentHandles {
     fn persisted(&self, host: &Host) -> bool {
         self.index.is_some() && host.reading_store().is_some()
     }
+
+    fn mint_span(&mut self, host: &Host, span: &Span<'_>) -> Option<u32> {
+        let (index, rs) = (self.index.as_mut()?, host.reading_store()?);
+        if span.owner.is_empty() {
+            return None;
+        }
+        let (channels, rows) = draft_span(rs, span)?;
+        let n = index.next_number()?;
+        let rec = HandleRec {
+            n,
+            tick: host.ticks(),
+            principal: span.owner.to_owned(),
+            instrument: span.instrument.to_owned(),
+            // A capture has no evidence stamp: the rows hash covers its readings.
+            evidence: [0; 32],
+            rows,
+            channels,
+        };
+        match index.append(rec) {
+            Ok(()) => Some(n),
+            Err(HandleError::TooBig(_)) => None,
+            Err(e) => {
+                eprintln!("sawd: {e}; reads return no rd-N handle from now on");
+                self.index = None;
+                None
+            }
+        }
+    }
+}
+
+/// The runs of a finished capture: for each source, every series of it the
+/// store holds rows of in the span, with the versions the store gave them.
+/// `None` when the store has no row in the span, a series is not one
+/// unbroken run of versions, or the handle would not fit.
+fn draft_span(rs: &ReadingStore, span: &Span<'_>) -> Option<(Vec<ChannelRec>, [u8; 32])> {
+    if span.sources.len() > MAX_CHANNELS || span.to_ns < span.from_ns {
+        return None;
+    }
+    let all = rs.series();
+    let mut channels: Vec<ChannelRec> = Vec::new();
+    let mut hashed: Vec<(String, Runs)> = Vec::new();
+    let mut total_runs = 0usize;
+    for source in span.sources {
+        let mut keys: Vec<&SeriesKey> = all
+            .iter()
+            .map(|i| &i.key)
+            .filter(|k| k.instrument.as_str() == span.instrument && k.source.as_str() == source)
+            .collect();
+        keys.sort();
+        let mut runs: Vec<RunRec> = Vec::new();
+        let mut rows: Runs = Vec::new();
+        for key in keys {
+            let got = rs
+                .range(&RangeQuery {
+                    series: key.clone(),
+                    from: UtcNanos::from_unix_nanos(span.from_ns),
+                    to: UtcNanos::from_unix_nanos(span.to_ns.saturating_add(1)),
+                    as_of_version: None,
+                    after_version: None,
+                    limit: MAX_ROWS,
+                })
+                .ok()?;
+            if got.truncated || got.gap || got.unreadable_bytes != 0 {
+                return None;
+            }
+            let (Some(first), Some(last)) = (got.rows.first(), got.rows.last()) else {
+                continue;
+            };
+            if first.version < 1
+                || !got
+                    .rows
+                    .iter()
+                    .zip(first.version..)
+                    .all(|(r, v)| r.version == v)
+            {
+                return None;
+            }
+            runs.push(RunRec {
+                source: key.source.as_str().to_owned(),
+                quantity: key.quantity.as_str().to_owned(),
+                unit: key.unit.as_ref().map_or("", Unit::as_str).to_owned(),
+                first: first.version,
+                last: last.version,
+            });
+            rows.push((
+                key.clone(),
+                got.rows
+                    .iter()
+                    .map(|r| Row {
+                        version: r.version,
+                        received_ns: r.received_at.as_unix_nanos(),
+                        value: r.value.text().to_owned(),
+                        trust: r.trust,
+                    })
+                    .collect(),
+            ));
+        }
+        if runs.is_empty() {
+            continue;
+        }
+        total_runs += runs.len();
+        if total_runs > MAX_RUNS {
+            return None;
+        }
+        channels.push(ChannelRec {
+            name: source.clone(),
+            runs,
+        });
+        hashed.push((source.clone(), rows));
+    }
+    if channels.is_empty() {
+        return None;
+    }
+    Some((channels, rows_hash(span.instrument, &hashed)))
 }
 
 /// Reads the rows a handle names from the store and serves them only if they
@@ -1458,6 +1597,91 @@ mod tests {
             theirs.contains("no_such_handle") && theirs.contains(WHY_UNKNOWN),
             "{theirs}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// #550: a request that ended on a reading keeps it as an `rd-N` of its
+    /// asker's, charted like a read's handle; another principal never sees it.
+    #[test]
+    fn regression_550_a_finished_request_keeps_its_reading_as_an_rd() {
+        let dir = scratch("operator-rd");
+        let (mut bench, world) = unit_in(&dir, quick());
+        for _ in 0..6 {
+            tick(&mut bench, &world);
+        }
+        let info = bench
+            .host()
+            .reading_store()
+            .expect("store")
+            .series()
+            .into_iter()
+            .find(|i| i.latest.is_some())
+            .expect("a series with readings");
+        let key = info.key;
+        let source = key.source.as_str().to_owned();
+        let at = info
+            .latest
+            .as_ref()
+            .expect("latest")
+            .received_at
+            .as_unix_nanos();
+        let rd = bench
+            .finish_request_for_test("p1", &source, at)
+            .expect("an rd for the asker");
+        let args = json!({ "from_handles": [rd] });
+        let (text, err, png) = render_as(&mut bench, "p1", args.clone());
+        assert!(!err && png.is_some(), "{text}");
+        let (theirs, err_a, _) = render_as(&mut bench, "p2", args);
+        assert!(err_a && theirs.contains(WHY_UNKNOWN), "{theirs}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// #451: an `rd-N` minted for a finished capture's readings belongs to
+    /// the capture's principal, charts like a read's handle and is still
+    /// served after a restart; another principal never sees it.
+    #[test]
+    fn regression_451_a_capture_rd_is_the_owners_and_survives_a_restart() {
+        let dir = scratch("capture-rd");
+        let (mut bench, world) = unit_in(&dir, quick());
+        for _ in 0..6 {
+            tick(&mut bench, &world);
+        }
+        let key = bench
+            .host()
+            .reading_store()
+            .expect("store")
+            .series()
+            .into_iter()
+            .find(|i| i.latest.is_some())
+            .expect("a series with readings")
+            .key;
+        let sources = vec![key.source.as_str().to_owned()];
+        let span = Span {
+            owner: "p1",
+            instrument: key.instrument.as_str(),
+            sources: &sources,
+            from_ns: i64::MIN,
+            to_ns: i64::MAX - 1,
+        };
+        let n = bench.mint_span_for_test(&span).expect("a handle");
+        let handle = format!("rd-{n}");
+        let args = json!({ "from_handles": [handle] });
+        let (text, err, png) = render_as(&mut bench, "p1", args.clone());
+        assert!(!err && png.is_some(), "{text}");
+        let (theirs, err_a, _) = render_as(&mut bench, "p2", args.clone());
+        assert!(err_a && theirs.contains(WHY_UNKNOWN), "{theirs}");
+        // A span with no readings makes no handle.
+        let none = Span {
+            from_ns: 1,
+            to_ns: 2,
+            ..span
+        };
+        assert!(bench.mint_span_for_test(&none).is_none());
+        drop(bench);
+        drop(world);
+        let (mut bench, _world) = unit_in(&dir, quick());
+        let (again, err, png2) = render_as(&mut bench, "p1", args);
+        assert!(!err && png2 == png, "{again}");
         let _ = fs::remove_dir_all(&dir);
     }
 

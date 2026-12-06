@@ -1,7 +1,7 @@
 {
   "content": [
     {
-      "text": "inventory pairs: 3 row(s), showing 1 to 3; host-written fields only, so reading this costs nothing; describe an item to read its own words\nversion: v:b950ab9af377dd72 (inventory, complete read); bound to content, never reused\npair vbus: a meter/primary against b usbpower/vbus, tolerance 5000 ppm or 0.005 absolute, skew up to 2000 ms, age up to 3000 ms; from the configuration, unsigned; latch none\npair bench_temp: a climate/temp against b probe/probe, tolerance 0 ppm or 0.5 absolute, skew up to 2000 ms, age up to 3000 ms; from the configuration, unsigned; latch none\npair dht_temp: a climate/temp against b dht/temp, tolerance 0 ppm or 0.5 absolute, skew up to 2000 ms, age up to 3000 ms; from the configuration, unsigned; latch none\nlatch: tripped by device input, most recently in turn 12; the bench MVP has no actions, so nothing waits on it, and nothing here clears it",
+      "text": "inventory pairs: 3 row(s), showing 1 to 3; host-written fields only, so reading this costs nothing; describe an item to read its own words\nversion: v:9c8530a9d0143044 (inventory, complete read); bound to content, never reused\npair vbus: a meter/primary against b usbpower/vbus, tolerance 5000 ppm or 0.005 absolute, skew up to 2000 ms, age up to 3000 ms; from the configuration, unsigned; latch none\npair unit_temp: a climate/temp against b probe/probe, tolerance 0 ppm or 0.5 absolute, skew up to 2000 ms, age up to 3000 ms; from the configuration, unsigned; latch none\npair dht_temp: a climate/temp against b dht/temp, tolerance 0 ppm or 0.5 absolute, skew up to 2000 ms, age up to 3000 ms; from the configuration, unsigned; latch none\nlatch: tripped by device input, most recently in turn 12; the S.A.W. MVP has no actions, so nothing waits on it, and nothing here clears it",
       "type": "text"
     }
   ],
@@ -43,7 +43,7 @@
           "latch": "none",
           "max_age_ms": 3000,
           "max_skew_ms": 2000,
-          "name": "bench_temp",
+          "name": "unit_temp",
           "relative_ppm": 0
         },
         {
@@ -63,7 +63,7 @@
       "total": 3,
       "version": {
         "of": "inventory",
-        "token": "v:b950ab9af377dd72"
+        "token": "v:9c8530a9d0143044"
       }
     }
   }

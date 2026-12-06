@@ -521,7 +521,7 @@ absolute = "0.005"
 max_skew_ms = 2000
 
 [[pair]]
-name = "bench_temp"
+name = "unit_temp"
 a = "climate/temp"
 b = "probe/probe"
 relative_ppm = 0

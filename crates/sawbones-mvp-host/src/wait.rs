@@ -750,7 +750,7 @@ fn refused(r: &Refusal) -> Envelope {
 /// The result of a wait that ended: the text half, then the structured
 /// half, with the device values and the outcome reported to the latch.
 pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelope {
-    // The version is the bench's own, the "bench" subject: what the wait
+    // The version is the bench's own, the "unit" subject: what the wait
     // watched is the bench, and the ledger is only looked up here.
     let (token, version) = bench.unit_version();
     // The label of a hand-held source's reading (design 9.8, #549): host-
@@ -800,7 +800,7 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
             ),
         },
     );
-    env.host(version_line(&token, "bench", true));
+    env.host(version_line(&token, "unit", true));
     let mut typed: Vec<Sterile> = Vec::new();
     for (i, (cond, state)) in spec.conds.iter().zip(&report.conds).enumerate() {
         let Condition::Numeric(n) = cond;

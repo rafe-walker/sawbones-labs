@@ -444,7 +444,7 @@ impl Daemon {
             held: Arc::clone(&stores),
         };
         let bench = std::thread::Builder::new()
-            .name("bench".to_owned())
+            .name("unit".to_owned())
             .spawn(move || {
                 // A panic here ends the daemon, on purpose: see the bounds.
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

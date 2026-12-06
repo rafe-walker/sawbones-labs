@@ -95,7 +95,7 @@ impl std::fmt::Debug for ToolDef {
 /// Every tool v0 registers.
 pub const TOOLS: [ToolDef; 5] = [
     ToolDef {
-        name: "bench_status",
+        name: "unit_status",
         class: ToolClass::Read,
         title: "S.A.W. status",
         description: "One status line for the simulated S.A.W.: modules by state, rails, fault, the taint latch and stored handles. Written by the host from its own state; it returns no module content. Call it first.",
@@ -409,7 +409,7 @@ fn enrollment(bench: &SimUnit, module: ModuleId) -> Option<Enrollment> {
 }
 
 fn unit_status(bench: &mut SimUnit, store: &mut Store, arguments: Value) -> Envelope {
-    if let Err(e) = args::<NoArgs>(arguments, "bench_status", "no arguments") {
+    if let Err(e) = args::<NoArgs>(arguments, "unit_status", "no arguments") {
         return e;
     }
     let mut counts = [0usize; 5];
@@ -429,7 +429,7 @@ fn unit_status(bench: &mut SimUnit, store: &mut Store, arguments: Value) -> Enve
         .map_or("off".to_owned(), |p| format!("on for port {}", p.0));
     let mut env = Envelope::one_line();
     env.host(format!(
-        "bench (simulated) t={}: {} enrolled, {} available, {} lost or not yet seen, {} refused, {} quarantined",
+        "unit (simulated) t={}: {} enrolled, {} available, {} lost or not yet seen, {} refused, {} quarantined",
         bench.now(),
         modules.len(),
         counts[0],
@@ -497,7 +497,7 @@ fn ask(
 fn refusal_text(module: ModuleId, refusal: QueryRefusal) -> String {
     match refusal {
         QueryRefusal::NotEnrolled => format!(
-            "module {} is not enrolled; call inventory for the modules on the bench now",
+            "module {} is not enrolled; call inventory for the modules on the S.A.W. now",
             module.0
         ),
         QueryRefusal::Unavailable(state) => format!(

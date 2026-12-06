@@ -14,7 +14,7 @@
         "properties": {},
         "type": "object"
       },
-      "name": "bench_status",
+      "name": "unit_status",
       "title": "S.A.W. status"
     },
     {

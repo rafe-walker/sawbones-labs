@@ -298,7 +298,7 @@ fn a_config_node_cannot_shadow_a_builder_node() {
 #[test]
 fn a_config_reads_from_json_and_builds_the_same_map() {
     let json = r#"{
-      "schema": "sawbones.bench-config/0-provisional",
+      "schema": "sawbones.unit-config/0-provisional",
       "mac": "on_charger",
       "nodes": [ { "id": "pi", "role": "brain" }, { "id": "truck-chassis" } ],
       "edges": [

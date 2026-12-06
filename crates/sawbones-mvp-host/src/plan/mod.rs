@@ -14,7 +14,7 @@
 //!   `ordered_stop`; `compensated` is on paper only (owner decision 2), so a
 //!   floor of `compensated` is always refused (`guarantee_unavailable`, 9.3),
 //!   even when the list would get `all_or_nothing`, and so is any other floor
-//!   the bench cannot meet; the refusal names the strongest it can. A
+//!   the S.A.W. cannot meet; the refusal names the strongest it can. A
 //!   stronger guarantee meets a weaker floor.
 //! - In an `all_or_nothing` batch, records (notes, time marks) are staged
 //!   after every other step, so there is never a record to take back.
@@ -198,7 +198,7 @@ pub trait UnitView {
     ) -> Result<crate::capture::Spec, crate::capture::Refusal> {
         Err(crate::capture::Refusal {
             code: "not_in_this_phase",
-            reason: "this bench keeps no captures here",
+            reason: "this S.A.W. keeps no captures here",
         })
     }
     /// The running capture on an instrument, if any.
@@ -518,8 +518,8 @@ fn check_step(
     let mut hold_fact: Option<(String, String)> = None;
     let current = match kind {
         OpKind::NoteAdd => {
-            if op.target != "bench" {
-                step.verdict = refused("invalid_arguments", "note.add target: bench");
+            if op.target != "unit" {
+                step.verdict = refused("invalid_arguments", "note.add target: unit");
                 return step;
             }
             step.target_seen = true;
@@ -877,11 +877,25 @@ impl Planner {
         // first changes. Such a list is refused: one hold step per
         // instrument per plan.
         let mut seen: Vec<String> = Vec::new();
+        // The same for captures: a second `capture.start` on one instrument
+        // would be judged as free, since the first has not started (#451).
+        let mut capturing: Vec<String> = Vec::new();
         for (s, op) in steps.iter_mut().zip(ops) {
             // A refused step keeps its own refusal, and only the caller's own
             // hold names an instrument, so this pass cannot reveal another
             // principal's hold.
             if matches!(s.verdict, StepVerdict::Refused { .. }) {
+                continue;
+            }
+            if s.kind == Some(OpKind::CaptureStart) {
+                if capturing.contains(&op.target) {
+                    s.verdict = refused(
+                        "conflicting_steps",
+                        "one capture.start per instrument in a plan; plan the next after this one commits",
+                    );
+                } else {
+                    capturing.push(op.target.clone());
+                }
                 continue;
             }
             let instrument = match s.kind {

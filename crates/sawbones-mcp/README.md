@@ -8,7 +8,7 @@ The MCP surface v0 for the Sawbones bench ([#103](https://github.com/rafe-walker
 
 | Tool | Arguments | Returns | Trips the taint latch |
 | --- | --- | --- | --- |
-| `bench_status` | none | One line: modules by state, rails, fault, the latch, stored handles. `orient` opens with it. | No: host state only |
+| `unit_status` | none | One line: modules by state, rails, fault, the latch, stored handles. `orient` opens with it. | No: host state only |
 | `inventory` | none | Each enrolled module: id, hub port, the owner's label, state, enrolled class ceiling, may transmit, measures | No: enrollment and supervisor state only |
 | `describe` | `module` | The enrollment, the manifest checked against the digest pinned at enrollment, each page fenced as untrusted data, and an `mf-N` handle. Pages that do not hash to the pin are withheld. | Yes, before the result exists |
 | `read` | `module`, `key`, `samples` (1 to 64, default 1) | Counts, the statistics of what the module claims (last, min, max, mean; device-reported, not measured) and an `rd-N` handle. Never the raw samples. | Yes, when any value or refusal code comes back |
@@ -56,7 +56,7 @@ The read tools change nothing, so they can be allowed without a prompt in `.clau
 {
   "permissions": {
     "allow": [
-      "mcp__sawbones__bench_status",
+      "mcp__sawbones__unit_status",
       "mcp__sawbones__inventory",
       "mcp__sawbones__describe",
       "mcp__sawbones__read",

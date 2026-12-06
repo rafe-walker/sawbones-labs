@@ -152,7 +152,7 @@ fn one(op: &str, target: &str, key: &str) -> Value {
 
 fn note_args(key: &str, text: &str) -> Value {
     json!({
-        "ops": [{ "op": "note.add", "target": "bench", "args": { "text": text } }],
+        "ops": [{ "op": "note.add", "target": "unit", "args": { "text": text } }],
         "idempotency_key": key,
     })
 }
@@ -249,7 +249,7 @@ fn a_direct_hold_acquire_is_one_call_journaled_and_applied() {
 fn regression_449_every_step_is_marked_started_then_proved_in_the_journal() {
     let (mut l, _d) = lane("marker-proof");
     let f = facts();
-    let mut note = req("note.add", "bench");
+    let mut note = req("note.add", "unit");
     note.args.insert("text".into(), json!("probe on the rail"));
     let p = plan(&mut l, &me(), &f, &[req("hold.acquire", "dmm1"), note]);
     let r = run(
@@ -271,7 +271,7 @@ fn regression_449_every_step_is_marked_started_then_proved_in_the_journal() {
         .collect();
     let proof = Effect::Proof {
         verdict: Verdict::VerifiedSelfReported,
-        source: Some(Target::new("bench").unwrap()),
+        source: Some(Target::new("unit").unwrap()),
         age_ms: 0,
         from: None,
         to: None,
@@ -324,7 +324,7 @@ fn regression_449_the_receipts_journal_hash_is_the_journals_entry_hash() {
 fn regression_449_a_step_refused_before_its_marker_frees_the_key() {
     let (mut l, _d) = lane("pre-marker");
     let f = facts();
-    let mut note = req("note.add", "bench");
+    let mut note = req("note.add", "unit");
     note.args.insert("text".into(), json!("x"));
     let p = plan(&mut l, &me(), &f, &[note]);
     for _ in 0..MAX_NOTES {
@@ -417,7 +417,7 @@ fn exactly_one_of_plan_id_and_ops_is_required() {
     let f = facts();
     for args in [
         json!({ "idempotency_key": "key-00000001" }),
-        json!({ "plan_id": "pl-1", "ops": [{ "op": "note.add", "target": "bench" }], "idempotency_key": "key-00000001" }),
+        json!({ "plan_id": "pl-1", "ops": [{ "op": "note.add", "target": "unit" }], "idempotency_key": "key-00000001" }),
         json!({ "ops": [], "idempotency_key": "key-00000001" }),
         json!({ "plan_id": "pl-1" }),
         json!({ "plan_id": "pl-1", "idempotency_key": "key-00000001", "force": true }),
@@ -482,7 +482,7 @@ fn a_plan_commits_all_its_steps_and_the_note_is_written_last() {
     let (mut l, _d) = lane("plan-commit");
     let mut f = facts();
     f.tripped = true;
-    let mut note = req("note.add", "bench");
+    let mut note = req("note.add", "unit");
     note.args
         .insert("text".into(), json!("probe is on the 3v3 rail"));
     let p = plan(&mut l, &me(), &f, &[note, req("hold.acquire", "dmm1")]);
@@ -853,7 +853,7 @@ fn with_no_journal_installed_every_call_is_refused() {
 fn a_failed_note_rolls_the_hold_back_and_the_receipt_says_so() {
     let (mut l, _d) = lane("note-full");
     let f = facts();
-    let mut note = req("note.add", "bench");
+    let mut note = req("note.add", "unit");
     note.args.insert("text".into(), json!("x"));
     let p = plan(&mut l, &me(), &f, &[req("hold.acquire", "dmm1"), note]);
     for _ in 0..MAX_NOTES {
@@ -1112,7 +1112,7 @@ fn an_operator_request_starts_a_job_and_the_reply_carries_the_hosts_instruction(
     assert_eq!(mws(&r)["changed"][0], "/jobs/job-1");
     assert!(
         r.line.contains(
-            "Ask the person at the bench: Put a probe on rail_5v. It is done when meter/volts_dc reads from 4.75 to 5.25."
+            "Ask the person at the S.A.W.: Put a probe on rail_5v. It is done when meter/volts_dc reads from 4.75 to 5.25."
         ),
         "{}",
         r.line
@@ -1226,7 +1226,7 @@ fn an_operator_request_overtaken_by_a_failed_note_is_cancelled_with_the_plan() {
     let f = node_facts();
     let mut op = req("operator.request", "rail_5v");
     op.args = request_args().as_object().unwrap().clone();
-    let mut note = req("note.add", "bench");
+    let mut note = req("note.add", "unit");
     note.args.insert("text".into(), json!("x"));
     let p = plan(&mut l, &me(), &f, &[op, note]);
     for _ in 0..MAX_NOTES {
@@ -1261,7 +1261,7 @@ fn regression_519_a_last_step_that_fails_after_earlier_ones_landed_is_partial() 
     let hd = mws(&r)["items"][0]["id"].as_str().unwrap().to_owned();
     let mut rel = req("hold.release", &hd);
     rel.args.clear();
-    let mut note = req("note.add", "bench");
+    let mut note = req("note.add", "unit");
     note.args.insert("text".into(), json!("x"));
     let p = plan(&mut l, &me(), &f, &[note, rel]);
     assert_eq!(p.guarantee, journal::Guarantee::OrderedStop);
@@ -1341,7 +1341,7 @@ fn regression_519_a_last_step_that_fails_after_earlier_ones_landed_is_partial() 
         object: ObjectRef {
             kind: "plan".into(),
             id: p.id(),
-            scope: "bench".into(),
+            scope: "unit".into(),
         },
         changed: ex.changed,
         items: ex.items,
@@ -1423,7 +1423,7 @@ fn regression_519_a_marker_failure_that_cannot_be_settled_says_the_key_is_not_fr
         ObjectRef {
             kind: "plan".into(),
             id: p.id(),
-            scope: "bench".into(),
+            scope: "unit".into(),
         },
         ex.items,
         rguarantee(p.guarantee),
@@ -1440,7 +1440,7 @@ fn regression_519_a_marker_failure_that_cannot_be_settled_says_the_key_is_not_fr
         ObjectRef {
             kind: "plan".into(),
             id: p.id(),
-            scope: "bench".into(),
+            scope: "unit".into(),
         },
         Vec::new(),
         rguarantee(p.guarantee),
@@ -1525,6 +1525,19 @@ fn regression_451_a_second_capture_on_the_same_instrument_is_refused() {
     assert_eq!(l.lane.captures().jobs().all().count(), 1);
     // Another instrument is free.
     assert!(!run(&mut l, "agent-2", &f, cap_start("dmm2", 1, "key-00000003")).is_error);
+}
+
+#[test]
+fn regression_451_two_capture_starts_on_one_instrument_in_one_plan_are_refused() {
+    let (mut l, _d) = lane("cap-same-plan");
+    let f = facts();
+    let mut both = cap_start("dmm1", 1, "key-00000001");
+    let again = both["ops"][0].clone();
+    both["ops"].as_array_mut().unwrap().push(again);
+    let r = run(&mut l, "agent-1", &f, both);
+    assert!(r.is_error, "{}", r.line);
+    assert_eq!(l.lane.captures().jobs().all().count(), 0);
+    assert_eq!(entries(&l), 0, "no intent was journaled");
 }
 
 #[test]

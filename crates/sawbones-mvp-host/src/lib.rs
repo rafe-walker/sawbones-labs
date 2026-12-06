@@ -1,6 +1,6 @@
 //! # sawbones-mvp-host: PROVISIONAL
 //!
-//! **This crate is provisional, like the bench MVP it serves.**
+//! **This crate is provisional, like the S.A.W. MVP it serves.**
 //!
 //! The bench MVP host (`sawd`): one process that owns the bench's
 //! read-only instruments, polls them, cross-checks them, stamps trust tiers
@@ -79,7 +79,7 @@
 //! - **An MCP tool for meter changes.** Changing the meter's function is not
 //!   a pure read, so the naming rule puts it in an invoke class
 //!   (`invoke_safe` for an instrument-only change, a higher class for a
-//!   stimulus), and the bench MVP keeps the build-time guard that registers
+//!   stimulus), and the S.A.W. MVP keeps the build-time guard that registers
 //!   the read class only. The logic and its tests are behind
 //!   [`host::Host::configure`]; the tool waits for #272.
 //! - Transport authentication (#211): anything that can start the process or
