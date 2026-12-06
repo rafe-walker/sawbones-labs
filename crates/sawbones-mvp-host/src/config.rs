@@ -1053,6 +1053,10 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
     }
     if kind != Kind::Xdm1241 {
         forbid(raw.temp_unit.is_some(), "temp_unit", id, kind)?;
+    }
+    // The meter and the hwmon and IIO sensors run as driver programs
+    // (#534, steps 2 and 4); every other kind is built in the daemon.
+    if kind != Kind::Xdm1241 && !kind.is_sysfs() {
         for (present, key) in [
             (raw.driver.is_some(), "driver"),
             (raw.driver_version.is_some(), "driver_version"),
@@ -1927,12 +1931,51 @@ max_skew_ms = 2000
     }
 
     #[test]
-    fn only_the_meter_may_name_a_driver() {
+    fn only_the_meter_and_the_sensors_may_name_a_driver() {
         let text = format!(
             "[[instrument]]\nid = \"b\"\nkind = \"brain\"\n{}",
             all_six()
         );
         assert!(message(&text).contains("does not apply"));
+        for kind in ["ld2410", "pinecil", "serial_tap", "netcheck"] {
+            let text = format!(
+                "[[instrument]]\nid = \"b\"\nkind = \"{kind}\"\nport = \"/dev/x\"\n{}",
+                all_six()
+            );
+            assert!(message(&text).contains("does not apply"), "{kind}");
+        }
+    }
+
+    /// #534 step 4: every hwmon and IIO sensor kind takes the six driver keys,
+    /// with whichever of `sysfs` or `discover` it had, and nothing else about
+    /// its entry changes.
+    #[test]
+    fn a_sensor_may_name_a_driver_and_still_needs_its_directory() {
+        let six = all_six().replace("owon.xdm", "sysfs.sensors");
+        for (kind, dir) in [
+            ("km003c", "discover = \"/sys/class/hwmon\""),
+            ("sht45", "sysfs = \"/sys/class/hwmon/hwmon4\""),
+            ("ds18b20", "sysfs = \"/sys/bus/w1/devices/28-00000000abcd\""),
+            ("dht22", "sysfs = \"/sys/bus/iio/devices/iio:device0\""),
+            ("accel", "sysfs = \"/sys/bus/iio/devices/iio:device1\""),
+        ] {
+            let text = format!("[[instrument]]\nid = \"s\"\nkind = \"{kind}\"\n{dir}\n{six}");
+            let c = parse(&text).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
+            let d = c.instruments[0].driver.clone().unwrap();
+            assert_eq!(d.name, "sysfs.sensors", "{kind}");
+            assert_eq!(d.exe_sha256, H1, "{kind}");
+            // Without the directory it is still refused.
+            let text = format!("[[instrument]]\nid = \"s\"\nkind = \"{kind}\"\n{six}");
+            assert!(message(&text).contains("needs 'sysfs'"), "{kind}");
+            // `temp_unit` is the meter's alone.
+            let text = format!(
+                "[[instrument]]\nid = \"s\"\nkind = \"{kind}\"\n{dir}\ntemp_unit = \"celsius\"\n{six}"
+            );
+            assert!(
+                message(&text).contains("'temp_unit' does not apply"),
+                "{kind}"
+            );
+        }
     }
 
     #[test]
@@ -1946,7 +1989,8 @@ max_skew_ms = 2000
 
     /// #534 step 2: the daemon's Pi build does not link the meter's reader.
     /// The reader is an optional dependency behind `in-process-meter`, which
-    /// is not a default feature.
+    /// is not a default feature. (Step 4 added `in-process-sensors` to it: the
+    /// simulated bench has the meter and the sensors together.)
     #[test]
     fn regression_534_the_daemon_does_not_link_the_meter_reader_by_default() {
         let manifest = include_str!("../Cargo.toml");
@@ -1956,8 +2000,45 @@ max_skew_ms = 2000
         let default = table["features"]["default"].as_array().unwrap();
         assert!(default.is_empty(), "{default:?}");
         let feature = table["features"]["in-process-meter"].as_array().unwrap();
-        assert_eq!(feature.len(), 1);
         assert_eq!(feature[0].as_str(), Some("dep:sawbones-xdm1241"));
+        assert_eq!(feature.len(), 2, "{feature:?}");
+        assert_eq!(feature[1].as_str(), Some("in-process-sensors"));
+    }
+
+    /// #534 step 4: nor does it link the POWER-Z reader or the header
+    /// sensors' readers. Both are optional dependencies behind
+    /// `in-process-sensors`, and nothing but the simulated bench's features
+    /// turns that on.
+    #[test]
+    fn regression_534_the_daemon_does_not_link_the_sensor_readers_by_default() {
+        let manifest = include_str!("../Cargo.toml");
+        let table: toml::Table = manifest.parse().unwrap();
+        for name in ["sawbones-powerz", "sawbones-sysfs-sensors"] {
+            let dep = &table["dependencies"][name];
+            assert_eq!(dep["optional"].as_bool(), Some(true), "{name}: {dep:?}");
+        }
+        let default = table["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        let feature: Vec<&str> = table["features"]["in-process-sensors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            feature,
+            ["dep:sawbones-powerz", "dep:sawbones-sysfs-sensors"]
+        );
+        // The only feature that reaches it, other than its own, is the
+        // meter's (the simulated bench).
+        for (name, value) in table["features"].as_table().unwrap() {
+            let reaches = value
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some("in-process-sensors"));
+            assert_eq!(reaches, name == "in-process-meter", "{name}");
+        }
     }
 
     #[test]

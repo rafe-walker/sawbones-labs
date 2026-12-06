@@ -6,32 +6,135 @@
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::InstrumentError;
 
 /// Most bytes read from one attribute file. Real attributes are a line.
 pub const ATTR_MAX_BYTES: u64 = 4096;
 
-/// One device directory under `/sys` (or a test directory shaped like one).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SysfsDir {
-    dir: PathBuf,
+/// Where a [`SysfsDir`] gets attribute bytes when it is not a directory on
+/// this machine's own file system: a driver program has no file system, and
+/// reads each attribute through the daemon (`docs/driver-contract.md`, 3.1,
+/// the `sysfs` link). The daemon opens the file, so the same bounds hold.
+pub trait AttrSource {
+    /// Reads one attribute, at most [`ATTR_MAX_BYTES`], as
+    /// [`SysfsDir::read_bytes`] does: a missing attribute is
+    /// [`InstrumentError::Absent`], a failure to read it
+    /// [`InstrumentError::Io`]. `attr` is a plain file name.
+    ///
+    /// # Errors
+    ///
+    /// As above.
+    fn read_bytes(&self, attr: &str) -> Result<Vec<u8>, InstrumentError>;
+
+    /// Whether an attribute exists.
+    fn has(&self, attr: &str) -> bool;
+
+    /// The last component of the directory's name, if the source knows it.
+    fn dir_name(&self) -> Option<String>;
+
+    /// Reads `attr` in the directory reached from this one by the relative
+    /// path `rel`. A source that cannot leave its directory (the daemon's
+    /// `sysfs` link never does) refuses; that is the default.
+    ///
+    /// # Errors
+    ///
+    /// [`InstrumentError::Unsupported`] by default.
+    fn read_via(&self, _rel: &str, _attr: &str) -> Result<Vec<u8>, InstrumentError> {
+        Err(InstrumentError::Unsupported(
+            "this directory cannot be left",
+        ))
+    }
 }
+
+#[derive(Clone)]
+enum Backend {
+    Path(PathBuf),
+    Source(Rc<dyn AttrSource>),
+}
+
+/// One device directory under `/sys` (or a test directory shaped like one),
+/// or the same directory seen through an [`AttrSource`].
+#[derive(Clone)]
+pub struct SysfsDir {
+    backend: Backend,
+}
+
+impl std::fmt::Debug for SysfsDir {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.backend {
+            Backend::Path(p) => f.debug_tuple("SysfsDir").field(p).finish(),
+            // Never the source's own text: a directory name can be a serial.
+            Backend::Source(_) => f.write_str("SysfsDir(source)"),
+        }
+    }
+}
+
+impl PartialEq for SysfsDir {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.backend, &other.backend) {
+            (Backend::Path(a), Backend::Path(b)) => a == b,
+            (Backend::Source(a), Backend::Source(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for SysfsDir {}
 
 impl SysfsDir {
     /// Wraps a directory. Nothing is read yet.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            backend: Backend::Path(dir.into()),
+        }
     }
 
-    /// The directory.
+    /// A directory read through `source` (a driver program's `sysfs` link).
+    pub fn from_source(source: Rc<dyn AttrSource>) -> Self {
+        Self {
+            backend: Backend::Source(source),
+        }
+    }
+
+    /// The directory's path; empty for a directory read through a source,
+    /// which has no path of its own (see [`SysfsDir::dir_name`]).
     pub fn path(&self) -> &Path {
-        &self.dir
+        match &self.backend {
+            Backend::Path(p) => p,
+            Backend::Source(_) => Path::new(""),
+        }
+    }
+
+    /// The last component of the directory's name, if there is one.
+    pub fn dir_name(&self) -> Option<String> {
+        match &self.backend {
+            Backend::Path(p) => p.file_name().and_then(|n| n.to_str()).map(str::to_owned),
+            Backend::Source(s) => s.dir_name(),
+        }
     }
 
     /// Whether an attribute file exists.
     pub fn has(&self, attr: &str) -> bool {
-        self.dir.join(attr).is_file()
+        match &self.backend {
+            Backend::Path(dir) => dir.join(attr).is_file(),
+            Backend::Source(s) => s.has(attr),
+        }
+    }
+
+    /// Reads attribute `attr` of the directory reached by the relative path
+    /// `rel` (the POWER-Z reader's USB serial is at `device/../serial`).
+    ///
+    /// # Errors
+    ///
+    /// As [`SysfsDir::read_bytes`]; a source that cannot leave its directory
+    /// answers [`InstrumentError::Unsupported`].
+    pub fn read_via(&self, rel: &str, attr: &str) -> Result<Vec<u8>, InstrumentError> {
+        match &self.backend {
+            Backend::Path(dir) => SysfsDir::new(dir.join(rel)).read_bytes(attr),
+            Backend::Source(s) => s.read_via(rel, attr),
+        }
     }
 
     /// Reads an attribute as raw bytes, at most [`ATTR_MAX_BYTES`]. A missing
@@ -45,7 +148,11 @@ impl SysfsDir {
                 "attribute name is not a plain file name",
             ));
         }
-        let path = self.dir.join(attr);
+        let dir = match &self.backend {
+            Backend::Path(dir) => dir,
+            Backend::Source(s) => return s.read_bytes(attr),
+        };
+        let path = dir.join(attr);
         // Error text names the attribute only, never the full path: a sysfs
         // path can contain a device serial (a 1-Wire id). The caller knows
         // which directory it asked.
@@ -92,6 +199,26 @@ impl SysfsDir {
     }
 }
 
+/// Reads all of `reader`, which must hold at most [`ATTR_MAX_BYTES`]. One
+/// byte more is an error rather than a cut-off value: a number cut short
+/// would still parse as a number. The daemon's `sysfs` link reads with this.
+///
+/// # Errors
+///
+/// The read's own error, or [`io::ErrorKind::InvalidData`] when the data is
+/// longer than [`ATTR_MAX_BYTES`].
+pub fn read_bounded(reader: impl Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(ATTR_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > ATTR_MAX_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "attribute is longer than the limit",
+        ));
+    }
+    Ok(bytes)
+}
+
 fn map_io(attr: &str, e: &io::Error) -> InstrumentError {
     if e.kind() == io::ErrorKind::NotFound {
         InstrumentError::Absent(attr.to_owned())
@@ -113,7 +240,7 @@ pub fn find_by_name(class_dir: &Path, name: &str) -> Vec<SysfsDir> {
         .map(|e| SysfsDir::new(e.path()))
         .filter(|d| d.read_trimmed("name").is_ok_and(|n| n == name))
         .collect();
-    found.sort_by(|a, b| a.dir.cmp(&b.dir));
+    found.sort_by(|a, b| a.path().cmp(b.path()));
     found
 }
 
@@ -126,6 +253,66 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    struct Fixed(Vec<(&'static str, &'static [u8])>);
+
+    impl AttrSource for Fixed {
+        fn read_bytes(&self, attr: &str) -> Result<Vec<u8>, InstrumentError> {
+            self.0
+                .iter()
+                .find(|(n, _)| *n == attr)
+                .map(|(_, b)| b.to_vec())
+                .ok_or_else(|| InstrumentError::Absent(attr.to_owned()))
+        }
+
+        fn has(&self, attr: &str) -> bool {
+            self.0.iter().any(|(n, _)| *n == attr)
+        }
+
+        fn dir_name(&self) -> Option<String> {
+            Some("28-0000".to_owned())
+        }
+    }
+
+    #[test]
+    fn a_directory_read_through_a_source_reads_the_same_way() {
+        let dir = SysfsDir::from_source(Rc::new(Fixed(vec![
+            ("name", b"powerz\n"),
+            ("in0_input", b"5012\n"),
+        ])));
+        assert!(dir.has("name"));
+        assert!(!dir.has("curr1_input"));
+        assert_eq!(dir.read_trimmed("name").unwrap(), "powerz");
+        assert_eq!(dir.read_i64("in0_input").unwrap(), 5012);
+        assert!(matches!(
+            dir.read_bytes("curr1_input"),
+            Err(InstrumentError::Absent(_))
+        ));
+        // A name with a separator never reaches the source.
+        assert!(matches!(
+            dir.read_bytes("../name"),
+            Err(InstrumentError::Unsupported(_))
+        ));
+        assert_eq!(dir.dir_name().as_deref(), Some("28-0000"));
+        assert!(matches!(
+            dir.read_via("device/..", "serial"),
+            Err(InstrumentError::Unsupported(_))
+        ));
+        assert_eq!(dir, dir.clone());
+        assert_ne!(dir, SysfsDir::new("/x"));
+    }
+
+    #[test]
+    fn a_bounded_read_refuses_one_byte_too_many() {
+        let at_limit = vec![b'7'; ATTR_MAX_BYTES as usize];
+        assert_eq!(read_bounded(&at_limit[..]).unwrap().len(), at_limit.len());
+        let over = vec![b'7'; ATTR_MAX_BYTES as usize + 1];
+        assert_eq!(
+            read_bounded(&over[..]).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(read_bounded(&b""[..]).unwrap().is_empty());
     }
 
     #[test]

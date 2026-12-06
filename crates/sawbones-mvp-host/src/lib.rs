@@ -34,8 +34,8 @@
 //! - Joints: [`host::Joint`], from each Pinecil's telemetry through
 //!   `sawbones_pinecil::JointWatch`.
 //! - Energy: [`host::Energy`] integrates each power meter's bus voltage and
-//!   current with `sawbones_powerz::EnergyIntegrator`. Host-computed, never a
-//!   device reading.
+//!   current observations with [`energy::EnergyIntegrator`], whichever program
+//!   produced them. Host-computed, never a device reading.
 //! - [`host::Host::configure`]: changing the meter's own settings, classed
 //!   by `ConfigEffect`. Instrument-only changes are made and logged; a change
 //!   that applies a stimulus is refused (decision #311) unless the file sets
@@ -108,6 +108,7 @@ pub mod config;
 pub mod config_sig;
 pub mod daemon;
 pub mod daemon_config;
+pub mod energy;
 pub mod epoch;
 pub mod explain;
 pub mod frame;

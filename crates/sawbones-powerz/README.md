@@ -1,6 +1,6 @@
 # sawbones-powerz
 
-PROVISIONAL. Read-only reader for the ChargerLAB POWER-Z KM003C USB-C power meter through the Linux `powerz` hwmon driver, plus a pure integer `EnergyIntegrator`. Not yet run against a real meter.
+PROVISIONAL. Read-only reader for the ChargerLAB POWER-Z KM003C USB-C power meter through the Linux `powerz` hwmon driver. Not yet run against a real meter.
 
 ## What it reads
 

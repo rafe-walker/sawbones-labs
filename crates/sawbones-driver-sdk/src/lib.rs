@@ -29,8 +29,9 @@ use std::time::{Duration, Instant};
 
 use sawbones_driver_protocol::{
     read_frame, write_frame, DriverFrame, HostFrame, LinkRequest, LinkResult, LinkSpec, Manifest,
-    ProbeResult, Reply, Request, Version, WireError, MAX_FRAME_BYTES, PROTOCOL_MAJOR,
+    ProbeResult, Reply, Request, Version, WireError, MAX_FRAME_BYTES, PROTOCOL_MAJOR, SYSFS_ABSENT,
 };
+use sawbones_instrument::sysfs::AttrSource;
 use sawbones_instrument::{Configurable, Instrument, InstrumentError, Link, ListenLink};
 use sawbones_reading::{Ident, Observation};
 
@@ -128,6 +129,20 @@ impl Links {
         .then(|| ProtocolListenLink(self.make(name)))
     }
 
+    /// A `sysfs` link by name: the attributes of one device directory the
+    /// daemon holds, read through it, one `link_call` each. `dir_name` is the
+    /// last component of the directory's name when the daemon told the
+    /// driver (an operator setting), since the driver cannot look at the
+    /// directory. `None` if there is no such link or it is not a `sysfs` one.
+    pub fn sysfs(&self, name: &str, dir_name: Option<String>) -> Option<ProtocolSysfs> {
+        let spec = self.specs.iter().find(|s| s.name == name)?;
+        (spec.kind == sawbones_driver_protocol::LinkKind::Sysfs).then(|| ProtocolSysfs {
+            name: name.to_owned(),
+            hub: Rc::clone(&self.hub),
+            dir_name,
+        })
+    }
+
     fn make(&self, name: &str) -> ProtocolLink {
         ProtocolLink {
             name: name.to_owned(),
@@ -184,41 +199,110 @@ impl Link for ProtocolLink {
                     "bytes are not a frame on the manifest's write list",
                 )
             })?;
-        let call = {
-            let mut hub = self.hub.borrow_mut();
-            let call = hub.next_call;
-            hub.next_call += 1;
-            let invoke = hub.running_invoke;
-            hub.send(&DriverFrame::LinkCall {
-                call,
-                link: self.name.clone(),
-                invoke,
-                request: LinkRequest::Write { frame, args },
-            })?;
-            call
-        };
-        let deadline = Instant::now() + LINK_CALL_WAIT;
-        loop {
-            let mut hub = self.hub.borrow_mut();
-            if let Some(result) = hub.results.remove(&call) {
-                return match result {
-                    LinkResult::Written => Ok(()),
-                    LinkResult::Refused { reason } => {
-                        Err(io::Error::new(io::ErrorKind::PermissionDenied, reason))
-                    }
-                    LinkResult::Failed { reason } => Err(io::Error::other(reason)),
-                    LinkResult::Data { .. } => Err(io::ErrorKind::InvalidData.into()),
-                };
+        let invoke = self.hub.borrow().running_invoke;
+        match link_call(
+            &self.hub,
+            &self.name,
+            invoke,
+            LinkRequest::Write { frame, args },
+        )? {
+            LinkResult::Written => Ok(()),
+            LinkResult::Refused { reason } => {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, reason))
             }
-            let now = Instant::now();
-            if hub.closed {
-                return Err(io::ErrorKind::BrokenPipe.into());
-            }
-            if now >= deadline {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            hub.pump(deadline - now);
+            LinkResult::Failed { reason } => Err(io::Error::other(reason)),
+            LinkResult::Data { .. } => Err(io::ErrorKind::InvalidData.into()),
         }
+    }
+}
+
+/// Sends one `link_call` and waits for its `link_result`.
+fn link_call(
+    hub: &Rc<RefCell<Hub>>,
+    link: &str,
+    invoke: Option<u64>,
+    request: LinkRequest,
+) -> io::Result<LinkResult> {
+    let call = {
+        let mut hub = hub.borrow_mut();
+        let call = hub.next_call;
+        hub.next_call += 1;
+        hub.send(&DriverFrame::LinkCall {
+            call,
+            link: link.to_owned(),
+            invoke,
+            request,
+        })?;
+        call
+    };
+    let deadline = Instant::now() + LINK_CALL_WAIT;
+    loop {
+        let mut hub = hub.borrow_mut();
+        if let Some(result) = hub.results.remove(&call) {
+            return Ok(result);
+        }
+        let now = Instant::now();
+        if hub.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        if now >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        hub.pump(deadline - now);
+    }
+}
+
+/// A `sysfs` link as an [`AttrSource`]: a reader that takes a
+/// [`sawbones_instrument::sysfs::SysfsDir`] reads through the daemon without
+/// knowing it. Read only: the protocol has no way to write an attribute.
+pub struct ProtocolSysfs {
+    name: String,
+    hub: Rc<RefCell<Hub>>,
+    dir_name: Option<String>,
+}
+
+impl ProtocolSysfs {
+    /// The directory as a [`sawbones_instrument::sysfs::SysfsDir`].
+    pub fn into_dir(self) -> sawbones_instrument::sysfs::SysfsDir {
+        sawbones_instrument::sysfs::SysfsDir::from_source(Rc::new(self))
+    }
+}
+
+impl AttrSource for ProtocolSysfs {
+    fn read_bytes(&self, attr: &str) -> Result<Vec<u8>, InstrumentError> {
+        let reply = link_call(
+            &self.hub,
+            &self.name,
+            None,
+            LinkRequest::ReadSysfs {
+                attribute: attr.to_owned(),
+            },
+        )
+        .map_err(|e| InstrumentError::Io(format!("{attr}: {}", e.kind())))?;
+        match reply {
+            LinkResult::Data { data } => Ok(data.0),
+            LinkResult::Failed { reason } if reason == SYSFS_ABSENT => {
+                Err(InstrumentError::Absent(attr.to_owned()))
+            }
+            // The daemon's own words, bounded: a reason is host text, but it
+            // is one line the daemon wrote.
+            LinkResult::Failed { reason } => Err(InstrumentError::Io(format!(
+                "{attr}: {}",
+                reason.chars().take(96).collect::<String>()
+            ))),
+            LinkResult::Refused { .. } => Err(InstrumentError::Unsupported(
+                "the daemon refused this attribute",
+            )),
+            LinkResult::Written => Err(InstrumentError::Io(format!("{attr}: unexpected answer"))),
+        }
+    }
+
+    fn has(&self, attr: &str) -> bool {
+        !matches!(self.read_bytes(attr), Err(InstrumentError::Absent(_)))
+    }
+
+    fn dir_name(&self) -> Option<String> {
+        self.dir_name.clone()
     }
 }
 

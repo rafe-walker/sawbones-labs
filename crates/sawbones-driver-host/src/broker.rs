@@ -17,14 +17,25 @@
 //!    `id` of the `invoke` that is running now.
 //!
 //! Three refused writes withhold the instrument.
+//!
+//! A `sysfs` link is read only. A `read_sysfs` call must name an attribute on
+//! the manifest's `sysfs` list, and [`crate::sysfs`] reads it with
+//! `openat2(RESOLVE_BENEATH)` and a bounded read. A name that is not on the
+//! list, not a plain file name, or that resolves outside the directory is a
+//! refusal and counts like a refused write; an attribute that is not there, or
+//! a read that failed, is not (a hwmon driver lacks channels, and a device
+//! that stops answering is not the driver's doing).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sawbones_driver_protocol::{LinkKind, LinkRequest, LinkResult, Manifest, WriteDecl};
+use sawbones_driver_protocol::{
+    Bytes, LinkKind, LinkRequest, LinkResult, Manifest, WriteDecl, SYSFS_ABSENT,
+};
 use sawbones_instrument::{ConfigEffect, Link, ListenLink};
 
 use crate::dial::DialTable;
 use crate::dial::MAX_REPLY;
+use crate::sysfs::{SysfsLink, SysfsRead};
 
 /// What a frame is, to the safety table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +132,8 @@ pub enum HostLink {
     Serial(Box<dyn Link + Send>),
     /// Can only be read (a tap).
     Listen(Box<dyn ListenLink + Send>),
+    /// A directory of kernel attributes, read on request and never written.
+    Sysfs(SysfsLink),
 }
 
 impl HostLink {
@@ -129,6 +142,7 @@ impl HostLink {
         match self {
             HostLink::Serial(_) => LinkKind::Serial,
             HostLink::Listen(_) => LinkKind::SerialListen,
+            HostLink::Sysfs(_) => LinkKind::Sysfs,
         }
     }
 
@@ -136,6 +150,8 @@ impl HostLink {
         match self {
             HostLink::Serial(l) => l.read(buf, timeout),
             HostLink::Listen(l) => l.read(buf, timeout),
+            // Nothing arrives by itself: the driver asks for each attribute.
+            HostLink::Sysfs(_) => Ok(0),
         }
     }
 }
@@ -374,13 +390,35 @@ impl LinkSet {
                 true,
             )
         };
-        let LinkRequest::Write { frame, args } = request else {
-            return (
-                LinkResult::Failed {
-                    reason: "sysfs and command links are not available in this build".into(),
-                },
-                false,
-            );
+        let (frame, args) = match request {
+            LinkRequest::Write { frame, args } => (frame, args),
+            LinkRequest::ReadSysfs { attribute } => {
+                if !manifest.sysfs.iter().any(|a| a == attribute) {
+                    return refuse("attribute is not on the manifest's sysfs list");
+                }
+                let Some(HostLink::Sysfs(dir)) = self.links.get(link) else {
+                    return refuse("link is unknown or is not a sysfs link");
+                };
+                return match dir.read(attribute) {
+                    SysfsRead::Data(data) => (LinkResult::Data { data: Bytes(data) }, false),
+                    SysfsRead::Absent => (
+                        LinkResult::Failed {
+                            reason: SYSFS_ABSENT.to_owned(),
+                        },
+                        false,
+                    ),
+                    SysfsRead::Refused(reason) => refuse(reason),
+                    SysfsRead::Failed(reason) => (LinkResult::Failed { reason }, false),
+                };
+            }
+            LinkRequest::RunCommand { .. } => {
+                return (
+                    LinkResult::Failed {
+                        reason: "command links are not available in this build".into(),
+                    },
+                    false,
+                );
+            }
         };
         let Some(decl) = manifest.write(frame) else {
             return refuse("frame is not on the manifest's write list");
@@ -549,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn sysfs_and_command_calls_are_not_available_yet() {
+    fn command_calls_are_not_available_yet() {
         let m = manifest();
         let mut set = links(vec![]);
         let r = set.handle_call(
@@ -558,11 +596,198 @@ mod tests {
             None,
             "port",
             None,
-            &LinkRequest::ReadSysfs {
-                attribute: "name".into(),
+            &LinkRequest::RunCommand {
+                command: "ethtool".into(),
+                args: vec![],
             },
         );
         assert!(matches!(r.0, LinkResult::Failed { .. }));
+        assert!(!r.1);
+    }
+
+    mod sysfs {
+        use super::*;
+        use sawbones_instrument::sysfs::ATTR_MAX_BYTES;
+        use std::fs;
+        use std::path::PathBuf;
+
+        fn scratch(tag: &str) -> PathBuf {
+            let dir =
+                std::env::temp_dir().join(format!("saw-broker-sysfs-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("dev")).unwrap();
+            dir
+        }
+
+        fn listing(names: &[&str]) -> Manifest {
+            Manifest {
+                sysfs: names.iter().map(|n| (*n).to_owned()).collect(),
+                ..manifest()
+            }
+        }
+
+        fn read(attribute: &str) -> LinkRequest {
+            LinkRequest::ReadSysfs {
+                attribute: attribute.to_owned(),
+            }
+        }
+
+        fn set_for(root: &std::path::Path) -> LinkSet {
+            LinkSet::new().with("dev", HostLink::Sysfs(SysfsLink::new(root.join("dev"))))
+        }
+
+        fn call(set: &mut LinkSet, m: &Manifest, attribute: &str) -> (LinkResult, bool) {
+            set.handle_call(m, &DenyAllWrites, None, "dev", None, &read(attribute))
+        }
+
+        #[test]
+        fn a_listed_attribute_is_read_and_a_missing_one_is_absent_not_refused() {
+            let root = scratch("listed");
+            fs::write(root.join("dev/name"), "sht4x\n").unwrap();
+            let m = listing(&["name", "temp1_input"]);
+            let mut set = set_for(&root);
+            let got = call(&mut set, &m, "name");
+            assert_eq!(
+                got,
+                (
+                    LinkResult::Data {
+                        data: Bytes(b"sht4x\n".to_vec())
+                    },
+                    false
+                )
+            );
+            let missing = call(&mut set, &m, "temp1_input");
+            assert_eq!(
+                missing,
+                (
+                    LinkResult::Failed {
+                        reason: SYSFS_ABSENT.to_owned()
+                    },
+                    false
+                )
+            );
+            // The link kind is what the driver is told.
+            assert_eq!(
+                set.specs()[0].kind,
+                sawbones_driver_protocol::LinkKind::Sysfs
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn regression_534_a_name_not_on_the_manifest_list_is_refused_though_the_file_exists() {
+            let root = scratch("unlisted");
+            fs::write(root.join("dev/name"), "x").unwrap();
+            fs::write(root.join("dev/heater_enable"), "0").unwrap();
+            let m = listing(&["name"]);
+            let mut set = set_for(&root);
+            assert!(refused(&call(&mut set, &m, "heater_enable")));
+            assert!(refused(&call(&mut set, &m, "")));
+            assert!(!refused(&call(&mut set, &m, "name")));
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn regression_534_dotdot_and_absolute_names_are_refused_even_if_a_manifest_lists_them() {
+            let root = scratch("escape");
+            fs::write(root.join("secret"), "outside").unwrap();
+            fs::write(root.join("dev/name"), "x").unwrap();
+            // A manifest that was never admitted could list anything; the
+            // broker does not rely on admission to keep a path out.
+            let bad = [
+                "..",
+                ".",
+                "../secret",
+                "/etc/passwd",
+                "dev/../../secret",
+                "name/../../secret",
+                "sub/name",
+            ];
+            let m = listing(&bad);
+            let mut set = set_for(&root);
+            for name in bad {
+                assert!(refused(&call(&mut set, &m, name)), "{name}");
+            }
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn regression_534_a_link_out_of_the_directory_is_refused() {
+            use std::os::unix::fs::symlink;
+            let root = scratch("symlink");
+            fs::write(root.join("secret"), "outside").unwrap();
+            fs::write(root.join("dev/real"), "inside").unwrap();
+            symlink("../secret", root.join("dev/device")).unwrap();
+            symlink(root.join("secret"), root.join("dev/subsystem")).unwrap();
+            symlink("real", root.join("dev/alias")).unwrap();
+            let m = listing(&["device", "subsystem", "alias", "real"]);
+            let mut set = set_for(&root);
+            assert!(refused(&call(&mut set, &m, "device")));
+            assert!(refused(&call(&mut set, &m, "subsystem")));
+            // A link that stays inside the directory is fine.
+            assert!(matches!(
+                call(&mut set, &m, "alias"),
+                (LinkResult::Data { .. }, false)
+            ));
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn regression_534_an_oversized_attribute_fails_and_is_not_cut_short() {
+            let root = scratch("big");
+            fs::write(
+                root.join("dev/long"),
+                vec![b'9'; ATTR_MAX_BYTES as usize + 1],
+            )
+            .unwrap();
+            fs::write(root.join("dev/fits"), vec![b'9'; ATTR_MAX_BYTES as usize]).unwrap();
+            let m = listing(&["long", "fits"]);
+            let mut set = set_for(&root);
+            let r = call(&mut set, &m, "long");
+            assert!(matches!(r, (LinkResult::Failed { .. }, false)), "{r:?}");
+            let r = call(&mut set, &m, "fits");
+            assert!(
+                matches!(&r, (LinkResult::Data { data }, false) if data.0.len() as u64 == ATTR_MAX_BYTES),
+                "{r:?}"
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn a_sysfs_link_cannot_be_written_and_a_serial_link_cannot_be_read_as_sysfs() {
+            let root = scratch("kinds");
+            fs::write(root.join("dev/name"), "x").unwrap();
+            let m = listing(&["name"]);
+            let allow = StaticWriteCheck::new().query(b"*IDN?\n");
+            let mut set = set_for(&root);
+            assert!(refused(&set.handle_call(
+                &m,
+                &allow,
+                None,
+                "dev",
+                None,
+                &write("idn", &[])
+            )));
+            let mut serial = links(vec![]);
+            assert!(refused(&serial.handle_call(
+                &m,
+                &allow,
+                None,
+                "port",
+                None,
+                &read("name")
+            )));
+            assert!(refused(&serial.handle_call(
+                &m,
+                &allow,
+                None,
+                "nope",
+                None,
+                &read("name")
+            )));
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     fn dial_set(t: Track) -> LinkSet {

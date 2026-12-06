@@ -1,0 +1,26 @@
+[package]
+name = "saw-driver-sysfs-sensors"
+description = "PROVISIONAL driver program for the bench's hwmon and IIO sensors (#534, step 4): POWER-Z KM003C, SHT45, DS18B20, DHT22 and the KXTJ3 accelerometer. Wraps the sawbones-powerz and sawbones-sysfs-sensors readers with the driver SDK, so the daemon runs them as one separate, sandboxed process per instrument, reads each attribute for it through the sysfs link, and no longer links either reader crate. Has a sim mode with synthetic attribute trees. Not yet run against real sensors."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "saw_driver_sysfs_sensors"
+path = "src/lib.rs"
+
+[[bin]]
+name = "saw-driver-sysfs-sensors"
+path = "src/main.rs"
+
+[dependencies]
+sawbones-driver-sdk = { path = "../sawbones-driver-sdk" }
+sawbones-instrument = { path = "../sawbones-instrument" }
+sawbones-powerz = { path = "../sawbones-powerz" }
+sawbones-reading = { path = "../sawbones-reading" }
+sawbones-sysfs-sensors = { path = "../sawbones-sysfs-sensors" }

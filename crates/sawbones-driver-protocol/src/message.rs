@@ -302,6 +302,12 @@ pub enum LinkRequest {
     },
 }
 
+/// The `reason` of a [`LinkResult::Failed`] that answers a `read_sysfs` for an
+/// attribute that does not exist. A fixed word, so a driver can tell "not
+/// there" (a hwmon channel the kernel driver does not have) from a read that
+/// failed, without the daemon sending any path.
+pub const SYSFS_ABSENT: &str = "absent";
+
 /// The daemon's answer to a link call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]

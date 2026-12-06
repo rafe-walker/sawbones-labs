@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-powerz"
-description = "PROVISIONAL read-only reader for the ChargerLAB POWER-Z KM003C USB-C power meter as the Linux powerz hwmon driver exposes it, plus a pure charge and energy integrator. Not yet run against a real meter."
+description = "PROVISIONAL read-only reader for the ChargerLAB POWER-Z KM003C USB-C power meter as the Linux powerz hwmon driver exposes it. Not yet run against a real meter."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,7 +13,6 @@ workspace = true
 [dependencies]
 sawbones-instrument = { path = "../sawbones-instrument" }
 sawbones-reading = { path = "../sawbones-reading" }
-thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -315,8 +315,7 @@ impl Km003c {
     /// and `device/../serial` the USB device's `serial` attribute. Any
     /// failure to read it, and an empty value, give `None`.
     fn read_usb_serial(&self) -> Option<WorldText> {
-        let usb_device = SysfsDir::new(self.dir.path().join("device").join(".."));
-        let bytes = usb_device.read_bytes("serial").ok()?;
+        let bytes = self.dir.read_via("device/..", "serial").ok()?;
         let text = String::from_utf8_lossy(&bytes);
         let trimmed = text.trim();
         if trimmed.is_empty() {

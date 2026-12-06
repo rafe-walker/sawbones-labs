@@ -447,7 +447,6 @@ version = "0.0.0"
 dependencies = [
  "sawbones-instrument",
  "sawbones-reading",
- "thiserror",
 ]
 
 [[package]]

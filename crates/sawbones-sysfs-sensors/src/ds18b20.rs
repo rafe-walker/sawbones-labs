@@ -108,14 +108,7 @@ impl Ds18b20 {
     }
 
     fn read_identity(&self) -> Result<Identity, InstrumentError> {
-        let dir_name = self
-            .core
-            .dir
-            .path()
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .to_owned();
+        let dir_name = self.core.dir.dir_name().unwrap_or_default();
         if !is_ds18b20_dir_name(&dir_name) {
             return Err(malformed(dir_name.as_bytes()));
         }

@@ -271,6 +271,7 @@ fn reader_thread<R: Read>(
     log: Arc<LogRing>,
 ) {
     let mut bucket = Bucket::new(limits.rate_per_sec, limits.rate_burst);
+    let mut link_bucket = Bucket::new(limits.link_calls_per_sec, limits.link_calls_burst);
     loop {
         match read_frame_bytes(&mut out) {
             Ok(Some(body)) => {
@@ -287,6 +288,21 @@ fn reader_thread<R: Read>(
                         if !inbox.push_control(Inbound::Frame(Box::new(frame))) {
                             Stats::bump(&stats.protocol_faults);
                             return;
+                        }
+                    }
+                    // A link call is a request the driver waits on (a sysfs
+                    // read, a write the host checks). A dropped one would
+                    // leave it waiting out its own deadline, so it has its
+                    // own, larger bucket and a place in the control queue,
+                    // which a flood of observations cannot fill.
+                    Ok(frame @ DriverFrame::LinkCall { .. }) => {
+                        if link_bucket.allow() {
+                            if !inbox.push_control(Inbound::Frame(Box::new(frame))) {
+                                Stats::bump(&stats.protocol_faults);
+                                return;
+                            }
+                        } else {
+                            Stats::bump(&stats.dropped_rate_limited);
                         }
                     }
                     Ok(frame) => {

@@ -30,11 +30,11 @@ pub use frame::{
 };
 pub use hex::Bytes;
 pub use manifest::{
-    valid_name, valid_version, ChannelAlt, ChannelDecl, DriverInfo, FailureMode, Family, Manifest,
-    ManifestError, SettingDecl, SettingValue, Slot, WriteDecl, LINE_ENDING, MANIFEST_SCHEMA,
-    MAX_MANIFEST_BYTES,
+    valid_name, valid_sysfs_attribute, valid_version, ChannelAlt, ChannelDecl, DriverInfo,
+    FailureMode, Family, Manifest, ManifestError, SettingDecl, SettingValue, Slot, WriteDecl,
+    LINE_ENDING, MANIFEST_SCHEMA, MAX_MANIFEST_BYTES, MAX_SYSFS_ATTRIBUTES,
 };
 pub use message::{
     DriverFrame, HostFrame, LinkKind, LinkRequest, LinkResult, LinkSpec, ProbeResult, Reply,
-    Request, Version, WireError, PROTOCOL_MAJOR, PROTOCOL_MINOR,
+    Request, Version, WireError, PROTOCOL_MAJOR, PROTOCOL_MINOR, SYSFS_ABSENT,
 };

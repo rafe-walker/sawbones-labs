@@ -55,10 +55,10 @@ use sawbones_instrument::{
     Tolerance,
 };
 use sawbones_pinecil::{BulkData, JointReport, JointSample, JointThresholds, JointWatch};
-use sawbones_powerz::{EnergyIntegrator, EnergyTotals, IntegratorError, Sample};
 use sawbones_reading::{Ident, Observation, Reading, Trust, UtcNanos};
 
 use crate::config::{Config, DriverEntry, InstrumentConfig, Kind, PairConfig};
+use crate::energy::{EnergyIntegrator, EnergyTotals, IntegratorError, Sample};
 use crate::readers::{CHANNEL_IBUS, CHANNEL_VBUS, UNIT_AMP, UNIT_VOLT};
 use crate::taps::{CaptureState, RefusalReason};
 
@@ -155,6 +155,31 @@ pub trait MeterReader: Configurable {
     fn swap_driver(&mut self, _to: SwapTo) -> Result<(), SwapFailure> {
         Err(SwapFailure::NotADriver)
     }
+}
+
+/// A read-only sensor that may run as a driver program (#534, step 4): the
+/// POWER-Z meter and the hwmon and IIO sensors. It has no settings and no
+/// dial; what it adds to [`Instrument`] is what the inventory and a reload
+/// need of a driver. The in-process readers are plain
+/// [`Driver::Plain`] instruments and have none of it.
+pub trait SensorReader: Instrument {
+    /// Where the driver program behind this reader is in its life.
+    fn driver_run(&self) -> DriverRun;
+
+    /// How many times the driver process crashed (exited, faulted or missed a
+    /// deadline) since this reader was built.
+    fn driver_crashes(&self) -> u64;
+
+    /// What a swap to `to` would ask for beyond the running version.
+    fn swap_widening(&self, to: &SwapTo) -> Widening;
+
+    /// Swaps in a new version of the same driver program, as
+    /// [`MeterReader::swap_driver`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`SwapFailure`].
+    fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure>;
 }
 
 /// Why a driver version swap did not happen. The running version keeps the
@@ -259,6 +284,8 @@ pub enum Driver {
     Tap(Box<dyn TapReader>),
     /// A read-only reader.
     Plain(Box<dyn Instrument>),
+    /// A read-only sensor that runs as a driver program ([`SensorReader`]).
+    Sensor(Box<dyn SensorReader>),
     /// A reader whose own settings can be changed ([`MeterReader`]).
     Configurable(Box<dyn MeterReader>),
     /// A soldering iron, polled for its decoded telemetry too.
@@ -269,6 +296,7 @@ impl std::fmt::Debug for Driver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (what, id) = match self {
             Driver::Plain(i) => ("Plain", i.id().clone()),
+            Driver::Sensor(i) => ("Sensor", i.id().clone()),
             Driver::Configurable(i) => ("Configurable", i.id().clone()),
             Driver::Iron(i) => ("Iron", i.id().clone()),
             Driver::Tap(i) => ("Tap", i.id().clone()),
@@ -281,6 +309,7 @@ impl Driver {
     fn instrument(&mut self) -> &mut dyn Instrument {
         match self {
             Driver::Plain(i) => i.as_mut(),
+            Driver::Sensor(i) => i.as_mut(),
             Driver::Configurable(i) => i.as_mut(),
             Driver::Iron(i) => i.as_mut(),
             Driver::Tap(i) => i.as_mut(),
@@ -290,6 +319,7 @@ impl Driver {
     fn run_state(&self) -> Option<DriverRun> {
         match self {
             Driver::Configurable(m) => m.driver_run(),
+            Driver::Sensor(s) => Some(s.driver_run()),
             _ => None,
         }
     }
@@ -297,6 +327,7 @@ impl Driver {
     fn health(&self) -> Health {
         match self {
             Driver::Plain(i) => i.health(),
+            Driver::Sensor(i) => i.health(),
             Driver::Configurable(i) => i.health(),
             Driver::Iron(i) => i.health(),
             Driver::Tap(i) => i.health(),
@@ -640,10 +671,10 @@ impl Slot {
             channels: BTreeMap::new(),
             capture: None,
             refused: false,
+            last_current: None,
             crashes_seen: 0,
             crash_new: 0,
             detached_at: None,
-            last_current: None,
         }
     }
 
@@ -1651,8 +1682,12 @@ impl Host {
             other => other.instrument().poll(),
         };
         slot.record_call(polled.as_ref().map(|_| ()));
-        if let Some(Driver::Configurable(m)) = &slot.driver {
-            let crashes = m.driver_crashes();
+        let crashes = match &slot.driver {
+            Some(Driver::Configurable(m)) => Some(m.driver_crashes()),
+            Some(Driver::Sensor(s)) => Some(s.driver_crashes()),
+            _ => None,
+        };
+        if let Some(crashes) = crashes {
             if crashes > slot.crashes_seen {
                 slot.crash_new = slot.crash_new.saturating_add(crashes - slot.crashes_seen);
                 slot.crashes_seen = crashes;
