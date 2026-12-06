@@ -18,40 +18,41 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "in-process-brain")]
 use sawbones_brain::{BrainHealth, BrainRoots};
+use sawbones_capture::LineSettings;
+use sawbones_devargs::{AdapterName, BluetoothAddress, Interface};
 use sawbones_instrument::sysfs::{find_by_name, SysfsDir};
 use sawbones_instrument::{vocab, Clock, ConfigEffect, InstrumentError, Link, ListenLink};
 #[cfg(feature = "in-process-radar")]
 use sawbones_ld2410::Ld2410;
+#[cfg(feature = "in-process-netcheck")]
 use sawbones_netcheck::{
-    CommandLine, CommandRunner, Interface, NetCheck, ProcessRunner as NetRunner, Program, RunError,
-    RunLimits, RunOutput,
+    minted::MintedNames, CommandLine, CommandRunner, NetCheck, ProcessRunner as NetRunner, Program,
+    RunError, RunLimits, RunOutput,
 };
-use sawbones_pinecil::{BulkData, BusctlGatt, GattSource, Pinecil, ProcessRunner};
+#[cfg(feature = "in-process-iron")]
+use sawbones_pinecil::{BusctlGatt, GattSource, Pinecil, ProcessRunner};
 #[cfg(feature = "in-process-sensors")]
 use sawbones_powerz::Km003c;
-use sawbones_reading::Observation;
 use sawbones_serial::{ListenPort, Port, SerialSettings};
-use sawbones_serial_tap::LineSettings;
 #[cfg(feature = "in-process-sensors")]
 use sawbones_sysfs_sensors::{Dht22, Ds18b20, KionixAccel, Sht45};
 #[cfg(feature = "in-process-meter")]
 use sawbones_xdm1241::{ChannelStatus, Function, Settings, Xdm1241};
 
 use sawbones_driver_host::{
-    widening, Admission, AdmittedDriver, DenyAllWrites, HostLink, LinkSet, RemoteConfig,
-    RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec, SubscribeSpec, SwapError, SwapTo,
-    SysfsLink, Widening, WriteCheck,
+    widening, Admission, AdmittedDriver, CommandLink, CommandTable, DenyAllWrites, HostLink,
+    LinkSet, ProcessExec, RemoteConfig, RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec,
+    SubscribeSpec, SwapError, SwapTo, SysfsLink, Widening, WriteCheck,
 };
 use sawbones_instrument::InstrumentKind;
 
 #[cfg(feature = "in-process-meter")]
 use crate::config::TempUnit;
 use crate::config::{DriverEntry, Endpoint, InstrumentConfig, Kind};
-use crate::host::{
-    Attacher, Driver, DriverRun, IronReader, MeterReader, Opener, SensorReader, SwapFailure,
-};
-use crate::taps::{self, HostTap, TapSettings};
+use crate::host::{Attacher, Driver, DriverRun, MeterReader, Opener, SensorReader, SwapFailure};
+use crate::taps::{self, driver::DriverTap, driver::TapCapture, TapSettings};
 
 /// The power meter's bus voltage channel (`<id>/vbus`). The host's energy
 /// totals read this and [`CHANNEL_IBUS`] from observations, whichever program
@@ -68,16 +69,18 @@ pub const HWMON_NAME_SHT4X: &str = "sht4x";
 pub const SENSORS_LINK: &str = "device";
 /// The name of the listen-only serial link the radar driver is given.
 pub const RADAR_LINK: &str = "port";
+/// The name of the listen-only serial link the tap driver is given.
+pub const TAP_LINK: &str = "port";
+/// The name of the `command` link the iron's driver is given.
+pub const IRON_LINK: &str = "bluez";
+/// Where `busctl` is, on Debian and Raspberry Pi OS (to verify on the unit
+/// computer). The daemon's command link holds the path; a driver never names
+/// one.
+pub const BUSCTL_PATH: &str = "/usr/bin/busctl";
 /// The unit of volts.
 pub const UNIT_VOLT: &str = vocab::unit::VOLT;
 /// The unit of amps.
 pub const UNIT_AMP: &str = vocab::unit::AMPERE;
-
-impl<G: GattSource> IronReader for Pinecil<G> {
-    fn poll_bulk(&mut self) -> Result<(BulkData, Vec<Observation>), InstrumentError> {
-        Pinecil::poll_bulk(self)
-    }
-}
 
 /// The one directory under `class_dir` whose driver `name` is `name`.
 ///
@@ -162,13 +165,7 @@ impl MeterReader for RemoteInstrument {
     }
 
     fn driver_run(&self) -> Option<DriverRun> {
-        Some(match self.state() {
-            RemoteState::Starting => DriverRun::Starting,
-            RemoteState::Serving => DriverRun::Serving,
-            RemoteState::Restarting => DriverRun::Restarting,
-            RemoteState::Withheld(_) => DriverRun::Withheld,
-            RemoteState::Closed => DriverRun::Closed,
-        })
+        Some(driver_run_of(self))
     }
 
     fn driver_crashes(&self) -> u64 {
@@ -180,12 +177,28 @@ impl MeterReader for RemoteInstrument {
     }
 
     fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure> {
-        self.swap(to).map_err(|e| match e {
-            SwapError::Closed => SwapFailure::Closed,
-            SwapError::OtherDriver => SwapFailure::OtherDriver,
-            SwapError::Start(why) => SwapFailure::StartFailed(why),
-            SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
-        })
+        self.swap(to).map_err(swap_failure_of)
+    }
+}
+
+/// Where a driver program is in its life, as the inventory shows it.
+pub(crate) fn driver_run_of(remote: &RemoteInstrument) -> DriverRun {
+    match remote.state() {
+        RemoteState::Starting => DriverRun::Starting,
+        RemoteState::Serving => DriverRun::Serving,
+        RemoteState::Restarting => DriverRun::Restarting,
+        RemoteState::Withheld(_) => DriverRun::Withheld,
+        RemoteState::Closed => DriverRun::Closed,
+    }
+}
+
+/// Why a version swap did not happen, in the host's words.
+pub(crate) fn swap_failure_of(e: SwapError) -> SwapFailure {
+    match e {
+        SwapError::Closed => SwapFailure::Closed,
+        SwapError::OtherDriver => SwapFailure::OtherDriver,
+        SwapError::Start(why) => SwapFailure::StartFailed(why),
+        SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
     }
 }
 
@@ -193,13 +206,7 @@ impl MeterReader for RemoteInstrument {
 /// settings or dial.
 impl SensorReader for RemoteInstrument {
     fn driver_run(&self) -> DriverRun {
-        match self.state() {
-            RemoteState::Starting => DriverRun::Starting,
-            RemoteState::Serving => DriverRun::Serving,
-            RemoteState::Restarting => DriverRun::Restarting,
-            RemoteState::Withheld(_) => DriverRun::Withheld,
-            RemoteState::Closed => DriverRun::Closed,
-        }
+        driver_run_of(self)
     }
 
     fn driver_crashes(&self) -> u64 {
@@ -211,12 +218,7 @@ impl SensorReader for RemoteInstrument {
     }
 
     fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure> {
-        self.swap(to).map_err(|e| match e {
-            SwapError::Closed => SwapFailure::Closed,
-            SwapError::OtherDriver => SwapFailure::OtherDriver,
-            SwapError::Start(why) => SwapFailure::StartFailed(why),
-            SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
-        })
+        self.swap(to).map_err(swap_failure_of)
     }
 }
 
@@ -239,10 +241,11 @@ pub fn admit_meter_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
 }
 
 /// Admits the driver `entry` names for an instrument of kind `kind`, as
-/// [`admit_meter_driver`] does. The meter's driver gets the SCPI safety table;
-/// every other kind has no table, and **a family with no table gets no writes
-/// at all** (`docs/driver-contract.md`, 3.2), which is right for the
-/// read-only sensors.
+/// [`admit_meter_driver`] does. The meter's driver gets the SCPI safety table
+/// and the iron's the BlueZ command table (reads and one connect, never a
+/// write); every other kind has no table, and **a family with no table gets
+/// no writes and runs no commands at all** (`docs/driver-contract.md`, 3.2),
+/// which is right for the read-only sensors.
 ///
 /// # Errors
 ///
@@ -257,10 +260,17 @@ pub fn admit_driver(entry: &DriverEntry, kind: Kind) -> Result<SwapTo, String> {
         manifest_sha256: entry.manifest_sha256.clone(),
     })
     .map_err(|e| format!("driver not admitted: {e}"))?;
-    let write_check: Box<dyn WriteCheck> = if kind == Kind::Xdm1241 {
-        Box::new(ScpiMeterTable::builtin().map_err(|e| format!("driver safety table: {e}"))?)
-    } else {
-        Box::new(DenyAllWrites)
+    let write_check: Box<dyn WriteCheck> = match kind {
+        Kind::Xdm1241 => {
+            Box::new(ScpiMeterTable::builtin().map_err(|e| format!("driver safety table: {e}"))?)
+        }
+        Kind::Pinecil => {
+            Box::new(CommandTable::bluez_gatt().map_err(|e| format!("driver safety table: {e}"))?)
+        }
+        Kind::Netcheck => {
+            Box::new(CommandTable::passive_net().map_err(|e| format!("driver safety table: {e}"))?)
+        }
+        _ => Box::new(DenyAllWrites),
     };
     Ok(SwapTo {
         driver: Arc::new(admitted),
@@ -491,6 +501,180 @@ pub fn radar<L: ListenLink + 'static>(
     )?)))
 }
 
+/// The name of the brain's `sysfs` link at `/sys`.
+pub const BRAIN_SYS_LINK: &str = "sys";
+/// The name of the brain's `sysfs` link at `/proc`.
+pub const BRAIN_PROC_LINK: &str = "proc";
+/// The name of the network check's `sysfs` link at the interface's directory.
+pub const NET_SYSFS_LINK: &str = "net";
+/// The name of the network check's `command` link.
+pub const NET_COMMAND_LINK: &str = "ethtool";
+/// Where `ethtool` is on the Pi.
+pub const ETHTOOL_PATH: &str = "/usr/sbin/ethtool";
+
+/// The unit's health as a driver program: the daemon holds two `sysfs` links,
+/// one at the configured `sys_root` and one at `proc_root`, each reading the
+/// relative paths the manifest lists, beneath the root only. The driver is
+/// given nothing else and writes nothing.
+///
+/// # Errors
+///
+/// The driver is not admitted, or the id is refused.
+pub fn driver_brain(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    sys: &Path,
+    proc: &Path,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::BrainHealth,
+        to.driver,
+        to.spawn,
+        LinkSet::new()
+            .with(BRAIN_SYS_LINK, HostLink::Sysfs(SysfsLink::tree(sys)))
+            .with(BRAIN_PROC_LINK, HostLink::Sysfs(SysfsLink::tree(proc))),
+    );
+    remote.write_check = to.write_check;
+    remote
+        .settings
+        .insert("endpoint".to_owned(), config.label.as_str().to_owned());
+    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+}
+
+/// The passive network check as a driver program: the daemon holds a `sysfs`
+/// link at the one interface's directory under `net_root`, and a `command`
+/// link whose one program is `ethtool` and whose one fixed value is the
+/// interface, and runs only the statistics read the driver asks for, through
+/// the passive-network safety table (`-S` and one name, nothing else). It
+/// sends no frame and drops no link.
+///
+/// # Errors
+///
+/// The driver is not admitted, or the id is refused.
+pub fn driver_netcheck(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    interface: &Interface,
+    net_root: &Path,
+) -> Result<Driver, InstrumentError> {
+    driver_netcheck_with(
+        config,
+        entry,
+        interface,
+        net_root,
+        ProcessExec,
+        ETHTOOL_PATH,
+    )
+}
+
+/// [`driver_netcheck`] with the runner and the path of `ethtool` given, for
+/// the tests and the simulated world, which run no real program.
+///
+/// # Errors
+///
+/// As [`driver_netcheck`].
+pub fn driver_netcheck_with(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    interface: &Interface,
+    net_root: &Path,
+    exec: impl sawbones_driver_host::CommandExec + 'static,
+    ethtool: &str,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let command = CommandLink::new(exec)
+        .program("ethtool", ethtool)
+        .fixed("interface", interface.as_str());
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::NetworkCheck,
+        to.driver,
+        to.spawn,
+        LinkSet::new()
+            .with(
+                NET_SYSFS_LINK,
+                HostLink::Sysfs(SysfsLink::new(net_root.join(interface.as_str()))),
+            )
+            .with(NET_COMMAND_LINK, HostLink::Command(command)),
+    );
+    remote.write_check = to.write_check;
+    remote
+        .settings
+        .insert("endpoint".to_owned(), config.label.as_str().to_owned());
+    remote
+        .settings
+        .insert("interface".to_owned(), interface.as_str().to_owned());
+    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+}
+
+/// The iron as a driver program: the daemon holds the `command` link, whose
+/// one program is `busctl` and whose one fixed value is the iron's D-Bus
+/// object path (built here from the configured address, so the driver can
+/// reach no other device), and runs the three calls the driver asks for
+/// through the BlueZ safety table. The program is admitted by hash and started
+/// by the spawner as its own user. It only reads: the table refuses every
+/// write, set, pairing and scan.
+///
+/// The driver is given the address as an operator setting, because it has to
+/// find the iron in BlueZ's object list; it is never put in its identity,
+/// provenance or an error.
+///
+/// # Errors
+///
+/// The driver is not admitted (a file is missing or does not hash to the
+/// signed value), or the id is refused.
+pub fn driver_iron(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    adapter: &AdapterName,
+    address: &BluetoothAddress,
+) -> Result<Driver, InstrumentError> {
+    driver_iron_with(config, entry, adapter, address, ProcessExec, BUSCTL_PATH)
+}
+
+/// [`driver_iron`] with the runner and the path of `busctl` given, for the
+/// tests and the simulated world, which run no real program.
+///
+/// # Errors
+///
+/// As [`driver_iron`].
+pub fn driver_iron_with(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    adapter: &AdapterName,
+    address: &BluetoothAddress,
+    exec: impl sawbones_driver_host::CommandExec + 'static,
+    busctl: &str,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let link = CommandLink::new(exec)
+        .program("busctl", busctl)
+        .fixed("device", adapter.device_path(address));
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::IronTelemetry,
+        to.driver,
+        to.spawn,
+        LinkSet::new().with(IRON_LINK, HostLink::Command(link)),
+    );
+    // The first read connects to the iron, which can take most of a minute.
+    remote.limits.startup_deadline = Duration::from_secs(90);
+    remote.limits.request_deadline = Duration::from_secs(90);
+    remote.write_check = to.write_check;
+    remote
+        .settings
+        .insert("endpoint".to_owned(), config.label.as_str().to_owned());
+    remote
+        .settings
+        .insert("address".to_owned(), address.to_string());
+    remote
+        .settings
+        .insert("adapter".to_owned(), adapter.as_str().to_owned());
+    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+}
+
 /// The settings of a tap entry, or `None` for any other endpoint.
 fn tap_settings(endpoint: &Endpoint) -> Result<TapSettings, InstrumentError> {
     match endpoint {
@@ -510,13 +694,60 @@ fn tap_settings(endpoint: &Endpoint) -> Result<TapSettings, InstrumentError> {
     }
 }
 
-/// A listen-only tap's reader over a receive-only `link`, recording to
-/// `out`. It serves counters only; see [`crate::taps`].
+/// A listen-only tap as a driver program: the daemon holds the read-only
+/// serial port, records what it reads to the capture file `out` with its own
+/// bounded writer (the byte and time caps and the capture state are the
+/// daemon's), and passes the same bytes to the driver, which counts frames.
+/// The program is admitted by hash and started by the spawner as its own user;
+/// it has no file access, no safety table (so no writes) and a link with no
+/// write at all. It serves counters only; see [`crate::taps`].
+///
+/// # Errors
+///
+/// The driver is not admitted (a file is missing or does not hash to the
+/// signed value), the id or the endpoint is refused, or the capture header
+/// cannot be written.
+pub fn driver_tap<L: ListenLink + Send + 'static, W: std::io::Write + Send + 'static>(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    endpoint: &str,
+    link: L,
+    out: W,
+    clock: &Arc<dyn Clock>,
+) -> Result<Driver, InstrumentError> {
+    let settings = tap_settings(&config.endpoint)?;
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let (capturing, capture) = TapCapture::new(&config.label, &settings, link, out, clock)?;
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::SerialTap,
+        to.driver,
+        to.spawn,
+        LinkSet::new().with(TAP_LINK, HostLink::Listen(Box::new(capturing))),
+    );
+    remote.limits.startup_deadline = Duration::from_secs(15);
+    remote.limits.request_deadline = Duration::from_secs(10);
+    remote.write_check = to.write_check;
+    remote.clock = Arc::clone(clock);
+    remote
+        .settings
+        .insert("endpoint".to_owned(), endpoint.to_owned());
+    let remote = RemoteInstrument::new(remote)?;
+    Ok(Driver::Tap(Box::new(DriverTap::new(
+        remote, capture, endpoint, clock,
+    ))))
+}
+
+/// A listen-only tap's in-process reader over a receive-only `link`,
+/// recording to `out`. It serves counters only; see [`crate::taps`]. Built
+/// only with the `in-process-taps` feature (the simulated world and the
+/// tests); the Pi build runs taps as a driver program.
 ///
 /// # Errors
 ///
 /// The reader's refusal of the id, a refused endpoint, or a capture
 /// header that cannot be written.
+#[cfg(feature = "in-process-taps")]
 pub fn serial_tap<L: ListenLink + 'static, W: std::io::Write + 'static>(
     config: &InstrumentConfig,
     endpoint: &str,
@@ -525,7 +756,7 @@ pub fn serial_tap<L: ListenLink + 'static, W: std::io::Write + 'static>(
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
     let settings = tap_settings(&config.endpoint)?;
-    Ok(Driver::Tap(Box::new(HostTap::new(
+    Ok(Driver::Tap(Box::new(crate::taps::HostTap::new(
         config.id.clone(),
         &config.label,
         endpoint,
@@ -539,12 +770,14 @@ pub fn serial_tap<L: ListenLink + 'static, W: std::io::Write + 'static>(
 /// A runner that runs `ethtool -S <interface>` and nothing else. Whatever
 /// is behind it, an acting command (a cable test, `iperf3`, a Wi-Fi scan,
 /// any other `ethtool` call) is refused before it reaches `inner`.
+#[cfg(feature = "in-process-netcheck")]
 #[derive(Debug)]
 pub struct PassiveOnly<R: CommandRunner> {
     inner: R,
     interface: Interface,
 }
 
+#[cfg(feature = "in-process-netcheck")]
 impl<R: CommandRunner> PassiveOnly<R> {
     /// `inner`, restricted to the statistics read on `interface`.
     pub fn new(inner: R, interface: Interface) -> Self {
@@ -557,6 +790,7 @@ impl<R: CommandRunner> PassiveOnly<R> {
     }
 }
 
+#[cfg(feature = "in-process-netcheck")]
 impl<R: CommandRunner> CommandRunner for PassiveOnly<R> {
     fn run(&mut self, command: &CommandLine, limits: &RunLimits) -> Result<RunOutput, RunError> {
         let passive = command.program() == Program::Ethtool
@@ -603,62 +837,6 @@ pub const NET_CHANNELS: [&str; 24] = [
 /// The channel that counts what was dropped.
 pub const NET_DROPPED_CHANNEL: &str = "counters_dropped";
 
-/// A network check that serves only host-minted channel names.
-struct MintedNames<I: sawbones_instrument::Instrument> {
-    inner: I,
-    dropped: u64,
-}
-
-impl<I: sawbones_instrument::Instrument> sawbones_instrument::Instrument for MintedNames<I> {
-    fn id(&self) -> &sawbones_reading::Ident {
-        self.inner.id()
-    }
-
-    fn kind(&self) -> sawbones_instrument::InstrumentKind {
-        self.inner.kind()
-    }
-
-    fn identify(&mut self) -> Result<sawbones_instrument::Identity, InstrumentError> {
-        self.inner.identify()
-    }
-
-    fn poll(&mut self) -> Result<Vec<Observation>, InstrumentError> {
-        let all = self.inner.poll()?;
-        let template = all.first().cloned();
-        let prefix = format!("{}/", self.inner.id());
-        let mut kept = Vec::new();
-        for mut o in all {
-            let minted = o
-                .source_id
-                .as_str()
-                .strip_prefix(&prefix)
-                .and_then(|name| NET_CHANNELS.iter().find(|k| **k == name));
-            match minted {
-                Some(name) => {
-                    o.source_id = vocab::source_id(self.inner.id(), name)?;
-                    kept.push(o);
-                }
-                None => self.dropped = self.dropped.saturating_add(1),
-            }
-        }
-        if let Some(mut t) = template {
-            t.source_id = vocab::source_id(self.inner.id(), NET_DROPPED_CHANNEL)?;
-            t.quantity = sawbones_reading::Ident::new(vocab::quantity::COUNT)
-                .map_err(|_| InstrumentError::InvalidId)?;
-            t.value = sawbones_reading::DecimalValue::parse(&self.dropped.to_string())
-                .map_err(|_| InstrumentError::Unsupported("counter is not a decimal"))?;
-            t.unit = None;
-            t.unit_basis = sawbones_reading::UnitBasis::Unknown;
-            kept.push(t);
-        }
-        Ok(kept)
-    }
-
-    fn health(&self) -> sawbones_instrument::Health {
-        self.inner.health()
-    }
-}
-
 /// The passive network checks on `interface`, read under `net_root`, with
 /// commands run by `runner`. Only the [`Instrument`](sawbones_instrument::Instrument)
 /// side of the check is handed to the host, so the acting methods
@@ -668,6 +846,7 @@ impl<I: sawbones_instrument::Instrument> sawbones_instrument::Instrument for Min
 /// # Errors
 ///
 /// The reader's refusal of the id.
+#[cfg(feature = "in-process-netcheck")]
 pub fn netcheck<R: CommandRunner + 'static>(
     config: &InstrumentConfig,
     interface: &Interface,
@@ -683,24 +862,24 @@ pub fn netcheck<R: CommandRunner + 'static>(
         Arc::clone(clock),
     )?
     .with_net_root(net_root);
-    Ok(Driver::Plain(Box::new(MintedNames {
-        inner: check,
-        dropped: 0,
-    })))
+    Ok(Driver::Plain(Box::new(MintedNames::new(check))))
 }
 
-/// The Pinecil's reader over a Bluetooth `gatt` source. The endpoint is the
-/// label; the address, if any, lives only inside `gatt`.
+/// The Pinecil's in-process reader over a Bluetooth `gatt` source. The endpoint
+/// is the label; the address, if any, lives only inside `gatt`. Built only
+/// with the `in-process-iron` feature (the simulated world and the tests); the
+/// Pi build runs the iron as a driver.
 ///
 /// # Errors
 ///
 /// The reader's refusal of the id or the label.
+#[cfg(feature = "in-process-iron")]
 pub fn iron<G: GattSource + 'static>(
     config: &InstrumentConfig,
     gatt: G,
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
-    Ok(Driver::Iron(Box::new(Pinecil::new(
+    Ok(Driver::Plain(Box::new(Pinecil::new(
         config.id.clone(),
         config.label.as_str(),
         gatt,
@@ -713,7 +892,8 @@ pub fn iron<G: GattSource + 'static>(
 /// A sensor whose entry names a driver is a driver program ([`driver_sensor`]).
 /// One that does not is built in process, which only the simulated world and
 /// the tests can do (feature `in-process-sensors`); the Pi build refuses it
-/// and says to add the `driver_*` keys. The brain is always built here.
+/// and says to add the `driver_*` keys. The brain follows the same rule
+/// (feature `in-process-brain`).
 ///
 /// # Errors
 ///
@@ -727,12 +907,25 @@ pub fn sysfs_reader(
         let Endpoint::Roots { sys, proc } = &config.endpoint else {
             return Err(InstrumentError::Unsupported("not a roots endpoint"));
         };
-        return Ok(Driver::Plain(Box::new(BrainHealth::new(
-            config.id.clone(),
-            config.label.as_str(),
-            BrainRoots::new(sys, proc),
-            Arc::clone(clock),
-        )?)));
+        if let Some(entry) = &config.driver {
+            return driver_brain(config, entry, sys, proc);
+        }
+        #[cfg(feature = "in-process-brain")]
+        {
+            return Ok(Driver::Plain(Box::new(BrainHealth::new(
+                config.id.clone(),
+                config.label.as_str(),
+                BrainRoots::new(sys, proc),
+                Arc::clone(clock),
+            )?)));
+        }
+        #[cfg(not(feature = "in-process-brain"))]
+        {
+            let _ = clock;
+            return Err(InstrumentError::Unsupported(
+                "the brain runs as a driver: add the driver_* keys to the instrument",
+            ));
+        }
     }
     let discover_as = match config.kind {
         Kind::Km003c => HWMON_NAME_POWERZ,
@@ -803,7 +996,19 @@ fn open(
             let at = listen.endpoint().to_owned();
             let (file, _path) = taps::create_capture_file_in(&capture_dir, &config.id)?;
             state.files += 1;
-            serial_tap(config, &at, listen, file, clock)
+            if let Some(entry) = &config.driver {
+                return driver_tap(config, entry, &at, listen, file, clock);
+            }
+            #[cfg(feature = "in-process-taps")]
+            {
+                serial_tap(config, &at, listen, file, clock)
+            }
+            #[cfg(not(feature = "in-process-taps"))]
+            {
+                Err(InstrumentError::Unsupported(
+                    "the tap runs as a driver: add the driver_* keys to the instrument",
+                ))
+            }
         }
         (
             Kind::Netcheck,
@@ -811,17 +1016,31 @@ fn open(
                 interface,
                 net_root,
             },
-        ) => netcheck(
-            config,
-            interface,
-            net_root,
-            // Only ethtool is even allowed a path: iperf3 and iw cannot be
-            // started by this runner.
-            NetRunner::new()
-                .allow(Program::Ethtool, "/usr/sbin/ethtool")
-                .unwrap_or_default(),
-            clock,
-        ),
+        ) => {
+            if let Some(entry) = &config.driver {
+                return driver_netcheck(config, entry, interface, net_root);
+            }
+            #[cfg(feature = "in-process-netcheck")]
+            {
+                netcheck(
+                    config,
+                    interface,
+                    net_root,
+                    // Only ethtool is even allowed a path: iperf3 and iw cannot be
+                    // started by this runner.
+                    NetRunner::new()
+                        .allow(Program::Ethtool, "/usr/sbin/ethtool")
+                        .unwrap_or_default(),
+                    clock,
+                )
+            }
+            #[cfg(not(feature = "in-process-netcheck"))]
+            {
+                Err(InstrumentError::Unsupported(
+                    "the network check runs as a driver: add the driver_* keys to the instrument",
+                ))
+            }
+        }
         (Kind::Xdm1241, endpoint) => {
             let (path, settings) = serial(endpoint)?;
             let port = Port::open(&path, &settings)?.with_label(&config.label);
@@ -858,11 +1077,25 @@ fn open(
                 ))
             }
         }
-        (Kind::Pinecil, Endpoint::Bluetooth { adapter, address }) => iron(
-            config,
-            BusctlGatt::new(ProcessRunner::debian(), adapter.clone(), *address),
-            clock,
-        ),
+        (Kind::Pinecil, Endpoint::Bluetooth { adapter, address }) => {
+            if let Some(entry) = &config.driver {
+                return driver_iron(config, entry, adapter, address);
+            }
+            #[cfg(feature = "in-process-iron")]
+            {
+                iron(
+                    config,
+                    BusctlGatt::new(ProcessRunner::debian(), adapter.clone(), *address),
+                    clock,
+                )
+            }
+            #[cfg(not(feature = "in-process-iron"))]
+            {
+                Err(InstrumentError::Unsupported(
+                    "the iron runs as a driver: add the driver_* keys to the instrument",
+                ))
+            }
+        }
         (Kind::Pinecil, _) => Err(InstrumentError::Unsupported("not a Bluetooth endpoint")),
         _ => sysfs_reader(config, clock),
     }

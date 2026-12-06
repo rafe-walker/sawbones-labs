@@ -1,7 +1,7 @@
 {
   "content": [
     {
-      "text": "read: instrument meter, 1 channel(s); handle rd-1 holds the readings kept: 5 reading(s) over 1 channel(s), at positions 0 to 4 of each channel's own history, oldest first\nversion: v:4afba8929424afc2 (instrument/meter, complete read); bound to content, never reused\nevidence: rd-1 content hash sha256:fa8e59d4c68cfcb0b0363cbc447603bee0fcd634d074c3df9cc7ef1382634266 (scheme saw/evidence/rd/1); it says which readings are meant, not that they are trusted\nmeter/primary volt_dc = 5.0123 V (measured-unsigned), received 2026-12-08T00:00:05.000000000Z (0 ms ago), time source unknown, corroboration agree\nlatch: tripped by device input, most recently in turn 5; the S.A.W. MVP has no actions, so nothing waits on it, and nothing here clears it",
+      "text": "read: instrument meter, 1 channel(s); handle rd-1 holds the readings kept: 5 reading(s) over 1 channel(s), at positions 0 to 4 of each channel's own history, oldest first\nversion: v:bbc8d66156beb817 (instrument/meter, complete read); bound to content, never reused\nevidence: rd-1 content hash sha256:fa8e59d4c68cfcb0b0363cbc447603bee0fcd634d074c3df9cc7ef1382634266 (scheme saw/evidence/rd/1); it says which readings are meant, not that they are trusted\nmeter/primary volt_dc = 5.0123 V (measured-unsigned), received 2026-12-08T00:00:05.000000000Z (0 ms ago), time source unknown, corroboration agree\nlatch: tripped by device input, most recently in turn 5; the S.A.W. MVP has no actions, so nothing waits on it, and nothing here clears it",
       "type": "text"
     }
   ],
@@ -61,7 +61,7 @@
       "tool": "read",
       "version": {
         "of": "instrument/meter",
-        "token": "v:4afba8929424afc2"
+        "token": "v:bbc8d66156beb817"
       },
       "withheld_reason": null
     }

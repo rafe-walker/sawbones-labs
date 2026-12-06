@@ -1,0 +1,26 @@
+[package]
+name = "saw-driver-pinecil"
+description = "PROVISIONAL driver program for the Pinecil V2 soldering iron over Bluetooth (#534, step 7): wraps the sawbones-pinecil reader with the driver SDK, so the daemon runs the iron as a separate, sandboxed process that asks the daemon to run its three fixed busctl calls (list objects, read a characteristic, connect) through the daemon's command link and a reviewed safety table, and no longer links the reader. Read only: no write, set, pairing or scan. Has a sim mode with a synthetic iron that makes a joint every ten reads. Not yet run against a real iron."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "saw_driver_pinecil"
+path = "src/lib.rs"
+
+[[bin]]
+name = "saw-driver-pinecil"
+path = "src/main.rs"
+
+[dependencies]
+sawbones-devargs = { path = "../sawbones-devargs" }
+sawbones-driver-sdk = { path = "../sawbones-driver-sdk" }
+sawbones-instrument = { path = "../sawbones-instrument" }
+sawbones-pinecil = { path = "../sawbones-pinecil" }
+sawbones-reading = { path = "../sawbones-reading" }

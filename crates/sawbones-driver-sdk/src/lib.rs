@@ -143,6 +143,18 @@ impl Links {
         })
     }
 
+    /// A `command` link by name: the fixed command lines of the manifest,
+    /// each run by the daemon on request. `None` if there is no such link or
+    /// it is not a `command` one.
+    pub fn command(&self, name: &str) -> Option<ProtocolCommand> {
+        let spec = self.specs.iter().find(|s| s.name == name)?;
+        (spec.kind == sawbones_driver_protocol::LinkKind::Command).then(|| ProtocolCommand {
+            name: name.to_owned(),
+            hub: Rc::clone(&self.hub),
+            manifest: Rc::clone(&self.manifest),
+        })
+    }
+
     fn make(&self, name: &str) -> ProtocolLink {
         ProtocolLink {
             name: name.to_owned(),
@@ -211,7 +223,9 @@ impl Link for ProtocolLink {
                 Err(io::Error::new(io::ErrorKind::PermissionDenied, reason))
             }
             LinkResult::Failed { reason } => Err(io::Error::other(reason)),
-            LinkResult::Data { .. } => Err(io::ErrorKind::InvalidData.into()),
+            LinkResult::Data { .. } | LinkResult::Ran { .. } => {
+                Err(io::ErrorKind::InvalidData.into())
+            }
         }
     }
 }
@@ -222,6 +236,19 @@ fn link_call(
     link: &str,
     invoke: Option<u64>,
     request: LinkRequest,
+) -> io::Result<LinkResult> {
+    link_call_waiting(hub, link, invoke, request, LINK_CALL_WAIT)
+}
+
+/// [`link_call`] with its own wait for the daemon's answer: a command can run
+/// for seconds (a Bluetooth connection), where a write or an attribute read
+/// is answered at once.
+fn link_call_waiting(
+    hub: &Rc<RefCell<Hub>>,
+    link: &str,
+    invoke: Option<u64>,
+    request: LinkRequest,
+    wait: Duration,
 ) -> io::Result<LinkResult> {
     let call = {
         let mut hub = hub.borrow_mut();
@@ -235,7 +262,7 @@ fn link_call(
         })?;
         call
     };
-    let deadline = Instant::now() + LINK_CALL_WAIT;
+    let deadline = Instant::now() + wait;
     loop {
         let mut hub = hub.borrow_mut();
         if let Some(result) = hub.results.remove(&call) {
@@ -293,7 +320,9 @@ impl AttrSource for ProtocolSysfs {
             LinkResult::Refused { .. } => Err(InstrumentError::Unsupported(
                 "the daemon refused this attribute",
             )),
-            LinkResult::Written => Err(InstrumentError::Io(format!("{attr}: unexpected answer"))),
+            LinkResult::Written | LinkResult::Ran { .. } => {
+                Err(InstrumentError::Io(format!("{attr}: unexpected answer")))
+            }
         }
     }
 
@@ -303,6 +332,87 @@ impl AttrSource for ProtocolSysfs {
 
     fn dir_name(&self) -> Option<String> {
         self.dir_name.clone()
+    }
+}
+
+/// What the daemon said about a command it ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandAnswer {
+    /// The command ran and ended; this is how, and what it printed (outside
+    /// bytes, bounded by the manifest and the protocol).
+    Ran {
+        /// How it ended.
+        exit: sawbones_driver_protocol::RunExit,
+        /// Standard output.
+        stdout: Vec<u8>,
+        /// Standard error.
+        stderr: Vec<u8>,
+    },
+    /// The daemon refused the command (not on the manifest, not allowed by
+    /// the family's table, a value not accepted). Three refusals withhold
+    /// the instrument.
+    Refused,
+    /// The daemon could not run it (the program is missing, its output could
+    /// not be read) or the driver's wait ran out.
+    Failed,
+}
+
+/// A `command` link: the manifest's command lines, run by the daemon. The
+/// driver names a command and gives one value per slot; it never names a
+/// program, a path or a flag.
+pub struct ProtocolCommand {
+    name: String,
+    hub: Rc<RefCell<Hub>>,
+    manifest: Rc<Manifest>,
+}
+
+impl ProtocolCommand {
+    /// Runs the manifest's command `command` with `args` (one value per
+    /// slot, in order), waiting for the daemon at most the command's own
+    /// deadline plus a few seconds.
+    ///
+    /// # Errors
+    ///
+    /// [`io::Error`] if the pipe to the daemon is gone or the daemon did not
+    /// answer in time, or if `command` is not on the manifest (nothing is
+    /// sent then).
+    pub fn run(&self, command: &str, args: &[String]) -> io::Result<CommandAnswer> {
+        let decl = self
+            .manifest
+            .commands
+            .iter()
+            .find(|c| c.name == command)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "command is not on the manifest",
+                )
+            })?;
+        let wait = Duration::from_millis(u64::from(decl.deadline_ms)) + LINK_CALL_WAIT;
+        let invoke = self.hub.borrow().running_invoke;
+        match link_call_waiting(
+            &self.hub,
+            &self.name,
+            invoke,
+            LinkRequest::RunCommand {
+                command: command.to_owned(),
+                args: args.to_vec(),
+            },
+            wait,
+        )? {
+            LinkResult::Ran {
+                exit,
+                stdout,
+                stderr,
+            } => Ok(CommandAnswer::Ran {
+                exit,
+                stdout: stdout.0,
+                stderr: stderr.0,
+            }),
+            LinkResult::Refused { .. } => Ok(CommandAnswer::Refused),
+            LinkResult::Failed { .. } => Ok(CommandAnswer::Failed),
+            LinkResult::Written | LinkResult::Data { .. } => Err(io::ErrorKind::InvalidData.into()),
+        }
     }
 }
 

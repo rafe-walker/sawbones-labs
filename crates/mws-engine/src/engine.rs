@@ -47,8 +47,14 @@
 //! [`Applied::target`]) and appends the outcome. Under `ordered_stop` a
 //! failure stops the list and what landed stays (`partial`); under
 //! `all_or_nothing` every check that can be made before an effect is made
-//! before the first one, and a failure after an effect is reported honestly
-//! as `unknown` (nothing is undone: the engine does not run inverses). In an
+//! before the first one. A failure after an effect is put back: the engine
+//! asks [`Domain::inverse`] for every landed step, and only if all have one
+//! applies them through [`Domain::apply`], newest first (the hook's
+//! `after_step` runs for each, `before_step` does not, so a gate cannot block
+//! a put-back). All put back is `rolled_back` (the landed items are
+//! `not_applied` with code `rolled_back`, the key stays bound); a missing
+//! or failing inverse is honestly `unknown`, and `engine.refusal.put_back` names the
+//! step that could not be put back. In an
 //! **atomic** journal the engine prepares every step in order (no-ops
 //! included), builds one [`AtomicBatch`] and hands it over. An
 //! [`JournalError::IdTaken`] prepares the batch once more and tries again
@@ -91,6 +97,28 @@ pub const MAX_PLANS_PER_RUN: u64 = 999_999;
 pub const RANDOM_START_SLOTS: u64 = 999_999_999_999;
 /// The domain tag hashed in front of a plan's canonical form.
 const DIGEST_TAG: &str = "mws-plan/1";
+
+/// A step that landed in an ordered commit, kept for a put-back.
+struct LandedStep {
+    index: usize,
+    /// The resolved step, `target` set to the id it made if it had none.
+    step: Step,
+    after: Option<Version>,
+}
+
+/// How a put-back ended.
+enum PutBack {
+    /// Every landed step was put back (their indexes, newest first).
+    Done(Vec<usize>),
+    /// A landed step has no inverse; nothing was put back.
+    NoInverse(usize),
+    /// An inverse failed; the steps put back before it (newest first).
+    Failed {
+        at: usize,
+        done: Vec<usize>,
+        problem: Problem,
+    },
+}
 
 /// One step of a plan, as it was checked.
 #[derive(Debug, Clone, PartialEq)]
@@ -629,20 +657,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         guarantee: Guarantee,
     ) -> Result<PlanRecord, PlanRefusal> {
         self.prune(ctx.now_ms);
-        if steps.is_empty() || steps.len() > self.config.max_steps {
-            return Err(PlanRefusal::one(
-                "invalid_arguments",
-                &format!("a plan holds 1 to {} steps", self.config.max_steps),
-                "send between one and the most steps",
-            ));
-        }
-        if guarantee == Guarantee::Compensated {
-            return Err(PlanRefusal::one(
-                "guarantee_unavailable",
-                "compensated is not built",
-                "ask for all_or_nothing or ordered_stop",
-            ));
-        }
+        self.shape_check(&steps, guarantee)?;
         let mine = ctx.principal.plan_scope();
         if self
             .plans
@@ -659,7 +674,37 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                 "commit or let earlier plans expire, then plan again",
             ));
         }
+        let record = self.build_plan(ctx, steps, guarantee)?;
+        self.plans.insert(record.n, record.clone());
+        Ok(record)
+    }
 
+    fn shape_check(&self, steps: &[Step], guarantee: Guarantee) -> Result<(), PlanRefusal> {
+        if steps.is_empty() || steps.len() > self.config.max_steps {
+            return Err(PlanRefusal::one(
+                "invalid_arguments",
+                &format!("a plan holds 1 to {} steps", self.config.max_steps),
+                "send between one and the most steps",
+            ));
+        }
+        if guarantee == Guarantee::Compensated {
+            return Err(PlanRefusal::one(
+                "guarantee_unavailable",
+                "compensated is not built",
+                "ask for all_or_nothing or ordered_stop",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks every step and builds the record, taking the next plan number;
+    /// it neither counts against a cap nor enters the live table.
+    fn build_plan(
+        &mut self,
+        ctx: &Ctx<'_>,
+        steps: Vec<Step>,
+        guarantee: Guarantee,
+    ) -> Result<PlanRecord, PlanRefusal> {
         let mut staged = StagedMap::default();
         let mut defined: BTreeSet<String> = BTreeSet::new();
         let mut problems: Vec<Problem> = Vec::new();
@@ -785,7 +830,6 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             suggested_key,
             warnings: batch.warnings,
         };
-        self.plans.insert(n, record.clone());
         Ok(record)
     }
 
@@ -886,6 +930,71 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         }
     }
 
+    /// Plans `steps` and commits them in one call, without taking a slot in
+    /// the live-plan table: the plan is built (and every step checked) as
+    /// [`Engine::plan`] does, but it is never stored, so it counts against
+    /// neither `max_live_plans` nor `max_plans_per_principal` and cannot be
+    /// committed a second time. Its number is still taken from the run's
+    /// sequence, so the receipt names a plan id (`pl-<n>`) no other plan has.
+    ///
+    /// The order is [`Engine::commit`]'s, with the key first: a malformed key
+    /// is refused; a key already bound answers with the stored receipt (or
+    /// `in_progress`) **before** the steps are looked at, whatever they are.
+    /// The engine cannot tell whether the repeated request is the same one,
+    /// since no plan digest exists yet: a host that must refuse a reused key
+    /// compares the requests itself first, as S.A.W.'s direct path does. Then
+    /// the plan is built, checked again under the same lock
+    /// ([`Domain::recheck`] included), the intent journaled first, and the
+    /// receipt made as for a committed plan.
+    ///
+    /// # Errors
+    ///
+    /// A [`PlanRefusal`] when the steps would not make a plan; no key is
+    /// bound and nothing is written then.
+    pub fn plan_and_commit(
+        &mut self,
+        ctx: &Ctx<'_>,
+        steps: Vec<Step>,
+        guarantee: Guarantee,
+        key: &str,
+    ) -> Result<Receipt, PlanRefusal> {
+        self.prune(ctx.now_ms);
+        let who = ctx.principal;
+        if !key_ok(key, self.config.max_key_len) {
+            return Ok(self.refused(
+                ctx,
+                "none",
+                None,
+                Refusal::new(
+                    "invalid_arguments",
+                    "the idempotency key is empty, too long or has a character outside A-Z a-z 0-9 . _ : -",
+                    "send a key such as the suggested one",
+                ),
+            ));
+        }
+        match self.index.lookup_bound(who, key) {
+            KeyStatus::Replay(r) => return Ok(self.replay(ctx, "none", &r)),
+            KeyStatus::InFlight { intent } => return Ok(self.in_progress(ctx, "none", intent)),
+            _ => {}
+        }
+        self.shape_check(&steps, guarantee)?;
+        if self.next - self.start >= MAX_PLANS_PER_RUN {
+            return Err(PlanRefusal::one(
+                "too_many_plans",
+                "too many plans this run",
+                "restart the host to continue",
+            ));
+        }
+        let plan = self.build_plan(ctx, steps, guarantee)?;
+        if let Err(r) = self.precheck(ctx, &plan) {
+            return Ok(self.refused(ctx, &plan.id(), Some(&plan), r.used_up()));
+        }
+        Ok(match self.journal.mode() {
+            Mode::Ordered => self.commit_ordered(ctx, &plan, key),
+            Mode::Atomic => self.commit_atomic(ctx, &plan, key),
+        })
+    }
+
     /// What `key` did for this agent, if anything: the stored receipt (with
     /// any version the store minted added), or an `in_progress` receipt for
     /// an intent with no outcome. `None` for a key never bound, or released
@@ -950,7 +1059,8 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         t
     }
 
-    /// Every check that can be made before an effect: versions, then holds.
+    /// Every check that can be made before an effect: versions, the domain's
+    /// own re-judging of each step ([`Domain::recheck`]), then holds.
     // Refusal is large, but it is built once per refused commit and never
     // crosses the crate boundary.
     #[allow(clippy::result_large_err)]
@@ -959,6 +1069,14 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             let current = self.domain.current_version(&target);
             if current.as_ref() != Some(&want) {
                 return Err(Refusal::conflict(&target, current.as_ref(), None));
+            }
+        }
+        for s in &plan.steps {
+            if let Err(p) = self.domain.recheck(ctx, s) {
+                let mut r = Refusal::from_problem(&p);
+                r.step = r.step.or(Some(s.index));
+                r.conflict = p.code == "version_conflict";
+                return Err(r);
             }
         }
         for s in plan.steps.iter().filter(|s| !s.no_op) {
@@ -1134,7 +1252,14 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
 
     // ------------------------------------------------------- ordered mode
 
-    fn intent_for(&self, ctx: &Ctx<'_>, plan: &PlanRecord, key: &str, steps: Vec<Value>) -> Intent {
+    fn intent_for(
+        &mut self,
+        ctx: &Ctx<'_>,
+        plan: &PlanRecord,
+        key: &str,
+        steps: Vec<Value>,
+    ) -> Intent {
+        let meta = self.hook.intent_meta(ctx, plan);
         Intent {
             principal: ctx.principal.clone(),
             idempotency_key: key.to_owned(),
@@ -1142,6 +1267,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             plan_id: Some(plan.id()),
             steps,
             at_ms: ctx.now_ms,
+            meta,
         }
     }
 
@@ -1160,7 +1286,10 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         self.index.apply(&Record::Intent(seq, intent.clone()));
         let entry = ReceiptJournal {
             entry: format!("jr-{seq}"),
-            sha256: sha_hex(&serde_json::to_vec(&intent).unwrap_or_default()),
+            sha256: self
+                .journal
+                .entry_hash_hex(seq)
+                .unwrap_or_else(|| sha_hex(&serde_json::to_vec(&intent).unwrap_or_default())),
         };
 
         let mut items = Self::items_of(plan, ItemOutcome::NotAttempted);
@@ -1168,6 +1297,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         let mut handles: BTreeMap<String, String> = BTreeMap::new();
         let mut changed: Vec<String> = Vec::new();
         let mut failure: Option<(usize, Problem)> = None;
+        let mut landed_steps: Vec<LandedStep> = Vec::new();
         for ps in &plan.steps {
             let i = ps.index;
             if ps.no_op {
@@ -1195,6 +1325,15 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                         &mut handles,
                         &mut changed,
                     );
+                    let mut step = resolved.step.clone();
+                    if step.target.is_none() {
+                        step.target.clone_from(&a.target);
+                    }
+                    landed_steps.push(LandedStep {
+                        index: i,
+                        step,
+                        after: a.version.clone(),
+                    });
                     before[i] = a.before;
                 }
                 Err(p) => {
@@ -1242,14 +1381,60 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                 situation = Situation::Partial;
             } else {
                 // all_or_nothing, and an effect landed before the failure:
-                // nothing is undone, so say plainly that it is not known.
+                // put the landed steps back, newest first, as S.A.W. does.
                 items[*f].outcome = ItemOutcome::NotApplied;
-                for it in &mut items {
-                    if it.outcome == ItemOutcome::Applied {
-                        it.outcome = ItemOutcome::Unknown;
+                let result = self.put_back(ctx, &landed_steps, &before);
+                let (done, culprit) = match &result {
+                    PutBack::Done(d) => (d.clone(), None),
+                    PutBack::NoInverse(at) => (Vec::new(), Some((*at, "no_inverse", None))),
+                    PutBack::Failed { at, done, problem } => {
+                        (done.clone(), Some((*at, "inverse_failed", Some(problem))))
+                    }
+                };
+                for i in &done {
+                    items[*i].outcome = ItemOutcome::NotApplied;
+                    items[*i].code = Some(Code::RolledBack);
+                }
+                if culprit.is_none() {
+                    for (it, ps) in items.iter_mut().zip(&plan.steps) {
+                        if ps.no_op {
+                            it.outcome = ItemOutcome::NotApplied;
+                        }
+                    }
+                    changed.clear();
+                    situation = Situation::RolledBack;
+                    if let Some(Value::Object(m)) = &mut detail {
+                        m.insert(
+                            "put_back".into(),
+                            json!({"result": "rolled_back", "steps": done}),
+                        );
+                    }
+                } else {
+                    for it in &mut items {
+                        if it.outcome == ItemOutcome::Applied {
+                            it.outcome = ItemOutcome::Unknown;
+                        }
+                    }
+                    changed = items
+                        .iter()
+                        .filter(|it| it.outcome == ItemOutcome::Unknown)
+                        .filter_map(|it| it.id.as_ref())
+                        .map(|id| format!("/{}", escape(id)))
+                        .collect();
+                    situation = Situation::Unknown;
+                    if let (Some((at, why, problem)), Some(Value::Object(m))) =
+                        (culprit, &mut detail)
+                    {
+                        let mut pb = json!({
+                            "result": "unknown", "step": at, "reason": why, "steps": done,
+                        });
+                        if let Some(p) = problem {
+                            pb["code"] = json!(p.code);
+                            pb["message"] = json!(p.message);
+                        }
+                        m.insert("put_back".into(), pb);
                     }
                 }
-                situation = Situation::Unknown;
             }
         }
 
@@ -1279,6 +1464,47 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         }
     }
 
+    /// Puts the landed steps back, newest first. Every inverse is asked for
+    /// before the first is applied, so a step with none leaves everything as
+    /// it is. An inverse that fails stops the put-back: what is not put back
+    /// is not known to be, and the caller reports it as `unknown`.
+    fn put_back(
+        &mut self,
+        ctx: &Ctx<'_>,
+        landed: &[LandedStep],
+        before: &[Option<Value>],
+    ) -> PutBack {
+        let mut inverses: Vec<Step> = Vec::new();
+        for l in landed.iter().rev() {
+            let b = before.get(l.index).and_then(Option::as_ref);
+            match self.domain.inverse(&l.step, b, l.after.as_ref()) {
+                Some(inv) => inverses.push(inv),
+                None => return PutBack::NoInverse(l.index),
+            }
+        }
+        let mut done: Vec<usize> = Vec::new();
+        for (l, inv) in landed.iter().rev().zip(inverses) {
+            let resolved = Resolved {
+                index: l.index,
+                step: inv,
+            };
+            match self.domain.apply(ctx, &resolved) {
+                Ok(a) => {
+                    self.hook.after_step(ctx, &resolved, &a.summary);
+                    done.push(l.index);
+                }
+                Err(problem) => {
+                    return PutBack::Failed {
+                        at: l.index,
+                        done,
+                        problem,
+                    }
+                }
+            }
+        }
+        PutBack::Done(done)
+    }
+
     /// Builds the unknown receipt for an ordered commit whose outcome could
     /// not be sealed (or whose receipt did not fit the table).
     fn unknown_unsealed(
@@ -1291,8 +1517,11 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             return self.refused(ctx, &plan.id(), Some(plan), Refusal::journal_unavailable());
         }
         for it in &mut input.items {
-            if it.outcome == ItemOutcome::Applied {
+            // A put-back the journal cannot back is no more known than the
+            // steps it undid.
+            if it.outcome == ItemOutcome::Applied || it.code == Some(Code::RolledBack) {
                 it.outcome = ItemOutcome::Unknown;
+                it.code = None;
             }
         }
         if !input
@@ -1371,7 +1600,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
 
     #[allow(clippy::result_large_err)] // as for `precheck`
     fn batch_for(
-        &self,
+        &mut self,
         ctx: &Ctx<'_>,
         plan: &PlanRecord,
         key: &str,

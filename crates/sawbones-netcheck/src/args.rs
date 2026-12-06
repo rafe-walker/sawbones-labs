@@ -44,48 +44,17 @@ pub enum ArgError {
     RateOutOfRange,
 }
 
-/// A kernel network interface name.
-///
-/// Rules: 1 to 15 bytes of `A-Z a-z 0-9 _ . -`, not `.` or `..`, and not
-/// starting with `-`. The kernel itself allows a leading dash; this type does
-/// not, so a name can never look like a flag
-/// (see `dev_valid_name` in the kernel's `net/core/dev.c`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Interface(String);
+pub use sawbones_devargs::Interface;
 
-impl Interface {
-    /// Longest name, in bytes (the kernel's `IFNAMSIZ` minus the NUL).
-    pub const MAX_BYTES: usize = 15;
-
-    /// Validates a name.
-    pub fn new(name: &str) -> Result<Self, ArgError> {
-        if name.is_empty() {
-            return Err(ArgError::InterfaceEmpty);
+impl From<sawbones_devargs::InterfaceError> for ArgError {
+    fn from(e: sawbones_devargs::InterfaceError) -> Self {
+        use sawbones_devargs::InterfaceError as E;
+        match e {
+            E::Empty => ArgError::InterfaceEmpty,
+            E::TooLong => ArgError::InterfaceTooLong,
+            E::BadCharacter => ArgError::InterfaceBadCharacter,
+            E::Reserved => ArgError::InterfaceReserved,
         }
-        if name.len() > Self::MAX_BYTES {
-            return Err(ArgError::InterfaceTooLong);
-        }
-        if !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-        {
-            return Err(ArgError::InterfaceBadCharacter);
-        }
-        if name == "." || name == ".." || name.starts_with('-') {
-            return Err(ArgError::InterfaceReserved);
-        }
-        Ok(Self(name.to_owned()))
-    }
-
-    /// The name.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for Interface {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
     }
 }
 
@@ -225,59 +194,6 @@ impl UdpMbit {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn real_interface_names_pass() {
-        for ok in [
-            "eth0",
-            "wlan1",
-            "enp1s0",
-            "end0",
-            "br-lan",
-            "a.b_c",
-            "x",
-            "123456789012345",
-        ] {
-            assert!(Interface::new(ok).is_ok(), "{ok}");
-        }
-    }
-
-    #[test]
-    fn interface_injection_attempts_are_refused() {
-        let cases: &[(&str, ArgError)] = &[
-            ("", ArgError::InterfaceEmpty),
-            ("1234567890123456", ArgError::InterfaceTooLong),
-            ("eth0 ", ArgError::InterfaceBadCharacter),
-            ("eth 0", ArgError::InterfaceBadCharacter),
-            ("eth0;reboot", ArgError::InterfaceBadCharacter),
-            ("eth0|id", ArgError::InterfaceBadCharacter),
-            ("$(id)", ArgError::InterfaceBadCharacter),
-            ("`id`", ArgError::InterfaceBadCharacter),
-            ("eth0\n", ArgError::InterfaceBadCharacter),
-            ("eth0\0", ArgError::InterfaceBadCharacter),
-            ("../eth0", ArgError::InterfaceBadCharacter),
-            ("a/b", ArgError::InterfaceBadCharacter),
-            ("eth:0", ArgError::InterfaceBadCharacter),
-            ("ethé", ArgError::InterfaceBadCharacter),
-            ("--help", ArgError::InterfaceReserved),
-            ("-S", ArgError::InterfaceReserved),
-            ("-", ArgError::InterfaceReserved),
-            (".", ArgError::InterfaceReserved),
-            ("..", ArgError::InterfaceReserved),
-        ];
-        for (text, want) in cases {
-            assert_eq!(Interface::new(text), Err(*want), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn interface_length_boundary_is_fifteen_bytes() {
-        assert!(Interface::new(&"a".repeat(15)).is_ok());
-        assert_eq!(
-            Interface::new(&"a".repeat(16)),
-            Err(ArgError::InterfaceTooLong)
-        );
-    }
 
     #[test]
     fn target_accepts_ipv4_and_hostnames() {

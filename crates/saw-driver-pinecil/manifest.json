@@ -1,0 +1,228 @@
+{
+ "schema": 1,
+ "driver": {
+  "name": "pinecil.v2",
+  "version": "0.1.0",
+  "protocol_min": {
+   "major": 1,
+   "minor": 0
+  },
+  "protocol_max": {
+   "major": 1,
+   "minor": 0
+  },
+  "license": "Apache-2.0",
+  "source_repository": "https://github.com/rafe-walker/sawbones-labs",
+  "source_commit": "see the release attestation"
+ },
+ "families": [
+  {
+   "model": "Pinecil V2 (IronOS 2.21 or later)",
+   "probe": "the build, serial and factory id characteristics answer; the iron reports no model, so the model is this driver's own label"
+  }
+ ],
+ "links": [
+  "command"
+ ],
+ "channels": [
+  {
+   "name": "tip",
+   "quantity": "temp",
+   "unit": "°C",
+   "min": "0",
+   "max": "700",
+   "resolution": "1 degree (whole degrees as the iron reports them)",
+   "accuracy": "the tip thermocouple's own reading; not independent of the iron"
+  },
+  {
+   "name": "setpoint",
+   "quantity": "temp",
+   "unit": "°C",
+   "min": "0",
+   "max": "700",
+   "resolution": "1 degree",
+   "accuracy": "to verify on the real iron"
+  },
+  {
+   "name": "handle",
+   "quantity": "temp",
+   "unit": "°C",
+   "min": "-40",
+   "max": "300",
+   "resolution": "0.1 degree",
+   "accuracy": "to verify on the real iron"
+  },
+  {
+   "name": "input",
+   "quantity": "volt_dc",
+   "unit": "V",
+   "min": "0",
+   "max": "60",
+   "resolution": "0.1 V",
+   "accuracy": "to verify on the real iron"
+  },
+  {
+   "name": "heater",
+   "quantity": "power",
+   "unit": "W",
+   "min": "0",
+   "max": "400",
+   "resolution": "0.1 W; the firmware's estimate from supply voltage and tip resistance, a smoothed average",
+   "accuracy": "to verify on the real iron"
+  },
+  {
+   "name": "tip_resistance",
+   "quantity": "res",
+   "unit": "Ω",
+   "min": "0",
+   "max": "1000",
+   "resolution": "0.1 ohm",
+   "accuracy": "to verify on the real iron"
+  },
+  {
+   "name": "power_level",
+   "quantity": "level",
+   "min": "0",
+   "max": "10000",
+   "resolution": "the firmware's raw power level",
+   "accuracy": "to verify on the real iron"
+  },
+  {
+   "name": "mode",
+   "quantity": "level",
+   "min": "0",
+   "max": "255",
+   "resolution": "the firmware's raw operating mode number",
+   "accuracy": "to verify on the real iron"
+  }
+ ],
+ "settings": [],
+ "writes": [],
+ "sysfs": [],
+ "commands": [
+  {
+   "name": "get_managed_objects",
+   "program": "busctl",
+   "argv": [
+    "--system",
+    "--json=short",
+    "--no-pager",
+    "--timeout={timeout}",
+    "call",
+    "org.bluez",
+    "/",
+    "org.freedesktop.DBus.ObjectManager",
+    "GetManagedObjects"
+   ],
+   "slots": [
+    {
+     "kind": "int",
+     "name": "timeout",
+     "min": 1,
+     "max": 10
+    }
+   ],
+   "fixed": [],
+   "effect": "query",
+   "max_stdout_bytes": 24576,
+   "deadline_ms": 12000
+  },
+  {
+   "name": "read_value",
+   "program": "busctl",
+   "argv": [
+    "--system",
+    "--json=short",
+    "--no-pager",
+    "--timeout={timeout}",
+    "call",
+    "org.bluez",
+    "{device}/service{svc}/char{chr}",
+    "org.bluez.GattCharacteristic1",
+    "ReadValue",
+    "a{{sv}}",
+    "0"
+   ],
+   "slots": [
+    {
+     "kind": "int",
+     "name": "timeout",
+     "min": 1,
+     "max": 10
+    },
+    {
+     "kind": "hex",
+     "name": "svc",
+     "digits": 4
+    },
+    {
+     "kind": "hex",
+     "name": "chr",
+     "digits": 4
+    }
+   ],
+   "fixed": [
+    "device"
+   ],
+   "effect": "query",
+   "max_stdout_bytes": 8192,
+   "deadline_ms": 12000
+  },
+  {
+   "name": "connect",
+   "program": "busctl",
+   "argv": [
+    "--system",
+    "--json=short",
+    "--no-pager",
+    "--timeout={timeout}",
+    "call",
+    "org.bluez",
+    "{device}",
+    "org.bluez.Device1",
+    "Connect"
+   ],
+   "slots": [
+    {
+     "kind": "int",
+     "name": "timeout",
+     "min": 1,
+     "max": 30
+    }
+   ],
+   "fixed": [
+    "device"
+   ],
+   "effect": "link",
+   "max_stdout_bytes": 1024,
+   "deadline_ms": 32000
+  }
+ ],
+ "failure_modes": [
+  {
+   "symptom": "no readings and the instrument is withheld as absent",
+   "cause": "BlueZ does not know the iron (it has not advertised since the adapter started), the iron is out of range or switched off, or the address in the configuration is wrong",
+   "check": "scan once by hand (bluetoothctl scan on, then off) and look for a Pinecil-XXXXXXX device; check the address and the adapter in the configuration"
+  },
+  {
+   "symptom": "every read fails as malformed or the iron is never identified",
+   "cause": "BlueZ's list of known devices is longer than the 24 KiB the daemon returns for a command, so the object list is cut",
+   "check": "remove devices BlueZ no longer needs (bluetoothctl remove) and reload"
+  },
+  {
+   "symptom": "reads are refused as not permitted or not paired",
+   "cause": "the iron is in a mode that wants pairing, or BlueZ lost its bond",
+   "check": "to verify on the real iron: IronOS documents no pairing for reads; check the Bluetooth setting on the iron"
+  },
+  {
+   "symptom": "the daemon refuses the driver's commands and withholds the iron",
+   "cause": "the driver asked for a command the safety table does not allow (anything that writes, sets, pairs, scans or disconnects)",
+   "check": "this driver only reads; a new driver version that asks for more is flagged as a widening when the configuration is signed"
+  },
+  {
+   "symptom": "the tip reading is the iron's own thermocouple",
+   "cause": "a lone iron has no second instrument to agree with, so its readings stay unverified",
+   "check": "cross-check with the K-type thermocouple on the meter when a joint is made"
+  }
+ ]
+}

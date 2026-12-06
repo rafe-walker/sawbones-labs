@@ -13,7 +13,7 @@ workspace = true
 [features]
 # The sim driver binary used by the tests. The daemon builds this crate with
 # default-features = false.
-default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests", "radar-tests"]
+default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests", "radar-tests", "tap-tests", "iron-tests", "brain-tests", "net-tests"]
 sim-driver = ["dep:sawbones-driver-sdk"]
 # Starting a driver as a plain child of the daemon's own user (no root
 # spawner, no separate user, no cgroup). For CI, tests and the sim only: the
@@ -37,6 +37,24 @@ sensors-tests = ["sim-driver", "dep:saw-driver-sysfs-sensors"]
 # driver code under this supervisor, subscribed, over a listen-only link, and
 # the daemon's host loop on top of it for the silent and noise withholding.
 radar-tests = ["sim-driver", "dep:saw-driver-ld2410"]
+
+# The same for the listen-only serial tap driver (#534 step 6): its tests run
+# the real driver code under this supervisor, behind the daemon's capturing
+# link, and check the capture file the daemon writes from the raw bytes.
+tap-tests = ["sim-driver", "dep:saw-driver-serial-tap"]
+
+# The same for the Pinecil V2 driver (#534 step 7): its tests run the real
+# driver code under this supervisor, over the daemon's `command` link with a
+# scripted `busctl`, and the daemon's host loop on top for the joint watch.
+iron-tests = ["sim-driver", "dep:saw-driver-pinecil"]
+
+# The same for the unit's health (#534 step 8): the real driver code under this
+# supervisor, over two tree-reading `sysfs` links laid out like /sys and /proc.
+brain-tests = ["sim-driver", "dep:saw-driver-brain"]
+
+# The same for the passive network check (#534 step 8): the real driver code
+# over a `sysfs` link and a `command` link with a scripted `ethtool`.
+net-tests = ["sim-driver", "dep:saw-driver-netcheck"]
 
 [[bin]]
 name = "saw-driver-launch"
@@ -65,6 +83,46 @@ required-features = ["sensors-tests"]
 name = "ld2410-under-test"
 path = "src/bin/ld2410-under-test.rs"
 required-features = ["radar-tests"]
+
+[[bin]]
+name = "serial-tap-under-test"
+path = "src/bin/serial-tap-under-test.rs"
+required-features = ["tap-tests"]
+
+[[bin]]
+name = "pinecil-under-test"
+path = "src/bin/pinecil-under-test.rs"
+required-features = ["iron-tests"]
+
+[[bin]]
+name = "brain-under-test"
+path = "src/bin/brain-under-test.rs"
+required-features = ["brain-tests"]
+
+[[bin]]
+name = "netcheck-under-test"
+path = "src/bin/netcheck-under-test.rs"
+required-features = ["net-tests"]
+
+[[test]]
+name = "brain"
+path = "tests/brain.rs"
+required-features = ["brain-tests"]
+
+[[test]]
+name = "netcheck"
+path = "tests/netcheck.rs"
+required-features = ["net-tests"]
+
+[[test]]
+name = "pinecil"
+path = "tests/pinecil.rs"
+required-features = ["iron-tests"]
+
+[[test]]
+name = "serial_tap"
+path = "tests/serial_tap.rs"
+required-features = ["tap-tests"]
 
 [[test]]
 name = "radar"
@@ -106,6 +164,10 @@ saw-driver-owon-xdm = { path = "../saw-driver-owon-xdm", optional = true }
 sawbones-xdm1241 = { path = "../sawbones-xdm1241", optional = true }
 saw-driver-sysfs-sensors = { path = "../saw-driver-sysfs-sensors", optional = true }
 saw-driver-ld2410 = { path = "../saw-driver-ld2410", optional = true }
+saw-driver-serial-tap = { path = "../saw-driver-serial-tap", optional = true }
+saw-driver-pinecil = { path = "../saw-driver-pinecil", optional = true }
+saw-driver-brain = { path = "../saw-driver-brain", optional = true }
+saw-driver-netcheck = { path = "../saw-driver-netcheck", optional = true }
 
 # Sealed executable copy and the stage-1 sandbox (Linux only); the same safe
 # crates the plugin host and the serial crates already use.
@@ -122,3 +184,4 @@ seccompiler = { version = "0.5", default-features = false }
 # plain child. They live here because cargo gives a test the binaries of its
 # own package only (the sim driver and the launcher).
 sawbones-mvp-host = { path = "../sawbones-mvp-host" }
+sawbones-capture = { path = "../sawbones-capture" }

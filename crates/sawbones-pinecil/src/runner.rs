@@ -42,6 +42,10 @@ pub enum BusMethod {
 pub struct BusCommand {
     method: BusMethod,
     args: Vec<String>,
+    /// The object path the call is about, for the two calls that have one.
+    target: Option<String>,
+    /// The `busctl --timeout`, in whole seconds.
+    timeout_secs: u64,
 }
 
 /// Whole seconds for `--timeout=`, rounded up, at least one.
@@ -75,6 +79,8 @@ impl BusCommand {
         Self {
             method: BusMethod::GetManagedObjects,
             args,
+            target: None,
+            timeout_secs: timeout_secs(timeout),
         }
     }
 
@@ -89,6 +95,8 @@ impl BusCommand {
         Self {
             method: BusMethod::ReadValue,
             args,
+            target: Some(characteristic_path.to_owned()),
+            timeout_secs: timeout_secs(timeout),
         }
     }
 
@@ -100,6 +108,8 @@ impl BusCommand {
         Self {
             method: BusMethod::Connect,
             args,
+            target: Some(device_path.to_owned()),
+            timeout_secs: timeout_secs(timeout),
         }
     }
 
@@ -111,6 +121,19 @@ impl BusCommand {
     /// The arguments, one per argv entry.
     pub fn args(&self) -> &[String] {
         &self.args
+    }
+
+    /// The object path a `ReadValue` or `Connect` is about: a characteristic
+    /// or a device. `None` for `GetManagedObjects`. A driver program that
+    /// asks its daemon to run the call gives the daemon the parts of this
+    /// path and never the path itself.
+    pub fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+
+    /// The call's `busctl --timeout`, in whole seconds, at least one.
+    pub fn timeout_secs(&self) -> u64 {
+        self.timeout_secs
     }
 }
 

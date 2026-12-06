@@ -625,7 +625,7 @@ pub enum Endpoint {
     /// The passive network checks on one interface.
     Net {
         /// The interface name.
-        interface: sawbones_netcheck::Interface,
+        interface: sawbones_devargs::Interface,
         /// Where link state is read (`/sys/class/net`).
         net_root: PathBuf,
     },
@@ -633,9 +633,9 @@ pub enum Endpoint {
     /// private: it is never shown by a tool or written to provenance.
     Bluetooth {
         /// The adapter, for example `hci0`.
-        adapter: sawbones_pinecil::AdapterName,
+        adapter: sawbones_devargs::AdapterName,
         /// The device address.
-        address: sawbones_pinecil::BluetoothAddress,
+        address: sawbones_devargs::BluetoothAddress,
     },
 }
 
@@ -1055,9 +1055,17 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         forbid(raw.temp_unit.is_some(), "temp_unit", id, kind)?;
     }
     // The meter, the hwmon and IIO sensors and the radar run as driver
-    // programs (#534, steps 2, 4 and 5); every other kind is built in the
-    // daemon.
-    if kind != Kind::Xdm1241 && kind != Kind::Ld2410 && !kind.is_sysfs() {
+    // programs (#534, steps 2, 4 and 5), and so do the serial taps (step 6)
+    // and the Pinecil (step 7), the unit's health and the passive network
+    // check (step 8); every other kind is built in the daemon.
+    if kind != Kind::Xdm1241
+        && kind != Kind::Ld2410
+        && kind != Kind::SerialTap
+        && kind != Kind::Pinecil
+        && kind != Kind::Brain
+        && kind != Kind::Netcheck
+        && !kind.is_sysfs()
+    {
         for (present, key) in [
             (raw.driver.is_some(), "driver"),
             (raw.driver_version.is_some(), "driver_version"),
@@ -1096,7 +1104,7 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
             .as_deref()
             .ok_or_else(|| invalid(format!("instrument {id}: kind netcheck needs 'interface'")))
             .and_then(|i| {
-                sawbones_netcheck::Interface::new(i).map_err(|_| {
+                sawbones_devargs::Interface::new(i).map_err(|_| {
                     invalid(format!(
                         "instrument {id}: 'interface' must be a kernel interface name such as eth0"
                     ))
@@ -1128,13 +1136,13 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
             .as_deref()
             .ok_or_else(|| invalid(format!("instrument {id}: kind pinecil needs 'address'")))
             .and_then(|a| {
-                sawbones_pinecil::BluetoothAddress::parse(a).map_err(|_| {
+                sawbones_devargs::BluetoothAddress::parse(a).map_err(|_| {
                     invalid(format!(
                         "instrument {id}: 'address' must be six hex octets separated by ':'"
                     ))
                 })
             })?;
-        let adapter = sawbones_pinecil::AdapterName::new(raw.adapter.as_deref().unwrap_or("hci0"))
+        let adapter = sawbones_devargs::AdapterName::new(raw.adapter.as_deref().unwrap_or("hci0"))
             .map_err(|_| invalid(format!("instrument {id}: 'adapter' must look like hci0")))?;
         return Ok(Endpoint::Bluetooth { adapter, address });
     }
@@ -1487,7 +1495,7 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
                 .filter(|_| {
                     l.len() <= MAX_LABEL_BYTES
                         && !l.contains("by-id")
-                        && sawbones_pinecil::BluetoothAddress::parse(l).is_err()
+                        && sawbones_devargs::BluetoothAddress::parse(l).is_err()
                 })
                 .ok_or_else(|| {
                     invalid(format!(
@@ -1931,20 +1939,149 @@ max_skew_ms = 2000
         assert!(message(&meter_with(&six.replace("/opt/x/exe", "exe"))).contains("driver_exe"));
     }
 
+    /// Every kind may name a driver now (#534, step 8), and a driver entry
+    /// does not loosen what an entry's other keys may be: a network check
+    /// still takes no serial port.
     #[test]
-    fn only_the_meter_the_sensors_and_the_radar_may_name_a_driver() {
+    fn a_driver_entry_does_not_loosen_the_other_keys_of_its_kind() {
         let text = format!(
-            "[[instrument]]\nid = \"b\"\nkind = \"brain\"\n{}",
+            "[[instrument]]\nid = \"n\"\nkind = \"netcheck\"\ninterface = \"eth0\"\nport = \"/dev/x\"\n{}",
             all_six()
         );
-        assert!(message(&text).contains("does not apply"));
-        for kind in ["pinecil", "serial_tap", "netcheck"] {
-            let text = format!(
-                "[[instrument]]\nid = \"b\"\nkind = \"{kind}\"\nport = \"/dev/x\"\n{}",
-                all_six()
-            );
-            assert!(message(&text).contains("does not apply"), "{kind}");
+        assert!(message(&text).contains("does not apply"), "netcheck");
+        let text = format!(
+            "[[instrument]]\nid = \"b\"\nkind = \"brain\"\nport = \"/dev/x\"\n{}",
+            all_six()
+        );
+        assert!(message(&text).contains("does not apply"), "brain");
+    }
+
+    /// #534 step 7: a Pinecil entry takes the six driver keys and keeps its
+    /// Bluetooth address, which is still never quoted.
+    #[test]
+    fn a_pinecil_may_name_a_driver_and_still_needs_its_address() {
+        let six = all_six().replace("owon.xdm", "pinecil.v2");
+        let text = format!(
+            "[[instrument]]\nid = \"iron\"\nkind = \"pinecil\"\naddress = \"00:00:5E:00:53:01\"\n{six}"
+        );
+        let c = parse(&text).unwrap();
+        let d = c.instruments[0].driver.clone().unwrap();
+        assert_eq!((d.name.as_str(), d.exe_sha256.as_str()), ("pinecil.v2", H1));
+        let text = format!("[[instrument]]\nid = \"iron\"\nkind = \"pinecil\"\n{six}");
+        let m = message(&text);
+        assert!(m.contains("address") && !m.contains("00:00:5E"), "{m}");
+    }
+
+    /// #534 step 7: the daemon links neither the Pinecil's reader nor its
+    /// Bluetooth decoder by default. The reader is an optional dependency
+    /// behind `in-process-iron`, which only the simulated bench's features
+    /// turn on, and what the daemon keeps (the validated address and the joint
+    /// detector) is in crates that hold no reader.
+    #[test]
+    fn regression_534_the_daemon_does_not_link_the_pinecil_reader_by_default() {
+        let manifest = include_str!("../Cargo.toml");
+        let table: toml::Table = manifest.parse().unwrap();
+        let dep = &table["dependencies"]["sawbones-pinecil"];
+        assert_eq!(dep["optional"].as_bool(), Some(true), "{dep:?}");
+        let default = table["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        let feature: Vec<&str> = table["features"]["in-process-iron"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(feature, ["dep:sawbones-pinecil"]);
+        // The protected CI workflows build the daemon with only
+        // `in-process-meter`, so it has to imply the iron's reader.
+        let meter = table["features"]["in-process-meter"].as_array().unwrap();
+        assert!(meter.iter().any(|v| v.as_str() == Some("in-process-iron")));
+        for name in ["sawbones-devargs", "sawbones-joint"] {
+            let dep = &table["dependencies"][name];
+            assert!(dep.get("optional").is_none(), "{name}");
         }
+    }
+
+    /// #534 step 8: a brain and a network check take the six driver keys and
+    /// keep what they had (the roots, the interface).
+    #[test]
+    fn a_brain_and_a_netcheck_may_name_a_driver_and_keep_their_settings() {
+        let six = all_six().replace("owon.xdm", "brain.health");
+        let text = format!(
+            "[[instrument]]\nid = \"b\"\nkind = \"brain\"\nsys_root = \"/sys\"\nproc_root = \"/proc\"\n{six}"
+        );
+        let c = parse(&text).unwrap();
+        assert_eq!(
+            c.instruments[0].driver.clone().unwrap().name,
+            "brain.health"
+        );
+        let six = all_six().replace("owon.xdm", "netcheck.passive");
+        let text =
+            format!("[[instrument]]\nid = \"n\"\nkind = \"netcheck\"\ninterface = \"eth0\"\n{six}");
+        let c = parse(&text).unwrap();
+        assert_eq!(
+            c.instruments[0].driver.clone().unwrap().name,
+            "netcheck.passive"
+        );
+        let text = format!("[[instrument]]\nid = \"n\"\nkind = \"netcheck\"\n{six}");
+        assert!(message(&text).contains("needs 'interface'"));
+        let text = format!(
+            "[[instrument]]\nid = \"n\"\nkind = \"netcheck\"\ninterface = \"eth0;reboot\"\n{six}"
+        );
+        assert!(message(&text).contains("kernel interface name"));
+    }
+
+    /// #534 step 8: the daemon links neither the brain's reader nor the
+    /// network check's by default. Both are optional dependencies behind
+    /// `in-process-brain` and `in-process-netcheck`, which only the simulated
+    /// bench's features turn on, and the protected CI workflows' one feature
+    /// (`in-process-meter`) implies them. What the daemon keeps (the USB
+    /// inventory, the validated interface name) is in crates that hold no
+    /// reader.
+    #[test]
+    fn regression_534_the_daemon_does_not_link_the_brain_or_netcheck_readers_by_default() {
+        let manifest = include_str!("../Cargo.toml");
+        let table: toml::Table = manifest.parse().unwrap();
+        for (dep, feature) in [
+            ("sawbones-brain", "in-process-brain"),
+            ("sawbones-netcheck", "in-process-netcheck"),
+        ] {
+            let d = &table["dependencies"][dep];
+            assert_eq!(d["optional"].as_bool(), Some(true), "{dep}: {d:?}");
+            let list: Vec<&str> = table["features"][feature]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert_eq!(list, [format!("dep:{dep}")], "{feature}");
+            let meter = table["features"]["in-process-meter"].as_array().unwrap();
+            assert!(
+                meter.iter().any(|v| v.as_str() == Some(feature)),
+                "{feature}"
+            );
+        }
+        let default = table["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        for name in ["sawbones-usb", "sawbones-devargs"] {
+            let d = &table["dependencies"][name];
+            assert!(d.get("optional").is_none(), "{name}");
+        }
+    }
+
+    /// The daemon's list of the network check's channels is the reader
+    /// crate's and the driver manifest's.
+    #[cfg(feature = "in-process-netcheck")]
+    #[test]
+    fn the_daemons_network_channel_list_is_the_readers() {
+        assert_eq!(
+            crate::readers::NET_CHANNELS,
+            sawbones_netcheck::minted::NET_CHANNELS
+        );
+        assert_eq!(
+            crate::readers::NET_DROPPED_CHANNEL,
+            sawbones_netcheck::minted::NET_DROPPED_CHANNEL
+        );
     }
 
     /// #534 step 5: a radar entry takes the six driver keys, keeps its port
@@ -2036,7 +2173,11 @@ max_skew_ms = 2000
             [
                 "dep:sawbones-xdm1241",
                 "in-process-sensors",
-                "in-process-radar"
+                "in-process-radar",
+                "in-process-taps",
+                "in-process-iron",
+                "in-process-brain",
+                "in-process-netcheck"
             ]
         );
     }
@@ -2068,6 +2209,53 @@ max_skew_ms = 2000
                 .any(|v| v.as_str() == Some("in-process-radar"));
             assert_eq!(reaches, name == "in-process-meter", "{name}");
         }
+    }
+
+    /// #534 step 6: nor does it link the tap decoder. `sawbones-serial-tap`
+    /// is an optional dependency behind `in-process-taps`, and nothing but
+    /// the simulated bench's feature turns that on. (The daemon still links
+    /// `sawbones-capture`, which writes the capture file and decodes
+    /// nothing.)
+    #[test]
+    fn regression_534_the_daemon_does_not_link_the_tap_decoder_by_default() {
+        let manifest = include_str!("../Cargo.toml");
+        let table: toml::Table = manifest.parse().unwrap();
+        let dep = &table["dependencies"]["sawbones-serial-tap"];
+        assert_eq!(dep["optional"].as_bool(), Some(true), "{dep:?}");
+        let default = table["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        let feature: Vec<&str> = table["features"]["in-process-taps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(feature, ["dep:sawbones-serial-tap"]);
+        for (name, value) in table["features"].as_table().unwrap() {
+            let reaches = value
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some("in-process-taps"));
+            assert_eq!(reaches, name == "in-process-meter", "{name}");
+        }
+        assert!(table["dependencies"].get("sawbones-capture").is_some());
+    }
+
+    /// #534 step 6: a serial tap entry takes the six driver keys and keeps
+    /// its port, its line settings and its capture keys.
+    #[test]
+    fn a_serial_tap_may_name_a_driver_and_still_needs_its_port() {
+        let six = all_six().replace("owon.xdm", "serial.tap");
+        let text =
+            format!("[[instrument]]\nid = \"t\"\nkind = \"serial_tap\"\nport = \"/dev/x\"\nmark_set = \"2026-12-08\"\n{six}");
+        let c = parse(&text).unwrap();
+        let d = c.instruments[0].driver.clone().unwrap();
+        assert_eq!((d.name.as_str(), d.exe_sha256.as_str()), ("serial.tap", H1));
+        let text = format!(
+            "[[instrument]]\nid = \"t\"\nkind = \"serial_tap\"\nmark_set = \"2026-12-08\"\n{six}"
+        );
+        assert!(message(&text).contains("port"));
     }
 
     /// #534 step 4: nor does it link the POWER-Z reader or the header

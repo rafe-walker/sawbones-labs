@@ -16,7 +16,7 @@
 //! | `solar_tap` | `HostTap` | a listen-only link replaying synthetic Modbus RTU frames, one with a bad checksum |
 //! | `lan` | `NetCheck` | a fake `/sys/class/net/eth0` and a runner that answers `ethtool -S` only |
 //! | `brain` | `BrainHealth` | a thermal zone, a kernel release and a board model |
-//! | `iron` | `Pinecil` | [`SimIron`]: a scripted Bluetooth source that makes one joint every ten polls |
+//! | `iron` | `Pinecil` | `SimIron`: a scripted Bluetooth source that makes one joint every ten polls |
 //!
 //! Pairs: `vbus` (meter against power meter: agree), `unit_temp` (SHT45
 //! against DS18B20: agree) and `dht_temp` (SHT45 against DHT22: disagree).
@@ -26,13 +26,16 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(feature = "in-process-iron")]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(feature = "in-process-meter")]
 use sawbones_instrument::Link;
 use sawbones_instrument::{Clock, InstrumentError, ListenLink, ManualClock};
+#[cfg(feature = "in-process-iron")]
 use sawbones_pinecil::{
     GattSource, Uuid128, CHAR_BUILD, CHAR_BULK_LIVE_DATA, CHAR_DEVICE_ID, CHAR_DEVICE_SERIAL,
 };
@@ -43,7 +46,10 @@ use sawbones_xdm1241::{SimControl, SimMeter};
 use crate::config::{self, Config, InstrumentConfig, Kind};
 use crate::host::{Host, Opener};
 use crate::readers;
-use crate::sim_links::{SimNetRunner, SimSolarLink};
+#[cfg(feature = "in-process-netcheck")]
+use crate::sim_links::SimNetRunner;
+#[cfg(feature = "in-process-taps")]
+use crate::sim_links::SimSolarLink;
 
 /// When simulated time starts: 2026-12-08T00:00:00Z.
 pub const SIM_START: UtcNanos = UtcNanos::from_unix_nanos(1_796_688_000_000_000_000);
@@ -114,6 +120,7 @@ impl ListenLink for RepeatingFrames {
 
 /// One step of the simulated iron's cycle: tip and setpoint in degrees C,
 /// estimated power in tenths of a watt.
+#[cfg(feature = "in-process-iron")]
 const IRON_CYCLE: [(u32, u32, u32); 10] = [
     (350, 350, 50),
     (350, 350, 50),
@@ -130,11 +137,13 @@ const IRON_CYCLE: [(u32, u32, u32); 10] = [
 /// A simulated Pinecil V2 over Bluetooth: synthetic build, serial and
 /// factory id, and a bulk payload that steps through a ten-step cycle, one
 /// joint (a power surge with a tip dip and a recovery) every ten reads.
+#[cfg(feature = "in-process-iron")]
 #[derive(Debug, Clone)]
 pub struct SimIron {
     step: Arc<AtomicU64>,
 }
 
+#[cfg(feature = "in-process-iron")]
 impl SimIron {
     /// The bulk payload for cycle step `n`.
     #[must_use]
@@ -148,6 +157,7 @@ impl SimIron {
     }
 }
 
+#[cfg(feature = "in-process-iron")]
 impl GattSource for SimIron {
     fn read(&mut self, characteristic: Uuid128) -> Result<Vec<u8>, InstrumentError> {
         Ok(if characteristic == CHAR_BUILD {
@@ -172,6 +182,7 @@ pub struct SimWorld {
     #[cfg(feature = "in-process-meter")]
     meter: SimMeter,
     unplugged: Arc<AtomicBool>,
+    #[cfg(feature = "in-process-iron")]
     iron_step: Arc<AtomicU64>,
     clock: ManualClock,
 }
@@ -331,6 +342,7 @@ impl SimWorld {
             #[cfg(feature = "in-process-meter")]
             meter,
             unplugged: Arc::new(AtomicBool::new(false)),
+            #[cfg(feature = "in-process-iron")]
             iron_step: Arc::new(AtomicU64::new(0)),
             clock: ManualClock::new(SIM_START),
         };
@@ -556,6 +568,13 @@ max_skew_ms = 2000
                     )
                 })
             }
+            #[cfg(not(feature = "in-process-taps"))]
+            Kind::SerialTap => Box::new(|| {
+                Err(InstrumentError::Unsupported(
+                    "the simulated serial tap needs the in-process-taps feature",
+                ))
+            }),
+            #[cfg(feature = "in-process-taps")]
             Kind::SerialTap => {
                 let config = config.clone();
                 let state = self.state_dir();
@@ -569,6 +588,13 @@ max_skew_ms = 2000
                     readers::serial_tap(&config, &endpoint, SimSolarLink::new(), file, &clock)
                 })
             }
+            #[cfg(not(feature = "in-process-netcheck"))]
+            Kind::Netcheck => Box::new(|| {
+                Err(InstrumentError::Unsupported(
+                    "the simulated network check needs the in-process-netcheck feature",
+                ))
+            }),
+            #[cfg(feature = "in-process-netcheck")]
             Kind::Netcheck => {
                 let config = config.clone();
                 Box::new(move || match &config.endpoint {
@@ -579,6 +605,13 @@ max_skew_ms = 2000
                     _ => Err(InstrumentError::Unsupported("not a network endpoint")),
                 })
             }
+            #[cfg(not(feature = "in-process-iron"))]
+            Kind::Pinecil => Box::new(|| {
+                Err(InstrumentError::Unsupported(
+                    "the simulated iron needs the in-process-iron feature",
+                ))
+            }),
+            #[cfg(feature = "in-process-iron")]
             Kind::Pinecil => {
                 let config = config.clone();
                 let step = Arc::clone(&self.iron_step);

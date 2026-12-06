@@ -1,0 +1,16 @@
+[package]
+name = "sawbones-usb"
+description = "PROVISIONAL read-only inventory of the USB devices the kernel has enumerated, from /sys/bus/usb/devices, with a sourced VID:PID table that returns candidates, never a verdict. Split out of sawbones-brain (#534, step 8) so the daemon's usb tool does not link the brain's health reader."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sawbones-instrument = { path = "../sawbones-instrument" }
+sawbones-reading = { path = "../sawbones-reading" }
+serde.workspace = true

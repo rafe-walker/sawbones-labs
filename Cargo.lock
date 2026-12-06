@@ -1319,12 +1319,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "saw-driver-brain"
+version = "0.0.0"
+dependencies = [
+ "sawbones-brain",
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-reading",
+]
+
+[[package]]
 name = "saw-driver-ld2410"
 version = "0.0.0"
 dependencies = [
  "sawbones-driver-sdk",
  "sawbones-instrument",
  "sawbones-ld2410",
+ "sawbones-reading",
+]
+
+[[package]]
+name = "saw-driver-netcheck"
+version = "0.0.0"
+dependencies = [
+ "sawbones-devargs",
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-netcheck",
  "sawbones-reading",
 ]
 
@@ -1336,6 +1357,27 @@ dependencies = [
  "sawbones-instrument",
  "sawbones-reading",
  "sawbones-xdm1241",
+]
+
+[[package]]
+name = "saw-driver-pinecil"
+version = "0.0.0"
+dependencies = [
+ "sawbones-devargs",
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-pinecil",
+ "sawbones-reading",
+]
+
+[[package]]
+name = "saw-driver-serial-tap"
+version = "0.0.0"
+dependencies = [
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-reading",
+ "sawbones-serial-tap",
 ]
 
 [[package]]
@@ -1371,6 +1413,7 @@ version = "0.0.0"
 dependencies = [
  "sawbones-instrument",
  "sawbones-reading",
+ "sawbones-usb",
  "serde",
  "serde_json",
 ]
@@ -1388,14 +1431,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "sawbones-capture"
+version = "0.0.0"
+dependencies = [
+ "sawbones-reading",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "sawbones-devargs"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "sawbones-driver-host"
 version = "0.0.0"
 dependencies = [
  "libc",
  "rustix",
+ "saw-driver-brain",
  "saw-driver-ld2410",
+ "saw-driver-netcheck",
  "saw-driver-owon-xdm",
+ "saw-driver-pinecil",
+ "saw-driver-serial-tap",
  "saw-driver-sysfs-sensors",
+ "sawbones-capture",
  "sawbones-driver-protocol",
  "sawbones-driver-sdk",
  "sawbones-instrument",
@@ -1485,6 +1550,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sawbones-joint"
+version = "0.0.0"
+dependencies = [
+ "sawbones-reading",
+ "thiserror",
+]
+
+[[package]]
 name = "sawbones-ld2410"
 version = "0.0.0"
 dependencies = [
@@ -1533,12 +1606,16 @@ dependencies = [
 name = "sawbones-mvp-host"
 version = "0.0.0"
 dependencies = [
+ "mws-engine",
  "rustix",
  "sawbones-brain",
+ "sawbones-capture",
+ "sawbones-devargs",
  "sawbones-driver-host",
  "sawbones-driver-protocol",
  "sawbones-export",
  "sawbones-instrument",
+ "sawbones-joint",
  "sawbones-ld2410",
  "sawbones-mcp",
  "sawbones-mvp-host",
@@ -1551,6 +1628,7 @@ dependencies = [
  "sawbones-serial-tap",
  "sawbones-supervisor",
  "sawbones-sysfs-sensors",
+ "sawbones-usb",
  "sawbones-xdm1241",
  "serde",
  "serde_json",
@@ -1563,6 +1641,7 @@ dependencies = [
 name = "sawbones-netcheck"
 version = "0.0.0"
 dependencies = [
+ "sawbones-devargs",
  "sawbones-instrument",
  "sawbones-reading",
  "serde",
@@ -1585,7 +1664,9 @@ dependencies = [
 name = "sawbones-pinecil"
 version = "0.0.0"
 dependencies = [
+ "sawbones-devargs",
  "sawbones-instrument",
+ "sawbones-joint",
  "sawbones-reading",
  "serde_json",
  "thiserror",
@@ -1704,6 +1785,7 @@ dependencies = [
 name = "sawbones-serial-tap"
 version = "0.0.0"
 dependencies = [
+ "sawbones-capture",
  "sawbones-instrument",
  "sawbones-modbus-encode",
  "sawbones-reading",
@@ -1770,6 +1852,15 @@ dependencies = [
  "rp235x-pac",
  "sawbones-interlock",
  "sawbones-trust-root",
+]
+
+[[package]]
+name = "sawbones-usb"
+version = "0.0.0"
+dependencies = [
+ "sawbones-instrument",
+ "sawbones-reading",
+ "serde",
 ]
 
 [[package]]

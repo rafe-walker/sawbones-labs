@@ -28,6 +28,8 @@ struct Store {
 struct Toy {
     st: Rc<RefCell<Store>>,
     prepares: Rc<Cell<usize>>,
+    /// When set, `recheck` refuses every `item.update` (a rule with no read).
+    recheck_refuses: Rc<Cell<bool>>,
 }
 
 fn ver(v: u64) -> Version {
@@ -71,6 +73,7 @@ impl Toy {
         Self {
             st: Rc::new(RefCell::new(st)),
             prepares: Rc::new(Cell::new(0)),
+            recheck_refuses: Rc::new(Cell::new(false)),
         }
     }
 
@@ -201,6 +204,19 @@ impl Domain for Toy {
         }
     }
 
+    fn recheck(&self, _ctx: &Ctx<'_>, planned: &PlannedStep) -> Result<(), Problem> {
+        if self.recheck_refuses.get() && planned.step.kind == "item.update" {
+            return Err(Problem {
+                step: None,
+                at: String::new(),
+                code: "rule_changed".into(),
+                message: "a rule changed".into(),
+                fix: "plan again".into(),
+            });
+        }
+        Ok(())
+    }
+
     fn only_tightens(&self, step: &Step) -> bool {
         step.kind == "item.cancel"
     }
@@ -271,6 +287,27 @@ impl Domain for Toy {
                 })
             }
         }
+    }
+
+    fn inverse(
+        &self,
+        step: &Step,
+        before: Option<&Value>,
+        after: Option<&Version>,
+    ) -> Option<Step> {
+        if step.kind != "item.update" {
+            return None;
+        }
+        let title = before?.get("title")?.clone();
+        Some(Step {
+            kind: "item.update".into(),
+            target: step.target.clone(),
+            args: json!({ "title": title }).as_object().cloned()?,
+            if_version: after.cloned(),
+            bind: None,
+            fences: BTreeMap::new(),
+            for_each: None,
+        })
     }
 
     fn prepare(
@@ -649,11 +686,135 @@ fn ordered_stop_is_partial_and_all_or_nothing_is_unknown() {
     assert_eq!(m["outcome"], "partial", "{m}");
     assert_eq!(m["items"][2]["outcome"], "not_attempted");
     assert_eq!(toy.title("T-1"), "ok");
+    // The first step is a create, which the toy has no inverse for, so the
+    // failure after it is still unknown (an update first would now roll back).
     let (mut e, _) = ordered();
-    let plan = e.plan(&c(&p, 0), steps(), Guarantee::AllOrNothing).unwrap();
+    let mut unput = steps();
+    unput[0] = step("item.create", None, json!({"title": "kept"}), None);
+    let plan = e.plan(&c(&p, 0), unput, Guarantee::AllOrNothing).unwrap();
     let m = mws(&e.commit(&c(&p, 1), &plan.id(), "key-stop-2"));
     assert_eq!(m["outcome"], "unknown", "{m}");
     assert_eq!(e.journal().unsettled().unwrap().len(), 0);
+}
+
+fn fail_second() -> Vec<Step> {
+    vec![
+        step("item.update", Some("T-1"), json!({"title": "one"}), None),
+        step("item.update", Some("T-2"), json!({"title": "two"}), None),
+        step(
+            "item.update",
+            Some("T-2"),
+            json!({"title": "FAIL_APPLY"}),
+            None,
+        ),
+        step("item.create", None, json!({"title": "never"}), None),
+    ]
+}
+
+#[test]
+fn putback_all_or_nothing_rolls_back_landed_steps() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), fail_second(), Guarantee::AllOrNothing)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-pb-1");
+    let m = mws(&r);
+    assert_eq!(m["outcome"], "not_applied", "{m}");
+    assert_eq!(m["items"][0]["outcome"], "not_applied");
+    assert_eq!(m["items"][0]["code"], "rolled_back");
+    assert_eq!(m["items"][1]["code"], "rolled_back");
+    assert_eq!(m["items"][2]["outcome"], "not_applied");
+    assert!(m["items"][2].get("code").is_none_or(Value::is_null));
+    assert_eq!(m["items"][3]["outcome"], "not_attempted");
+    assert_eq!(m["changed"], json!([]));
+    // The failed step's refusal is kept, with the put-back beside it.
+    let refusal = &r.to_json()["engine"]["refusal"];
+    assert_eq!(refusal["step"], 2, "{refusal}");
+    assert_eq!(refusal["put_back"]["result"], "rolled_back");
+    assert_eq!(refusal["put_back"]["steps"], json!([1, 0]));
+    assert_eq!(toy.title("T-1"), "item T-1");
+    assert_eq!(toy.title("T-2"), "item T-2");
+    assert_eq!(e.journal().unsettled().unwrap().len(), 0);
+    // The key stays bound: the same request replays, another is refused.
+    let again = e.commit(&c(&p, 2), &plan.id(), "key-pb-1");
+    assert_eq!(mws(&again)["replayed"], true);
+    assert_eq!(mws(&again)["outcome"], "not_applied");
+    assert_eq!(mws(&again)["items"][1]["code"], "rolled_back");
+}
+
+#[test]
+fn putback_missing_inverse_is_unknown_and_names_the_step() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let steps = vec![
+        step("item.update", Some("T-1"), json!({"title": "one"}), None),
+        step("item.create", None, json!({"title": "made"}), None),
+        step(
+            "item.update",
+            Some("T-2"),
+            json!({"title": "FAIL_APPLY"}),
+            None,
+        ),
+    ];
+    let plan = e.plan(&c(&p, 0), steps, Guarantee::AllOrNothing).unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-pb-2");
+    let m = mws(&r);
+    assert_eq!(m["outcome"], "unknown", "{m}");
+    assert_eq!(m["items"][0]["outcome"], "unknown");
+    assert_eq!(m["items"][1]["outcome"], "unknown");
+    let pb = &r.to_json()["engine"]["refusal"]["put_back"];
+    assert_eq!(pb["step"], 1);
+    assert_eq!(pb["reason"], "no_inverse");
+    // Nothing was put back, since one landed step could not be.
+    assert_eq!(toy.title("T-1"), "one");
+}
+
+#[test]
+fn putback_failing_inverse_is_unknown_and_names_the_step() {
+    let (mut e, toy) = ordered();
+    // Putting T-1 back means writing this title, which the toy refuses.
+    toy.st.borrow_mut().items.get_mut("T-1").unwrap().title = "FAIL_APPLY".into();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), fail_second(), Guarantee::AllOrNothing)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-pb-3");
+    let m = mws(&r);
+    assert_eq!(m["outcome"], "unknown", "{m}");
+    // T-2 was put back; T-1's inverse failed, so it is the unknown one.
+    assert_eq!(m["items"][1]["code"], "rolled_back");
+    assert_eq!(m["items"][0]["outcome"], "unknown");
+    let pb = &r.to_json()["engine"]["refusal"]["put_back"];
+    assert_eq!(pb["step"], 0);
+    assert_eq!(pb["reason"], "inverse_failed");
+    assert_eq!(pb["code"], "store_full");
+    assert_eq!(toy.title("T-2"), "item T-2");
+    assert_eq!(toy.title("T-1"), "one");
+    let again = mws(&e.commit(&c(&p, 2), &plan.id(), "key-pb-3"));
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["outcome"], "unknown");
+}
+
+#[test]
+fn putback_ordered_stop_and_first_step_failure_are_unchanged() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), fail_second(), Guarantee::OrderedStop)
+        .unwrap();
+    let m = mws(&e.commit(&c(&p, 1), &plan.id(), "key-pb-4"));
+    assert_eq!(m["outcome"], "partial", "{m}");
+    assert_eq!(toy.title("T-1"), "one");
+    let one = vec![step(
+        "item.update",
+        Some("T-2"),
+        json!({"title": "FAIL_APPLY"}),
+        None,
+    )];
+    let plan = e.plan(&c(&p, 2), one, Guarantee::AllOrNothing).unwrap();
+    let m = mws(&e.commit(&c(&p, 3), &plan.id(), "key-pb-5"));
+    assert_eq!(m["outcome"], "not_applied");
 }
 
 #[test]
@@ -832,4 +993,306 @@ fn atomic_tightening_step_mints_a_version_and_skips_the_hold() {
     // the version before it is refused.
     let r = e.commit(&c(&me, 3), &later.id(), "key-tight-2");
     assert_eq!(refusal_code(&r), "version_conflict");
+}
+
+// ---------------------------------------------------------------- EC-3
+
+fn one_create(title: &str) -> Vec<Step> {
+    vec![step("item.create", None, json!({"title": title}), None)]
+}
+
+#[test]
+fn regression_ec3_key_is_checked_before_the_plan_id() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::OrderedStop)
+        .unwrap();
+    let first = e.commit(&c(&p, 1), &plan.id(), "key-ec3-0001");
+    assert_eq!(mws(&first)["outcome"], "applied");
+    let items = toy.st.borrow().items.len();
+
+    // The plan is consumed: the same key and the same plan id replay.
+    let r = e.commit(&c(&p, 2), &plan.id(), "key-ec3-0001");
+    assert_eq!(mws(&r)["replayed"], true);
+    assert_eq!(mws(&r)["handles"], mws(&first)["handles"]);
+    // An id that never existed replays too.
+    let r = e.commit(&c(&p, 3), "pl-987654", "key-ec3-0001");
+    assert_eq!(mws(&r)["replayed"], true);
+    assert_eq!(mws(&r)["outcome"], "applied");
+    // So does an id that is not a plan id at all.
+    let r = e.commit(&c(&p, 3), "garbage", "key-ec3-0001");
+    assert_eq!(mws(&r)["replayed"], true);
+
+    // Long after the plan would have lapsed.
+    let ttl = e.config().plan_ttl_ms;
+    let r = e.commit(&c(&p, ttl * 10), &plan.id(), "key-ec3-0001");
+    assert_eq!(mws(&r)["replayed"], true);
+
+    // A lapsed plan under its own key still replays; a fresh key does not.
+    let other = e
+        .plan(&c(&p, 10), one_create("y"), Guarantee::OrderedStop)
+        .unwrap();
+    assert_eq!(
+        mws(&e.commit(&c(&p, 11), &other.id(), "key-ec3-0002"))["outcome"],
+        "applied"
+    );
+    let _ = e
+        .plan(&c(&p, ttl + 100), one_create("z"), Guarantee::OrderedStop)
+        .unwrap();
+    let r = e.commit(&c(&p, ttl + 101), &other.id(), "key-ec3-0002");
+    assert_eq!(mws(&r)["replayed"], true);
+    let r = e.commit(&c(&p, ttl + 101), "pl-987654", "key-ec3-0003");
+    assert_eq!(refusal_code(&r), "no_such_plan");
+    // Nothing was applied again.
+    assert_eq!(toy.st.borrow().items.len(), items + 1);
+}
+
+#[test]
+fn regression_ec3_replay_with_a_dead_plan_id_in_atomic_mode() {
+    let (mut e, _) = atomic();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::AllOrNothing)
+        .unwrap();
+    let first = e.commit(&c(&p, 1), &plan.id(), "key-ec3-0010");
+    assert_eq!(mws(&first)["outcome"], "applied", "{first:?}");
+    let r = e.commit(&c(&p, 2), "pl-987654", "key-ec3-0010");
+    assert_eq!(mws(&r)["replayed"], true);
+    assert_eq!(mws(&r)["handles"], mws(&first)["handles"]);
+}
+
+// ---------------------------------------------------------------- EC-1
+
+struct MetaHook(Option<Value>);
+
+impl HostHook for MetaHook {
+    fn intent_meta(&mut self, ctx: &Ctx<'_>, plan: &PlanRecord) -> Option<Value> {
+        self.0
+            .clone()
+            .map(|m| json!({"host": m, "agent": ctx.principal.agent, "plan": plan.id()}))
+    }
+}
+
+fn first_intent(e: &Engine<Toy, MemoryJournal, MemoryHolds>) -> Intent {
+    match e.journal().records(1, 10).unwrap().remove(0) {
+        Record::Intent(_, i) | Record::Atomic(_, i, _, _) => i,
+        other => panic!("not an intent: {other:?}"),
+    }
+}
+
+#[test]
+fn intent_meta_defaults_to_none_and_comes_from_the_hook() {
+    let p = who("a", "s1");
+    let (mut e, _) = ordered();
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::OrderedStop)
+        .unwrap();
+    e.commit(&c(&p, 1), &plan.id(), "key-meta-0001");
+    assert_eq!(first_intent(&e).meta, None);
+
+    for atomic_mode in [false, true] {
+        let (e, _) = if atomic_mode { atomic() } else { ordered() };
+        let mut e = e.with_hook(MetaHook(Some(json!({"latch": 3}))));
+        let g = if atomic_mode {
+            Guarantee::AllOrNothing
+        } else {
+            Guarantee::OrderedStop
+        };
+        let plan = e.plan(&c(&p, 0), one_create("x"), g).unwrap();
+        let r = e.commit(&c(&p, 1), &plan.id(), "key-meta-0002");
+        assert_eq!(mws(&r)["outcome"], "applied");
+        let meta = first_intent(&e).meta.expect("meta journaled");
+        assert_eq!(meta["host"], json!({"latch": 3}));
+        assert_eq!(meta["agent"], "a");
+        assert_eq!(meta["plan"], plan.id());
+        // A replay returns the stored receipt and asks the hook for nothing.
+        let again = e.commit(&c(&p, 2), &plan.id(), "key-meta-0002");
+        assert_eq!(mws(&again)["replayed"], true);
+    }
+}
+
+// ---------------------------------------------------------------- EC-4
+
+#[cfg(unix)]
+#[test]
+fn ordered_receipt_carries_the_file_journals_chain_hash() {
+    use crate::file_journal::FileJournal;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = std::env::temp_dir().join(format!("mws-engine-ec4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let me = std::fs::metadata(&dir).unwrap().uid();
+    let cfg = EngineConfig::default();
+    let holds = MemoryHolds::from_config(&cfg);
+    let journal = FileJournal::open(&dir, me).unwrap();
+    let mut e = Engine::new(cfg, Toy::new(), journal, holds)
+        .unwrap()
+        .with_hook(MetaHook(Some(json!({"k": 1}))));
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::OrderedStop)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-ec4-0001");
+    let j = &r.to_json()["mws"]["journal"];
+    assert_eq!(j["entry"], "jr-1");
+    let chain = hex(&e.journal().entry_hash(1).unwrap());
+    assert_eq!(j["sha256"], chain.as_str());
+    // The chain hash is what the journal line starts with on disk.
+    let text = std::fs::read_to_string(
+        dir.join(crate::file_journal::JOURNAL_DIR)
+            .join(crate::file_journal::JOURNAL_FILE),
+    )
+    .unwrap();
+    assert!(text.starts_with(&chain), "{text}");
+    // Replayed, the receipt still says the same.
+    let again = e.commit(&c(&p, 2), "pl-987654", "key-ec4-0001");
+    assert_eq!(again.to_json()["mws"]["journal"]["sha256"], chain.as_str());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_journal_without_a_chain_hash_keeps_the_intent_hash() {
+    let (mut e, _) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::OrderedStop)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-ec4-0002");
+    let want = sha_hex(&serde_json::to_vec(&first_intent(&e)).unwrap());
+    assert_eq!(r.to_json()["mws"]["journal"]["sha256"], want.as_str());
+}
+
+// ------------------------------------------------------------ recheck hook
+
+#[test]
+fn recheck_refuses_at_commit_with_no_read_and_uses_the_plan_up() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let upd = step("item.update", Some("T-1"), json!({"title": "new"}), None);
+    let plan = e
+        .plan(&c(&p, 0), vec![upd], Guarantee::AllOrNothing)
+        .unwrap();
+    // Nothing the plan read changed; only a rule with no version did.
+    toy.recheck_refuses.set(true);
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-recheck-01");
+    assert_eq!(mws(&r)["outcome"], "not_applied", "{r:?}");
+    let d = &r.to_json()["engine"]["refusal"];
+    assert_eq!(d["code"], "rule_changed");
+    assert_eq!(d["step"], 0);
+    assert!(d["fix"].as_str().unwrap().contains("the plan is used up"));
+    assert_eq!(toy.title("T-1"), "item T-1");
+    assert!(e.journal().records(1, 10).unwrap().is_empty());
+    assert!(e.session_query(&p, "key-recheck-01").is_none());
+    // Used up: the same plan id is gone, and the key is free for a new plan.
+    toy.recheck_refuses.set(false);
+    let again = e.commit(&c(&p, 2), &plan.id(), "key-recheck-01");
+    assert_eq!(refusal_code(&again), "no_such_plan");
+}
+
+#[test]
+fn the_default_recheck_judges_nothing() {
+    let (mut e, _) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::AllOrNothing)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-recheck-02");
+    assert_eq!(mws(&r)["outcome"], "applied");
+}
+
+// ------------------------------------------------------- plan_and_commit
+
+#[test]
+fn plan_and_commit_takes_no_slot_and_ignores_both_caps() {
+    let cfg = EngineConfig {
+        max_live_plans: 2,
+        max_plans_per_principal: 1,
+        ..EngineConfig::default()
+    };
+    let toy = Toy::new();
+    let holds = MemoryHolds::from_config(&cfg);
+    let mut e = Engine::new(cfg, toy.clone(), MemoryJournal::ordered(), holds).unwrap();
+    let p = who("a", "s1");
+    let q = who("b", "s1");
+    e.plan(&c(&p, 0), one_create("a"), Guarantee::AllOrNothing)
+        .unwrap();
+    e.plan(&c(&q, 0), one_create("b"), Guarantee::AllOrNothing)
+        .unwrap();
+    // Both caps are full: a plan is refused, a direct commit is not.
+    let full = e
+        .plan(&c(&p, 0), one_create("c"), Guarantee::AllOrNothing)
+        .unwrap_err();
+    assert_eq!(full.code(), "too_many_plans");
+    let r = e
+        .plan_and_commit(
+            &c(&p, 1),
+            one_create("direct"),
+            Guarantee::AllOrNothing,
+            "key-direct-001",
+        )
+        .unwrap();
+    assert_eq!(mws(&r)["outcome"], "applied", "{r:?}");
+    assert_eq!(mws(&r)["object"]["type"], "plan");
+    assert_eq!(e.live_plans(), 2);
+    // Intent first: one intent and its outcome are in the journal.
+    assert_eq!(e.journal().records(1, 10).unwrap().len(), 2);
+    // The key replays, and a replay builds nothing.
+    let again = e
+        .plan_and_commit(
+            &c(&p, 2),
+            one_create("direct"),
+            Guarantee::AllOrNothing,
+            "key-direct-001",
+        )
+        .unwrap();
+    assert_eq!(mws(&again)["replayed"], true);
+    assert_eq!(e.journal().records(1, 10).unwrap().len(), 2);
+    // The id it used is not reusable as a plan.
+    let gone = e.commit(
+        &c(&p, 3),
+        mws(&r)["object"]["id"].as_str().unwrap(),
+        "key-direct-002",
+    );
+    assert_eq!(refusal_code(&gone), "no_such_plan");
+}
+
+#[test]
+fn plan_and_commit_refuses_bad_steps_without_binding_the_key_and_rechecks() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let bad = step("item.create", None, json!({}), None);
+    let err = e
+        .plan_and_commit(
+            &c(&p, 0),
+            vec![bad],
+            Guarantee::AllOrNothing,
+            "key-direct-010",
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), "invalid_arguments");
+    assert!(e.session_query(&p, "key-direct-010").is_none());
+    let bad_key = e
+        .plan_and_commit(
+            &c(&p, 0),
+            one_create("x"),
+            Guarantee::AllOrNothing,
+            "no good",
+        )
+        .unwrap();
+    assert_eq!(refusal_code(&bad_key), "invalid_arguments");
+    // The recheck runs for a direct commit too.
+    toy.recheck_refuses.set(true);
+    let upd = step("item.update", Some("T-1"), json!({"title": "n"}), None);
+    let r = e
+        .plan_and_commit(
+            &c(&p, 1),
+            vec![upd],
+            Guarantee::AllOrNothing,
+            "key-direct-011",
+        )
+        .unwrap();
+    assert_eq!(refusal_code(&r), "rule_changed");
+    assert!(e.journal().records(1, 10).unwrap().is_empty());
 }

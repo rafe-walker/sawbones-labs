@@ -17,8 +17,8 @@ default = []
 # sensors and the radar run as driver programs and the daemon links none of
 # their reader crates.
 #
-# `in-process-meter` also turns on `in-process-sensors` and
-# `in-process-radar`: the simulated bench (`sawd --sim`, the fakes, the CI
+# `in-process-meter` also turns on `in-process-sensors`, `in-process-radar`,
+# `in-process-taps` and `in-process-iron`: the simulated bench (`sawd --sim`, the fakes, the CI
 # smoke jobs that build with `--features in-process-meter`) has the meter, the
 # sensors and the radar together, and the CI workflow that builds it is a
 # protected file.
@@ -26,9 +26,17 @@ in-process-meter = [
     "dep:sawbones-xdm1241",
     "in-process-sensors",
     "in-process-radar",
+    "in-process-taps",
+    "in-process-iron",
+    "in-process-brain",
+    "in-process-netcheck",
 ]
 in-process-sensors = ["dep:sawbones-powerz", "dep:sawbones-sysfs-sensors"]
 in-process-radar = ["dep:sawbones-ld2410"]
+in-process-taps = ["dep:sawbones-serial-tap"]
+in-process-iron = ["dep:sawbones-pinecil"]
+in-process-brain = ["dep:sawbones-brain"]
+in-process-netcheck = ["dep:sawbones-netcheck"]
 
 [[bin]]
 name = "sawd"
@@ -40,7 +48,13 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
-sawbones-brain = { path = "../sawbones-brain" }
+sawbones-brain = { path = "../sawbones-brain", optional = true }
+sawbones-usb = { path = "../sawbones-usb" }
+# The write-safety engine S.A.W.'s write path moves onto (#538, switch stage 3).
+# Only `crate::engine` uses it, beside the old path, and nothing calls it yet.
+# The reverse is forbidden: mws-engine takes no sawbones-* dependency
+# (ci/check_mws_standalone.sh).
+mws-engine = { path = "../mws-engine" }
 # The export envelope and outbox: the reading sink writes there.
 sawbones-export = { path = "../sawbones-export" }
 sawbones-instrument = { path = "../sawbones-instrument" }
@@ -54,10 +68,19 @@ sawbones-ld2410 = { path = "../sawbones-ld2410", optional = true }
 sha2 = { version = "0.11", default-features = false }
 # The server loop, the result envelope and the handle store (T.R.I.A.G.E.).
 sawbones-mcp = { path = "../sawbones-mcp" }
-# Passive checks only: the host reaches NetCheck through the Instrument trait.
-sawbones-netcheck = { path = "../sawbones-netcheck" }
-# The Pinecil's telemetry, read through busctl (no Bluetooth crate).
-sawbones-pinecil = { path = "../sawbones-pinecil" }
+# The passive network check's in-process reader, only for the simulated world
+# and the tests (feature `in-process-netcheck`). The Pi build leaves it off:
+# the check runs as a driver program (#534, step 8).
+sawbones-netcheck = { path = "../sawbones-netcheck", optional = true }
+# The Pinecil's in-process reader, only for the simulated world and the tests
+# (feature `in-process-iron`). The Pi build leaves it off: the iron runs as a
+# driver program (#534, step 7) and the daemon does not link the reader.
+sawbones-pinecil = { path = "../sawbones-pinecil", optional = true }
+# The validated Bluetooth address and adapter name the configuration reads,
+# and the joint detector the host runs over the iron's declared channels: the
+# two things the daemon needs from the iron's side without its reader.
+sawbones-devargs = { path = "../sawbones-devargs" }
+sawbones-joint = { path = "../sawbones-joint" }
 # The operation kinds of a change and what each declares (design 9.1):
 # classification stays in the policy crate.
 sawbones-policy = { path = "../sawbones-policy" }
@@ -66,8 +89,14 @@ sawbones-policy = { path = "../sawbones-policy" }
 sawbones-powerz = { path = "../sawbones-powerz", optional = true }
 sawbones-reading = { path = "../sawbones-reading" }
 sawbones-serial = { path = "../sawbones-serial" }
-# Listen-only capture of serial lines the bench does not own.
-sawbones-serial-tap = { path = "../sawbones-serial-tap" }
+# The capture file writer and the line settings: the daemon writes the capture
+# file from the raw bytes it reads, so it links no frame decoder.
+sawbones-capture = { path = "../sawbones-capture" }
+# Listen-only capture of serial lines the bench does not own: the in-process
+# decoder, only for the simulated world and the tests (feature
+# `in-process-taps`). The Pi build leaves it off: the taps run as a driver
+# program (#534) and the daemon does not link the decoder.
+sawbones-serial-tap = { path = "../sawbones-serial-tap", optional = true }
 # The latch's origin type, shared with sawbones-mcp's envelope.
 sawbones-supervisor = { path = "../sawbones-supervisor" }
 sawbones-sysfs-sensors = { path = "../sawbones-sysfs-sensors", optional = true }
@@ -90,3 +119,7 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs", "
 [dev-dependencies]
 # The tests run the reader in process on a simulated link.
 sawbones-mvp-host = { path = ".", features = ["in-process-meter"] }
+sawbones-serial-tap = { path = "../sawbones-serial-tap" }
+sawbones-pinecil = { path = "../sawbones-pinecil" }
+sawbones-brain = { path = "../sawbones-brain" }
+sawbones-netcheck = { path = "../sawbones-netcheck" }

@@ -923,22 +923,30 @@ fn unit_thread<F>(
     }
     bench.set_version_ledger(Box::new(crate::shape::MemoryLedger::with_epoch(boot.epoch)));
     bench.set_epoch_persisted(boot.persisted);
-    // Plan ids of this run start above every id an earlier run could have
-    // made: from the persisted boot count, else a random start.
-    bench.set_plan_start(crate::plan::first_after(
+    // The engine's file journal lives in the state directory, behind the same
+    // fence as the reading store. The legacy journal is fenced first (a
+    // settled one is set aside, anything else keeps writes refused); plan ids
+    // of this run start above every id an earlier run could have made: from
+    // the persisted boot count, else a random start. If the journal cannot be
+    // started the daemon still starts: reads continue, `orient` says why, and
+    // every write is refused (`session_query {idempotency_key}` says the
+    // journal is unavailable).
+    let state = crate::engine::startup::start(
+        state_dir,
+        me,
         boot.epoch,
-        boot.persisted,
-        crate::epoch::random_u64(),
-    ));
-    // The intent journal lives in the state directory, behind the same
-    // fence as the reading store. If it cannot be opened the daemon still
-    // starts: reads continue, the error is kept, and the journal refuses
-    // every write (`session_query {idempotency_key}` says it is unavailable).
-    let journal = crate::journal::Journal::open(state_dir, me);
-    if let Err(e) = &journal {
-        eprintln!("sawd: the intent journal could not be opened ({e}); reads continue and the journal refuses writes");
+        crate::engine::first_after(boot.epoch, boot.persisted, crate::epoch::random_u64()),
+    );
+    if let Some(line) = state.orient_line() {
+        eprintln!("sawd: {line}");
     }
-    bench.set_journal(journal);
+    bench.set_engine_journal(state);
+    match crate::driver_log::DriverLog::open(state_dir) {
+        Ok(log) => bench.set_driver_log(log),
+        Err(e) => eprintln!(
+            "sawd: the driver record could not be opened ({e}); driver events are not recorded"
+        ),
+    }
     bench.observe();
     // `rd-N` handles are kept in the state directory and resolved from the
     // reading store, so they survive a restart and a number is never reused

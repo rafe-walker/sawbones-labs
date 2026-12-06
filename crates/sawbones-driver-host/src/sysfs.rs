@@ -8,7 +8,9 @@
 //!    broker checks that, in [`crate::broker`]) and a plain file name
 //!    ([`sawbones_driver_protocol::valid_sysfs_attribute`]): no separator, no
 //!    `.` or `..`, so an absolute name or a `..` never reaches the file
-//!    system;
+//!    system. A link made with [`SysfsLink::tree`] takes a relative path of
+//!    such names ([`sawbones_driver_protocol::valid_sysfs_path`]) and nothing
+//!    else: still no `..`, no absolute name, no empty part;
 //! 2. the directory is the configured one, resolved to its real path on
 //!    every read (so `/sys/class/hwmon/hwmon3`, itself a link, is read where
 //!    it points) and opened once as a directory descriptor;
@@ -36,7 +38,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use sawbones_driver_protocol::valid_sysfs_attribute;
+use sawbones_driver_protocol::{valid_sysfs_attribute, valid_sysfs_path};
 use sawbones_instrument::sysfs::read_bounded;
 
 /// The outcome of one attribute read.
@@ -58,6 +60,9 @@ pub enum SysfsRead {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SysfsLink {
     dir: PathBuf,
+    /// Whether a name may be a relative path of plain names (`/sys` or
+    /// `/proc` for the brain) and not only one file name.
+    tree: bool,
 }
 
 impl SysfsLink {
@@ -65,12 +70,35 @@ impl SysfsLink {
     /// every read, so an unplugged device is `Absent` and a replugged one is
     /// found again.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            tree: false,
+        }
+    }
+
+    /// A link to the tree under `root` (the Pi's `/sys` or `/proc`, or a
+    /// directory shaped like one): a name may be a relative path of plain
+    /// names, such as `class/thermal/thermal_zone0/temp`. Everything else is
+    /// as for [`SysfsLink::new`]: the manifest must list the path, the read
+    /// is `openat2` with `RESOLVE_BENEATH` under `root` (a link that leaves
+    /// the root is refused, one that stays inside is followed, as the
+    /// kernel's own `class/` links are), only a regular file is read, and the
+    /// read is bounded.
+    pub fn tree(root: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: root.into(),
+            tree: true,
+        }
     }
 
     /// Reads attribute `name`.
     pub fn read(&self, name: &str) -> SysfsRead {
-        if !valid_sysfs_attribute(name) {
+        let ok = if self.tree {
+            valid_sysfs_path(name)
+        } else {
+            valid_sysfs_attribute(name)
+        };
+        if !ok {
             return SysfsRead::Refused("attribute name is not a plain file name");
         }
         let real = match fs::canonicalize(&self.dir) {
@@ -222,6 +250,73 @@ mod tests {
                 "{bad:?} must be refused"
             );
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn regression_534_a_tree_link_reads_listed_paths_and_never_leaves_its_root() {
+        let root = scratch("tree");
+        fs::create_dir_all(root.join("sys/devices/virtual/thermal/zone0")).unwrap();
+        fs::create_dir_all(root.join("sys/class/thermal")).unwrap();
+        fs::write(
+            root.join("sys/devices/virtual/thermal/zone0/temp"),
+            "48312\n",
+        )
+        .unwrap();
+        fs::write(root.join("secret"), "outside\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            // The kernel's own shape: a class entry is a relative link to the
+            // device, inside the root, and is followed.
+            symlink(
+                "../../devices/virtual/thermal/zone0",
+                root.join("sys/class/thermal/zone0"),
+            )
+            .unwrap();
+            // A link out of the root is not.
+            symlink("../../../secret", root.join("sys/class/thermal/out")).unwrap();
+        }
+        let link = SysfsLink::tree(root.join("sys"));
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                link.read("class/thermal/zone0/temp"),
+                SysfsRead::Data(b"48312\n".to_vec())
+            );
+            assert!(matches!(
+                link.read("class/thermal/out"),
+                SysfsRead::Refused(_)
+            ));
+        }
+        assert_eq!(
+            link.read("devices/virtual/thermal/zone0/temp"),
+            SysfsRead::Data(b"48312\n".to_vec())
+        );
+        assert_eq!(link.read("class/thermal/nope/temp"), SysfsRead::Absent);
+        // Not a path of plain names: never reaches the file system.
+        for bad in [
+            "..",
+            "../secret",
+            "devices/../../secret",
+            "/etc/passwd",
+            "/devices",
+            "devices//virtual",
+            "devices/",
+            "a\\b",
+            "",
+            "a/b/c/d/e/f/g",
+        ] {
+            assert!(
+                matches!(link.read(bad), SysfsRead::Refused(_)),
+                "{bad:?} must be refused"
+            );
+        }
+        // A link to one device directory still takes plain names only.
+        assert!(matches!(
+            SysfsLink::new(root.join("sys")).read("devices/virtual"),
+            SysfsRead::Refused(_)
+        ));
         fs::remove_dir_all(root).unwrap();
     }
 

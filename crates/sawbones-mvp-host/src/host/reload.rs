@@ -33,7 +33,7 @@ use sawbones_reading::{Ident, UtcNanos};
 use super::{Driver, Energy, Host, Kind, Slot, SlotState, SwapFailure};
 use crate::config::{Config, DriverEntry, InstrumentConfig};
 use sawbones_driver_host::Widening;
-use sawbones_pinecil::{JointThresholds, JointWatch};
+use sawbones_joint::{JointThresholds, JointWatch};
 
 /// What happened to a driver, for the journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -460,6 +460,13 @@ impl Host {
                 Some(Driver::Sensor(s)) => {
                     let widening = s.swap_widening(&to);
                     match s.swap_driver(to) {
+                        Ok(()) => Ok(widening),
+                        Err(why) => Err((why, widening)),
+                    }
+                }
+                Some(Driver::Tap(t)) => {
+                    let widening = t.swap_widening(&to);
+                    match t.swap_driver(to) {
                         Ok(()) => Ok(widening),
                         Err(why) => Err((why, widening)),
                     }

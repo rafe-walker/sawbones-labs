@@ -54,7 +54,7 @@ use sawbones_instrument::{
     Health, HealthCounters, HealthState, Identity, Instrument, InstrumentError, NotComparable,
     Tolerance,
 };
-use sawbones_pinecil::{BulkData, JointReport, JointSample, JointThresholds, JointWatch};
+use sawbones_joint::{JointReport, JointThresholds, JointWatch};
 use sawbones_reading::{Ident, Observation, Reading, Trust, UtcNanos};
 
 use crate::config::{Config, DriverEntry, InstrumentConfig, Kind, PairConfig};
@@ -86,17 +86,6 @@ pub const CONFIG_LOG_MAX: usize = 256;
 pub const MAX_HELD: usize = 4096;
 /// The most detected joints kept.
 pub const JOINTS_MAX: usize = 64;
-
-/// A soldering iron reader that also returns the decoded telemetry, so the
-/// host can watch for joints.
-pub trait IronReader: Instrument {
-    /// One poll: the decoded bulk data and the observations made from it.
-    ///
-    /// # Errors
-    ///
-    /// As [`Instrument::poll`].
-    fn poll_bulk(&mut self) -> Result<(BulkData, Vec<Observation>), InstrumentError>;
-}
 
 /// A reader whose own settings can be changed and whose dial (the person's
 /// physical setting) the host can ask about. The meter is the one such
@@ -275,6 +264,35 @@ pub enum DriverRun {
 pub trait TapReader: Instrument {
     /// Where the capture is now. Never derived from what the line said.
     fn capture_state(&self) -> CaptureState;
+
+    /// Where the driver program behind this tap is in its life; `None` for a
+    /// tap that is not a driver program (#534, step 6).
+    fn driver_run(&self) -> Option<DriverRun> {
+        None
+    }
+
+    /// How many times the driver process crashed since this tap was built; 0
+    /// for a tap that is not a driver program.
+    fn driver_crashes(&self) -> u64 {
+        0
+    }
+
+    /// What a swap to `to` would ask for beyond the running version; empty
+    /// for a tap that is not a driver program.
+    fn swap_widening(&self, _to: &SwapTo) -> Widening {
+        Widening::default()
+    }
+
+    /// Swaps in a new version of the same driver program, as
+    /// [`MeterReader::swap_driver`] does. A tap that is not a driver program
+    /// refuses.
+    ///
+    /// # Errors
+    ///
+    /// [`SwapFailure`].
+    fn swap_driver(&mut self, _to: SwapTo) -> Result<(), SwapFailure> {
+        Err(SwapFailure::NotADriver)
+    }
 }
 
 /// A reader the host owns. The meter is the one reader whose own settings
@@ -288,8 +306,6 @@ pub enum Driver {
     Sensor(Box<dyn SensorReader>),
     /// A reader whose own settings can be changed ([`MeterReader`]).
     Configurable(Box<dyn MeterReader>),
-    /// A soldering iron, polled for its decoded telemetry too.
-    Iron(Box<dyn IronReader>),
 }
 
 impl std::fmt::Debug for Driver {
@@ -298,7 +314,6 @@ impl std::fmt::Debug for Driver {
             Driver::Plain(i) => ("Plain", i.id().clone()),
             Driver::Sensor(i) => ("Sensor", i.id().clone()),
             Driver::Configurable(i) => ("Configurable", i.id().clone()),
-            Driver::Iron(i) => ("Iron", i.id().clone()),
             Driver::Tap(i) => ("Tap", i.id().clone()),
         };
         f.debug_tuple(what).field(&id).finish()
@@ -311,7 +326,6 @@ impl Driver {
             Driver::Plain(i) => i.as_mut(),
             Driver::Sensor(i) => i.as_mut(),
             Driver::Configurable(i) => i.as_mut(),
-            Driver::Iron(i) => i.as_mut(),
             Driver::Tap(i) => i.as_mut(),
         }
     }
@@ -320,6 +334,7 @@ impl Driver {
         match self {
             Driver::Configurable(m) => m.driver_run(),
             Driver::Sensor(s) => Some(s.driver_run()),
+            Driver::Tap(t) => t.driver_run(),
             _ => None,
         }
     }
@@ -329,7 +344,6 @@ impl Driver {
             Driver::Plain(i) => i.health(),
             Driver::Sensor(i) => i.health(),
             Driver::Configurable(i) => i.health(),
-            Driver::Iron(i) => i.health(),
             Driver::Tap(i) => i.health(),
         }
     }
@@ -1693,18 +1707,12 @@ impl Host {
         let Some(driver) = slot.driver.as_mut() else {
             return;
         };
-        let mut bulk = None;
-        let polled = match driver {
-            Driver::Iron(iron) => iron.poll_bulk().map(|(data, obs)| {
-                bulk = Some(data);
-                obs
-            }),
-            other => other.instrument().poll(),
-        };
+        let polled = driver.instrument().poll();
         slot.record_call(polled.as_ref().map(|_| ()));
         let crashes = match &slot.driver {
             Some(Driver::Configurable(m)) => Some(m.driver_crashes()),
             Some(Driver::Sensor(s)) => Some(s.driver_crashes()),
+            Some(Driver::Tap(t)) => Some(t.driver_crashes()),
             _ => None,
         };
         if let Some(crashes) = crashes {
@@ -1763,7 +1771,13 @@ impl Host {
         }
         // A partial poll is served: the reader returned what it could read
         // and counted the failure in its health.
+        let mut joint = None;
         if let Ok(observations) = polled {
+            // The joint watch reads the iron's declared channels from what the
+            // poll returned, whichever program made them.
+            if self.watches.contains_key(&i) {
+                joint = Some(crate::joints::sample(now, &slot.config.id, &observations));
+            }
             let prefix = format!("{}/", slot.config.id);
             for o in observations {
                 if o.source_id.as_str().starts_with(&prefix) {
@@ -1773,19 +1787,27 @@ impl Host {
                 }
             }
         }
-        if let (Some(data), Some(watch)) = (bulk, self.watches.get_mut(&i)) {
-            match watch.observe(JointSample::from_bulk(now, &data)) {
-                Ok(Some(report)) => {
-                    self.joints.push_back(Joint {
-                        instrument: self.slots[i].config.id.clone(),
-                        report,
-                    });
-                    while self.joints.len() > JOINTS_MAX {
-                        self.joints.pop_front();
-                    }
+        if let (Some(sampled), Some(watch)) = (joint, self.watches.get_mut(&i)) {
+            match sampled {
+                crate::joints::Sampled::Incomplete => {}
+                crate::joints::Sampled::Refused => {
+                    self.joint_samples_refused = self.joint_samples_refused.saturating_add(1);
                 }
-                Ok(None) => {}
-                Err(_) => self.joint_samples_refused = self.joint_samples_refused.saturating_add(1),
+                crate::joints::Sampled::Sample(sample) => match watch.observe(sample) {
+                    Ok(Some(report)) => {
+                        self.joints.push_back(Joint {
+                            instrument: self.slots[i].config.id.clone(),
+                            report,
+                        });
+                        while self.joints.len() > JOINTS_MAX {
+                            self.joints.pop_front();
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        self.joint_samples_refused = self.joint_samples_refused.saturating_add(1);
+                    }
+                },
             }
         }
     }

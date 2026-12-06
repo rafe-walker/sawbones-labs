@@ -11,6 +11,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+sawbones-devargs = { path = "../sawbones-devargs" }
+sawbones-joint = { path = "../sawbones-joint" }
 sawbones-instrument = { path = "../sawbones-instrument" }
 sawbones-reading = { path = "../sawbones-reading" }
 thiserror.workspace = true

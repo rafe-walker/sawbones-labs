@@ -338,12 +338,13 @@ impl World {
         c
     }
 
-    /// The text of the journal file of the daemon.
+    /// The text of the driver record of the daemon (the engine's journal has
+    /// no entry kind for a driver event; the S.A.W. keeps them in a file of
+    /// their own, #538).
     fn journal(&self) -> String {
         std::fs::read_to_string(
             self.state
-                .join(sawbones_mvp_host::journal::JOURNAL_DIR)
-                .join(sawbones_mvp_host::journal::JOURNAL_FILE),
+                .join(sawbones_mvp_host::driver_log::DRIVER_LOG_FILE),
         )
         .unwrap_or_default()
     }

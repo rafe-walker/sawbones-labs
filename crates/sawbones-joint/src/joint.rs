@@ -32,8 +32,6 @@
 
 use sawbones_reading::UtcNanos;
 
-use crate::BulkData;
-
 /// Tunable limits. The defaults are **to tune on the real iron**.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JointThresholds {
@@ -77,8 +75,9 @@ pub enum ThresholdError {
     ZeroDuration,
 }
 
-/// One observation of the iron. Build it from a decoded bulk read with
-/// [`JointSample::from_bulk`].
+/// One observation of the iron: its tip temperature, setpoint and estimated
+/// power at one moment. Build it from the declared channels of an iron's
+/// observations with [`JointSample::from_texts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JointSample {
     /// When the sample was received.
@@ -92,15 +91,52 @@ pub struct JointSample {
 }
 
 impl JointSample {
-    /// The sample a bulk read gives at time `at`.
-    pub const fn from_bulk(at: UtcNanos, data: &BulkData) -> Self {
-        Self {
+    /// The sample made from the exact decimal text of three channels: the tip
+    /// temperature and the setpoint in degrees C (whole degrees; a fraction
+    /// is dropped, never rounded up) and the estimated power in watts (one
+    /// decimal place kept, the rest dropped). `None` if a text is not a plain
+    /// non-negative decimal number that fits.
+    pub fn from_texts(at: UtcNanos, tip_c: &str, setpoint_c: &str, watts: &str) -> Option<Self> {
+        Some(Self {
             at,
-            tip_c: data.tip_temp_c,
-            setpoint_c: data.setpoint_c,
-            watts_x10: data.est_watts_x10,
-        }
+            tip_c: scaled_floor(tip_c, 0)?,
+            setpoint_c: scaled_floor(setpoint_c, 0)?,
+            watts_x10: scaled_floor(watts, 1)?,
+        })
     }
+}
+
+/// `text` (`digits` or `digits.digits`, no sign, no exponent) times
+/// `10^decimals`, the rest of the fraction dropped. Integer arithmetic only.
+/// `None` for any other shape or a value over `u32::MAX`.
+pub fn scaled_floor(text: &str, decimals: u32) -> Option<u32> {
+    let (whole, frac) = match text.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (text, ""),
+    };
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if whole.is_empty()
+        || !digits(whole)
+        || !digits(frac)
+        || (text.contains('.') && frac.is_empty())
+    {
+        return None;
+    }
+    let mut value = u64::from(whole.parse::<u32>().ok()?);
+    for i in 0..decimals {
+        let digit = frac
+            .as_bytes()
+            .get(i as usize)
+            .map_or(0, |b| u64::from(b - b'0'));
+        value = value.checked_mul(10)?.checked_add(digit)?;
+    }
+    u32::try_from(value).ok()
+}
+
+/// Exact decimal text of `value / 10`, always with one decimal place:
+/// `201` is `20.1`, `5` is `0.5`, `0` is `0.0`.
+pub fn x10_text(value: u32) -> String {
+    format!("{}.{}", value / 10, value % 10)
 }
 
 /// Whether the tip came back.
@@ -613,14 +649,54 @@ mod tests {
     }
 
     #[test]
-    fn the_sample_is_built_from_bulk_data() {
-        let mut d = [0u8; 56];
-        d[0..4].copy_from_slice(&321u32.to_le_bytes());
-        d[4..8].copy_from_slice(&350u32.to_le_bytes());
-        d[52..56].copy_from_slice(&77u32.to_le_bytes());
-        let b = crate::parse_bulk(&d).unwrap();
-        let sample = JointSample::from_bulk(at(5), &b);
-        assert_eq!(sample, s(5, 321, 350, 77));
+    fn the_sample_is_built_from_the_texts_of_three_channels() {
+        assert_eq!(
+            JointSample::from_texts(at(5), "321", "350", "7.7"),
+            Some(s(5, 321, 350, 77))
+        );
+        // A fraction is dropped, never rounded up.
+        assert_eq!(
+            JointSample::from_texts(at(5), "321.9", "350.0", "7.79"),
+            Some(s(5, 321, 350, 77))
+        );
+        assert_eq!(
+            JointSample::from_texts(at(5), "0", "0", "0"),
+            Some(s(5, 0, 0, 0))
+        );
+        for bad in [
+            "",
+            "-1",
+            "+1",
+            "1e3",
+            "1.",
+            ".5",
+            "1,5",
+            " 1",
+            "4294967296",
+            "x",
+        ] {
+            assert_eq!(
+                JointSample::from_texts(at(5), bad, "350", "1.0"),
+                None,
+                "{bad:?}"
+            );
+            assert_eq!(
+                JointSample::from_texts(at(5), "320", "350", bad),
+                None,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(scaled_floor("429496729.5", 1), Some(u32::MAX));
+        assert_eq!(scaled_floor("429496729.6", 1), None);
+    }
+
+    #[test]
+    fn x10_text_boundaries() {
+        assert_eq!(x10_text(0), "0.0");
+        assert_eq!(x10_text(5), "0.5");
+        assert_eq!(x10_text(10), "1.0");
+        assert_eq!(x10_text(201), "20.1");
+        assert_eq!(x10_text(u32::MAX), "429496729.5");
     }
 
     #[test]

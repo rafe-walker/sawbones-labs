@@ -32,6 +32,8 @@
 
 pub mod admit;
 pub mod broker;
+pub mod command;
+pub mod commands;
 pub mod config;
 pub mod dial;
 pub mod launch;
@@ -51,8 +53,13 @@ pub mod widen;
 
 pub use admit::{Admission, AdmitError, AdmittedDriver};
 pub use broker::{
-    DenyAllWrites, HostLink, LinkSet, StaticWriteCheck, WriteCheck, WriteClass, WriteRequest,
+    CommandClass, CommandRequest, DenyAllWrites, HostLink, LinkSet, StaticWriteCheck, WriteCheck,
+    WriteClass, WriteRequest,
 };
+pub use command::{
+    CommandExec, CommandLink, ExecError, ExecLimits, ExecOutput, ProcessExec, ScriptedExec,
+};
+pub use commands::CommandTable;
 pub use config::{Limits, ProcLimits, SpawnSpec};
 pub use process::{CallError, Stats, StatsSnapshot};
 pub use remote::{RemoteConfig, RemoteInstrument, RemoteState, SubscribeSpec, SwapError, SwapTo};

@@ -32,7 +32,8 @@
 //!   until their pairs are checked. A disagreement is kept and shown as a
 //!   result of its own.
 //! - Joints: [`host::Joint`], from each Pinecil's telemetry through
-//!   `sawbones_pinecil::JointWatch`.
+//!   `sawbones_joint::JointWatch`, over the iron's declared channels
+//!   ([`joints`]).
 //! - Energy: [`host::Energy`] integrates each power meter's bus voltage and
 //!   current observations with [`energy::EnergyIntegrator`], whichever program
 //!   produced them. Host-computed, never a device reading.
@@ -108,24 +109,24 @@ pub mod config;
 pub mod config_sig;
 pub mod daemon;
 pub mod daemon_config;
+pub mod driver_log;
 pub mod energy;
+pub mod engine;
 pub mod epoch;
 pub mod explain;
 pub mod frame;
 pub mod front;
 pub mod handles;
 pub mod host;
-pub mod invoke;
 pub mod jobs;
+pub mod joints;
 pub mod journal;
 pub mod latch;
 pub mod operator;
 pub mod outbox;
 pub mod peer;
-pub mod plan;
 pub mod plan_tool;
 pub mod readers;
-pub mod receipt;
 pub mod render;
 pub mod shape;
 pub mod sim;

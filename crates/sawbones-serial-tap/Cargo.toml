@@ -11,6 +11,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The capture file format, its writer and the line settings.
+sawbones-capture = { path = "../sawbones-capture" }
 sawbones-instrument = { path = "../sawbones-instrument" }
 # The one CRC-16/MODBUS in the repo. No default features: no serde, no
 # allocation; it is used for `crc16_modbus` only.

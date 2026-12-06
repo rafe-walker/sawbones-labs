@@ -3,7 +3,8 @@
 
 [default]
 # A deliberately misspelled field name in a test (crates/sawbones-isolation).
-extend-ignore-re = ["must_flaot"]
+# Version tokens (v:/pv: plus 16 hex digits) in pinned goldens are hashes.
+extend-ignore-re = ["must_flaot", "\\bp?v:[0-9a-f]{16}\\b"]
 
 [default.extend-words]
 Sawbones = "Sawbones"

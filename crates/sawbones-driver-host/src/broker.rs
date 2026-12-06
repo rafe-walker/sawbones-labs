@@ -29,10 +29,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sawbones_driver_protocol::{
-    Bytes, LinkKind, LinkRequest, LinkResult, Manifest, WriteDecl, SYSFS_ABSENT,
+    Bytes, CommandEffect, LinkKind, LinkRequest, LinkResult, Manifest, WriteDecl, SYSFS_ABSENT,
 };
 use sawbones_instrument::{ConfigEffect, Link, ListenLink};
 
+use crate::command::{CommandLink, ExecLimits};
 use crate::dial::DialTable;
 use crate::dial::MAX_REPLY;
 use crate::sysfs::{SysfsLink, SysfsRead};
@@ -61,12 +62,60 @@ pub struct WriteRequest<'a> {
     pub claimed_effect: ConfigEffect,
 }
 
+/// What a command line is, to the safety table. Ordered: the table's class
+/// and the manifest's claimed one are combined by taking the higher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CommandClass {
+    /// Reads, and changes nothing. Allowed outside an `invoke`.
+    Query,
+    /// Opens or keeps the daemon's link to the one configured device and
+    /// changes nothing on it. Allowed outside an `invoke`, because the reader
+    /// could not read without it; only where the table lists it.
+    Link,
+    /// Changes something (a D-Bus `WriteValue` or `Set`). Allowed only inside
+    /// the running `invoke` it names, and only if the table lists it.
+    Stateful,
+}
+
+impl From<CommandEffect> for CommandClass {
+    fn from(e: CommandEffect) -> Self {
+        match e {
+            CommandEffect::Query => CommandClass::Query,
+            CommandEffect::Link => CommandClass::Link,
+            CommandEffect::Change => CommandClass::Stateful,
+        }
+    }
+}
+
+/// A command line the host is about to run, for the [`WriteCheck`] to judge.
+#[derive(Debug)]
+pub struct CommandRequest<'a> {
+    /// The driver family (the manifest's driver name).
+    pub family: &'a str,
+    /// The manifest's name for the command.
+    pub command: &'a str,
+    /// The program, by the manifest's name for it.
+    pub program: &'a str,
+    /// The argument vector the host built, after the slots were filled.
+    pub argv: &'a [String],
+    /// The effect class the manifest claims. The table's class can only be
+    /// higher.
+    pub claimed_effect: CommandEffect,
+}
+
 /// The safety table, as the host sees it. Implemented in step 2 from reviewed
 /// data under `standards/`; here a trait so the binding and the plumbing can
 /// be built and tested.
 pub trait WriteCheck: Send {
     /// Judges one frame. `Err` is a refusal, with a reason (host text).
     fn check(&self, request: &WriteRequest<'_>) -> Result<WriteClass, String>;
+
+    /// Judges one command line for a `command` link (#534, steps 7 and 8).
+    /// `Err` is a refusal, with a reason (host text). The default refuses
+    /// everything: **a family with no table runs no commands at all**.
+    fn check_command(&self, _request: &CommandRequest<'_>) -> Result<CommandClass, String> {
+        Err("no safety table for this family".into())
+    }
 
     /// The dial table for this family (#586), if it has one: the host then
     /// records the meter's own reply to the dial query and judges the
@@ -134,6 +183,9 @@ pub enum HostLink {
     Listen(Box<dyn ListenLink + Send>),
     /// A directory of kernel attributes, read on request and never written.
     Sysfs(SysfsLink),
+    /// Fixed command lines the daemon runs on request (`ethtool -S`, `busctl`
+    /// calls), through the family's safety table.
+    Command(CommandLink),
 }
 
 impl HostLink {
@@ -143,6 +195,7 @@ impl HostLink {
             HostLink::Serial(_) => LinkKind::Serial,
             HostLink::Listen(_) => LinkKind::SerialListen,
             HostLink::Sysfs(_) => LinkKind::Sysfs,
+            HostLink::Command(_) => LinkKind::Command,
         }
     }
 
@@ -150,8 +203,9 @@ impl HostLink {
         match self {
             HostLink::Serial(l) => l.read(buf, timeout),
             HostLink::Listen(l) => l.read(buf, timeout),
-            // Nothing arrives by itself: the driver asks for each attribute.
-            HostLink::Sysfs(_) => Ok(0),
+            // Nothing arrives by itself: the driver asks for each attribute
+            // or command.
+            HostLink::Sysfs(_) | HostLink::Command(_) => Ok(0),
         }
     }
 }
@@ -432,13 +486,41 @@ impl LinkSet {
                     SysfsRead::Failed(reason) => (LinkResult::Failed { reason }, false),
                 };
             }
-            LinkRequest::RunCommand { .. } => {
-                return (
-                    LinkResult::Failed {
-                        reason: "command links are not available in this build".into(),
-                    },
-                    false,
-                );
+            LinkRequest::RunCommand { command, args } => {
+                let Some(decl) = manifest.commands.iter().find(|c| c.name == *command) else {
+                    return refuse("command is not on the manifest's command list");
+                };
+                let Some(HostLink::Command(cmd)) = self.links.get_mut(link) else {
+                    return refuse("link is unknown or is not a command link");
+                };
+                let argv = match decl.render(args, cmd.fixed_values()) {
+                    Ok(a) => a,
+                    Err(e) => return refuse(&e),
+                };
+                let Some(program) = cmd.path_of(&decl.program).map(std::path::Path::to_path_buf)
+                else {
+                    return refuse("the link does not allow this program");
+                };
+                let table = match check.check_command(&CommandRequest {
+                    family: &manifest.driver.name,
+                    command: &decl.name,
+                    program: &decl.program,
+                    argv: &argv,
+                    claimed_effect: decl.effect,
+                }) {
+                    Ok(c) => c,
+                    Err(reason) => return refuse(&reason),
+                };
+                let class = table.max(CommandClass::from(decl.effect));
+                if class == CommandClass::Stateful && (invoke.is_none() || invoke != running_invoke)
+                {
+                    return refuse("a command that changes state needs the running invoke");
+                }
+                let limits = ExecLimits {
+                    max_stdout_bytes: decl.max_stdout_bytes as usize,
+                    deadline: std::time::Duration::from_millis(u64::from(decl.deadline_ms)),
+                };
+                return (cmd.run(&program, &argv, &limits), false);
             }
         };
         let Some(decl) = manifest.write(frame) else {
@@ -629,23 +711,169 @@ mod tests {
         assert_eq!(kinds, [LinkKind::SerialListen]);
     }
 
-    #[test]
-    fn command_calls_are_not_available_yet() {
-        let m = manifest();
-        let mut set = links(vec![]);
-        let r = set.handle_call(
-            &m,
-            &DenyAllWrites,
-            None,
-            "port",
-            None,
-            &LinkRequest::RunCommand {
-                command: "ethtool".into(),
+    mod command {
+        use super::*;
+        use crate::command::{ExecOutput, ScriptedExec};
+        use crate::commands::CommandTable;
+        use sawbones_driver_protocol::{CommandDecl, CommandEffect, Slot};
+
+        const DEV: &str = "/org/bluez/hci0/dev_00_00_5E_00_53_01";
+
+        fn decl(name: &str, argv: &[&str], effect: CommandEffect) -> CommandDecl {
+            CommandDecl {
+                name: name.to_owned(),
+                program: "busctl".to_owned(),
+                argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+                slots: vec![Slot::Int {
+                    name: "timeout".to_owned(),
+                    min: 1,
+                    max: 10,
+                }],
+                fixed: vec!["device".to_owned()],
+                effect,
+                max_stdout_bytes: 1024,
+                deadline_ms: 1000,
+            }
+        }
+
+        fn with_commands() -> Manifest {
+            let mut base = manifest();
+            base.driver.name = "pinecil.v2".to_owned();
+            Manifest {
+                commands: vec![
+                    decl(
+                        "connect",
+                        &[
+                            "--system",
+                            "--json=short",
+                            "--no-pager",
+                            "--timeout={timeout}",
+                            "call",
+                            "org.bluez",
+                            "{device}",
+                            "org.bluez.Device1",
+                            "Connect",
+                        ],
+                        CommandEffect::Link,
+                    ),
+                    decl(
+                        "lie",
+                        &[
+                            "--system",
+                            "--json=short",
+                            "--no-pager",
+                            "--timeout={timeout}",
+                            "call",
+                            "org.bluez",
+                            "{device}",
+                            "org.bluez.Device1",
+                            "Disconnect",
+                        ],
+                        CommandEffect::Query,
+                    ),
+                ],
+                ..base
+            }
+        }
+
+        fn set(exec: ScriptedExec) -> LinkSet {
+            LinkSet::new().with(
+                "bluez",
+                HostLink::Command(
+                    crate::command::CommandLink::new(exec)
+                        .program("busctl", "/usr/bin/busctl")
+                        .fixed("device", DEV),
+                ),
+            )
+        }
+
+        fn run(name: &str) -> LinkRequest {
+            LinkRequest::RunCommand {
+                command: name.to_owned(),
+                args: vec!["5".to_owned()],
+            }
+        }
+
+        #[test]
+        fn a_listed_command_runs_with_the_daemons_object_path_and_no_invoke() {
+            let exec = ScriptedExec::new().always(|_| true, Ok(ExecOutput::ok(b"ok".to_vec())));
+            let mut s = set(exec.clone());
+            let r = s.handle_call(
+                &with_commands(),
+                &CommandTable::bluez_gatt().unwrap(),
+                None,
+                "bluez",
+                None,
+                &run("connect"),
+            );
+            assert!(matches!(r.0, LinkResult::Ran { .. }), "{r:?}");
+            assert!(!r.1);
+            let seen = exec.calls();
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].program, std::path::PathBuf::from("/usr/bin/busctl"));
+            assert!(seen[0].argv.contains(&DEV.to_owned()));
+        }
+
+        #[test]
+        fn regression_534_a_command_off_the_manifest_or_the_table_never_runs() {
+            let exec = ScriptedExec::new().always(|_| true, Ok(ExecOutput::ok(Vec::new())));
+            let mut s = set(exec.clone());
+            let table = CommandTable::bluez_gatt().unwrap();
+            let m = with_commands();
+            // Not on the manifest.
+            assert!(refused(&s.handle_call(
+                &m,
+                &table,
+                None,
+                "bluez",
+                None,
+                &run("poweroff")
+            )));
+            // On the manifest, but the table refuses a Disconnect whatever the
+            // manifest calls it.
+            assert!(refused(&s.handle_call(
+                &m,
+                &table,
+                None,
+                "bluez",
+                None,
+                &run("lie")
+            )));
+            // A value outside its slot, and the wrong number of values.
+            let big = LinkRequest::RunCommand {
+                command: "connect".to_owned(),
+                args: vec!["99".to_owned()],
+            };
+            assert!(refused(
+                &s.handle_call(&m, &table, None, "bluez", None, &big)
+            ));
+            let none = LinkRequest::RunCommand {
+                command: "connect".to_owned(),
                 args: vec![],
-            },
-        );
-        assert!(matches!(r.0, LinkResult::Failed { .. }));
-        assert!(!r.1);
+            };
+            assert!(refused(
+                &s.handle_call(&m, &table, None, "bluez", None, &none)
+            ));
+            // The default table allows no command at all.
+            assert!(refused(&s.handle_call(
+                &m,
+                &DenyAllWrites,
+                None,
+                "bluez",
+                None,
+                &run("connect")
+            )));
+            // A link that does not exist.
+            assert!(refused(&s.handle_call(
+                &m,
+                &table,
+                None,
+                "nope",
+                None,
+                &run("connect")
+            )));
+            assert!(exec.calls().is_empty(), "{:?}", exec.calls());
+        }
     }
 
     mod sysfs {
@@ -714,6 +942,46 @@ mod tests {
                 set.specs()[0].kind,
                 sawbones_driver_protocol::LinkKind::Sysfs
             );
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn regression_534_a_tree_link_reads_only_listed_paths_and_a_flat_link_takes_no_path() {
+            let root = scratch("tree");
+            fs::create_dir_all(root.join("dev/class/thermal/zone0")).unwrap();
+            fs::write(root.join("dev/class/thermal/zone0/temp"), "48312\n").unwrap();
+            fs::write(root.join("dev/class/thermal/zone0/policy"), "step_wise\n").unwrap();
+            fs::write(root.join("secret"), "outside\n").unwrap();
+            let m = listing(&["class/thermal/zone0/temp"]);
+            let mut tree =
+                LinkSet::new().with("dev", HostLink::Sysfs(SysfsLink::tree(root.join("dev"))));
+            // A listed path is read.
+            assert_eq!(
+                call(&mut tree, &m, "class/thermal/zone0/temp").0,
+                LinkResult::Data {
+                    data: Bytes(b"48312\n".to_vec())
+                }
+            );
+            // A path that exists but is not on the list, and every way of
+            // leaving the root, are refused (each is one refusal).
+            for bad in [
+                "class/thermal/zone0/policy",
+                "../secret",
+                "/etc/passwd",
+                "class/thermal/../../../secret",
+            ] {
+                let r = call(&mut tree, &m, bad);
+                assert!(
+                    r.1 && matches!(r.0, LinkResult::Refused { .. }),
+                    "{bad}: {r:?}"
+                );
+            }
+            // A link to one device directory takes plain names only, even
+            // for a path the manifest lists.
+            let mut flat = set_for(&root);
+            fs::create_dir_all(root.join("dev/class")).unwrap();
+            let r = call(&mut flat, &m, "class/thermal/zone0/temp");
+            assert!(r.1 && matches!(r.0, LinkResult::Refused { .. }), "{r:?}");
             fs::remove_dir_all(root).unwrap();
         }
 
