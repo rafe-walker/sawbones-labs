@@ -338,7 +338,7 @@ pub struct RemoteInstrument {
     pinned: Option<Identity>,
     refused: Option<Identity>,
     pending: VecDeque<Observation>,
-    dial: Option<String>,
+    dial: Option<ConfigEffect>,
     refusals: u32,
     withheld: Option<String>,
     closed: bool,
@@ -399,15 +399,18 @@ impl RemoteInstrument {
         }
     }
 
-    /// The effect class of the function the instrument reported at its last
-    /// successful read, taken from the admitted manifest's `function`
-    /// setting (never from the driver's own word for a class). `None` when
-    /// the driver did not report one, the last read failed, or the name is
-    /// not a value of the setting: unknown, which the host treats as the most
-    /// restricted case.
+    /// The effect class of the function the dial was on at the last
+    /// successful read (#586). With a dial table for the family (the SCPI
+    /// meters), the function is the daemon's own parse of the raw reply it
+    /// forwarded on the link, and the driver's reported function must agree
+    /// with it. `None` when the driver did not report one, the last read
+    /// failed, the daemon saw no readable reply, the two disagree, or the
+    /// name is not a value of the manifest's `function` setting: unknown,
+    /// which the host treats as the most restricted case. A family with no
+    /// dial table has only the driver's word, classed by the admitted
+    /// manifest (never by the driver's own word for a class).
     pub fn dial_effect(&self) -> Option<ConfigEffect> {
-        let function = self.dial.as_deref()?;
-        self.driver.manifest.setting_effect("function", function)
+        self.dial
     }
 
     /// The running process id, if any.
@@ -733,6 +736,32 @@ impl RemoteInstrument {
         }
     }
 
+    /// Sets the dial class for this poll from the driver's reported function
+    /// and the raw replies the daemon saw (#586). True if the driver named a
+    /// dial that the daemon's own reading does not support.
+    fn judge_dial(&mut self, reported: Option<&str>) -> bool {
+        let manifest = &self.driver.manifest;
+        let manifest_effect = |f: &str| manifest.setting_effect("function", f);
+        let Some(table) = self.check.dial_table() else {
+            self.dial = reported.and_then(manifest_effect);
+            return false;
+        };
+        let replies = self.links.take_dial_replies();
+        let verdict = crate::dial::judge(table, reported, &replies, manifest_effect);
+        self.dial = verdict.effect;
+        verdict.disagreed
+    }
+
+    /// A refusal-class health event: the driver's dial is not what the
+    /// meter's own reply says. The dial stays unknown for this poll.
+    fn record_dial_disagreement(&mut self) {
+        let err = InstrumentError::Rejected(WorldText::new(
+            "the driver's dial does not match the meter's own reply: the dial is unknown",
+            96,
+        ));
+        self.counters.record_error(&err);
+    }
+
     /// A driver-reported error: the process stays unless health says faulted.
     fn driver_error(&mut self, e: InstrumentError) -> InstrumentError {
         self.counters.record_error(&e);
@@ -775,6 +804,8 @@ impl Instrument for RemoteInstrument {
         if let Err(e) = self.drain_events() {
             return Err(self.fail(e));
         }
+        // Only a FUNC? reply the meter sends during this read counts (#586).
+        self.links.reset_dial();
         let deadline = self.limits.request_deadline;
         let reply = match self.rpc(Request::Read {}, deadline, false) {
             Ok(r) => r,
@@ -782,7 +813,7 @@ impl Instrument for RemoteInstrument {
         };
         match reply {
             Reply::Read { observations, dial } => {
-                self.dial = dial;
+                let disagreed = self.judge_dial(dial.as_deref());
                 let mut kept = Vec::with_capacity(observations.len());
                 let mut dropped = 0u64;
                 for o in observations {
@@ -807,12 +838,18 @@ impl Instrument for RemoteInstrument {
                         96,
                     ));
                     if kept.is_empty() {
+                        if disagreed {
+                            self.record_dial_disagreement();
+                        }
                         return Err(self.driver_error(why));
                     }
                     self.counters.record_partial(self.clock.now(), &why);
                 } else {
                     self.counters.record_ok(self.clock.now());
                     self.backoff = self.limits.restart_floor;
+                }
+                if disagreed {
+                    self.record_dial_disagreement();
                 }
                 Ok(kept)
             }

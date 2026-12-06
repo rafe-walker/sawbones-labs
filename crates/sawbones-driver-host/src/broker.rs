@@ -18,10 +18,13 @@
 //!
 //! Three refused writes withhold the instrument.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use sawbones_driver_protocol::{LinkKind, LinkRequest, LinkResult, Manifest, WriteDecl};
 use sawbones_instrument::{ConfigEffect, Link, ListenLink};
+
+use crate::dial::DialTable;
+use crate::dial::MAX_REPLY;
 
 /// What a frame is, to the safety table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +56,14 @@ pub struct WriteRequest<'a> {
 pub trait WriteCheck: Send {
     /// Judges one frame. `Err` is a refusal, with a reason (host text).
     fn check(&self, request: &WriteRequest<'_>) -> Result<WriteClass, String>;
+
+    /// The dial table for this family (#586), if it has one: the host then
+    /// records the meter's own reply to the dial query and judges the
+    /// driver's reported dial against it. `None` (the default): the family
+    /// has no dial table and the driver's word, through the manifest, stands.
+    fn dial_table(&self) -> Option<&DialTable> {
+        None
+    }
 }
 
 /// The default: no table, so no writes at all.
@@ -133,6 +144,61 @@ impl HostLink {
 #[derive(Default)]
 pub struct LinkSet {
     links: BTreeMap<String, HostLink>,
+    /// Per serial link: which replies the host expects, for the dial check.
+    tracks: BTreeMap<String, Track>,
+    /// The raw replies to the dial query seen since the last reset.
+    dial_replies: Vec<Vec<u8>>,
+}
+
+/// Most queries remembered per link, and most dial replies kept per poll.
+const MAX_TRACKED: usize = 32;
+const MAX_DIAL_REPLIES: usize = 8;
+
+/// Matches the meter's reply lines to the pure queries the host wrote, in
+/// order (a meter answers one query per line, in the order asked). A state
+/// change has no reply and is not remembered. Only the lines that answer the
+/// dial query are kept.
+#[derive(Default)]
+struct Track {
+    /// One entry per pure query written and not yet answered: whether it was
+    /// the dial query.
+    expect: VecDeque<bool>,
+    line: Vec<u8>,
+    overflow: bool,
+}
+
+impl Track {
+    fn feed(&mut self, data: &[u8], kept: &mut Vec<Vec<u8>>) {
+        for &b in data {
+            if b != b'\n' {
+                if self.line.len() < MAX_REPLY {
+                    self.line.push(b);
+                } else {
+                    self.overflow = true;
+                }
+                continue;
+            }
+            // A whole line: it answers the oldest open query. A line with no
+            // query open answers nothing the host asked.
+            if self.expect.pop_front() == Some(true) {
+                // An overlong line is kept as an empty one: unknown.
+                let line = if self.overflow {
+                    Vec::new()
+                } else {
+                    let mut l = std::mem::take(&mut self.line);
+                    l.push(b'\n');
+                    l
+                };
+                if kept.len() < MAX_DIAL_REPLIES {
+                    kept.push(line);
+                } else if let Some(last) = kept.last_mut() {
+                    last.clear();
+                }
+            }
+            self.line.clear();
+            self.overflow = false;
+        }
+    }
 }
 
 /// What came of reading the links once.
@@ -176,11 +242,27 @@ impl LinkSet {
         for (name, link) in &mut self.links {
             match link.read(&mut buf, std::time::Duration::from_millis(1)) {
                 Ok(0) => {}
-                Ok(n) => out.data.push((name.clone(), buf[..n].to_vec())),
+                Ok(n) => {
+                    if let Some(t) = self.tracks.get_mut(name) {
+                        t.feed(&buf[..n], &mut self.dial_replies);
+                    }
+                    out.data.push((name.clone(), buf[..n].to_vec()));
+                }
                 Err(_) => out.errors += 1,
             }
         }
         out
+    }
+
+    /// Forgets the dial replies and the open queries: the start of a poll.
+    pub(crate) fn reset_dial(&mut self) {
+        self.dial_replies.clear();
+        self.tracks.clear();
+    }
+
+    /// The raw replies to the dial query seen since the last reset.
+    pub(crate) fn take_dial_replies(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.dial_replies)
     }
 
     /// Handles one driver link call. The second value is true if the call
@@ -236,7 +318,17 @@ impl LinkSet {
             return refuse("link is unknown or cannot be written");
         };
         match l.write_all(&bytes) {
-            Ok(()) => (LinkResult::Written, false),
+            Ok(()) => {
+                if class == WriteClass::PureQuery {
+                    if let Some(table) = check.dial_table() {
+                        let t = self.tracks.entry(link.to_owned()).or_default();
+                        if t.expect.len() < MAX_TRACKED {
+                            t.expect.push_back(table.is_query(&bytes));
+                        }
+                    }
+                }
+                (LinkResult::Written, false)
+            }
             Err(e) => (
                 LinkResult::Failed {
                     reason: format!("write failed: {}", e.kind()),
