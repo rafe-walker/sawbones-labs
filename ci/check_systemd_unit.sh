@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check_systemd_unit.sh: `systemd-analyze verify` on a unit file, allowing
-# only the complaint that its ExecStart binary is missing. The bench host's
+# only the complaint that its ExecStart binary is missing. The S.A.W. host's
 # sawd.service is a template until the binary is installed on the brain,
 # so that one line is expected; any other line (an unknown key, a bad value,
 # a typo in a section name) fails.

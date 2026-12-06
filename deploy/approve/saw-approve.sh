@@ -1,11 +1,11 @@
 #!/bin/bash
-# saw-approve.sh: approve ONE serial message for the Sawbones bench, on the
+# saw-approve.sh: approve ONE serial message for the S.A.W., on the
 # owner's Mac, with the Touch ID key. PROVISIONAL. See docs/serial-send.md.
 #
 #   saw-approve.sh <request file> --key <key stub>   show, confirm, sign
 #   saw-approve.sh <request file> --show             show only, sign nothing
 #
-# The request file is the bench's canonical request (ten lines, version 3:
+# The request file is the S.A.W.'s canonical request (ten lines, version 3:
 # it names the device path the message may go to, and states that the port
 # is declared free of energy). This
 # script reads it once into memory, refuses anything it cannot show in
@@ -115,7 +115,7 @@ nanos=${l_expires#expires_at_unix_nanos=}
 purpose=${l_purpose#purpose=}
 hex=${l_bytes#bytes=}
 
-# One spelling only, as the bench requires: no "." or ".." component.
+# One spelling only, as the S.A.W. requires: no "." or ".." component.
 case "/$device/" in
   */./* | */../*) die "the device path has a . or .. component" ;;
 esac

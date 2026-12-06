@@ -1,7 +1,7 @@
 name: Pi OS stand-in brain
 
 # Boots the official Raspberry Pi OS Lite (64-bit) image on a free arm64 runner
-# as a stand-in for the bench brain, so the agent login kit (#328) and its
+# as a stand-in for the S.A.W. brain, so the agent login kit (#328) and its
 # attack suite can later run against Raspberry Pi OS's own sshd, sudo, PAM and
 # systemd instead of Ubuntu's (#359). This first version proves the harness
 # only: boot, print versions, reboot, compare boot ids, shut down.

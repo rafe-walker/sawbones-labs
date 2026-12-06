@@ -5,7 +5,7 @@
 #   1. it LOCKS the agent's account (account expiry: sshd and PAM refuse an expired
 #      account; it touches only the user sawagent, never the owner's own login).
 #      saw-maint-sweep.service lifts the lock after it has looked and found the
-#      bench clean; a masked, failed or slow sweep leaves it in place (fail closed).
+#      S.A.W. clean; a masked, failed or slow sweep leaves it in place (fail closed).
 #   2. it deletes the files that could still grant root to the limited login, or let it in:
 #        /run/saw-agent-keys          the agent's published SSH key (sshd reads the key only from
 #                                     here; on a tmpfs it is empty after a reboot anyway, and saw-ctl

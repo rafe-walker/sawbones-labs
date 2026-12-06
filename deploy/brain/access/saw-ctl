@@ -6,9 +6,9 @@
 # with its exact argument shape (a second check; this script is the first and
 # does not rely on it). See deploy/brain/access/README.md.
 #
-#   saw-ctl status                    the bench service's status
-#   saw-ctl logs [LINES]              the bench service's journal, LINES 1 to 500
-#   saw-ctl restart                   restart the bench service, nothing else
+#   saw-ctl status                    the S.A.W. service's status
+#   saw-ctl logs [LINES]              the S.A.W. service's journal, LINES 1 to 500
+#   saw-ctl restart                   restart the S.A.W. service, nothing else
 #   saw-ctl maint-request MINUTES     ask for a root window of 1 to 60 minutes
 #   saw-ctl maint-show ID             print the request exactly as it is verified
 #   saw-ctl maint-open ID             open the window (owner's SSH signature on stdin)
@@ -332,10 +332,10 @@ ensure_dir() {
 }
 
 # ensure_flag_dir: /run/sawbones is made by sawd.service (RuntimeDirectory=sawbones: owner sawbones, mode 0711), so it is
-# NOT root's on a brain whose bench service is running. That is expected, and the first CI run found the kit refusing it (round 10:
-# "a directory this command relies on is not trusted"). It is accepted when it is a plain directory owned by root or by the bench
+# NOT root's on a brain whose S.A.W. service is running. That is expected, and the first CI run found the kit refusing it (round 10:
+# "a directory this command relies on is not trusted"). It is accepted when it is a plain directory owned by root or by the S.A.W.
 # service user, not writable by group or others, below a trusted parent. Nothing security-relevant lives in it: the root rule is in
-# the root-only grant directory; the flag is written by root and is only for the bench to read. The bench user could delete or add
+# the root-only grant directory; the flag is written by root and is only for the S.A.W. to read. The sawbones user could delete or add
 # the flag (it can already stop its own service); the window itself does not depend on the flag being intact.
 ensure_flag_dir() {
     local st own mode bu
@@ -355,7 +355,7 @@ ensure_flag_dir() {
 
 # write_atomic DEST MODE CONTENT [TMPDIR]: a temporary file, then rename. Without TMPDIR the temporary file is made in the
 # destination's own directory, which is only safe when that directory is root-only. R364-39 (round 17): FLAG_DIR belongs to the
-# bench user, who could swap the temporary name for a symlink between mktemp and the write, so root would overwrite and chmod the
+# sawbones user, who could swap the temporary name for a symlink between mktemp and the write, so root would overwrite and chmod the
 # link's target. For such a destination TMPDIR is a root-only directory (0700, owned by root) on the same filesystem: the file is
 # made, written and chmod-ed there, and only the finished file is renamed into place (rename replaces a symlink at the destination,
 # it never writes through it).
@@ -373,7 +373,7 @@ write_atomic() {
     "$P_MV" -T -- "$tmp" "$dest" || { "$P_RM" -f -- "$tmp"; return 1; }
 }
 
-# read_flag_text: the flag lives in a directory the bench user controls, so it is never trusted and never read in a way that can
+# read_flag_text: the flag lives in a directory the sawbones user controls, so it is never trusted and never read in a way that can
 # block (R364-40): a FIFO swapped in after the type check would hang a plain read while the maint lock is held. The read is
 # bounded by timeout and capped at 4 KiB; anything odd leaves FLAG_TEXT empty and returns 1.
 FLAG_TEXT=""
@@ -383,7 +383,7 @@ read_flag_text() {
     FLAG_TEXT=$("$P_TIMEOUT" --kill-after=1 2 "$P_HEAD" -c 4096 -- "$FLAG_FILE" 2>/dev/null) || { FLAG_TEXT=""; return 1; }
 }
 
-# marker_request: the request id of the open window, from the root-only marker (never from the bench-owned flag).
+# marker_request: the request id of the open window, from the root-only marker (never from the sawbones-owned flag).
 marker_request() {
     local l
     [ -f "$MARKER_FILE" ] && [ ! -L "$MARKER_FILE" ] || return 1
@@ -394,7 +394,7 @@ marker_request() {
 }
 
 # marker_closes: the closing time of the open window, from a root-only file in the maintenance directory (#479 item 1;
-# never from the bench-owned flag). Not in the marker: the marker's directory is hashed by the tripwire, and the closing
+# never from the sawbones-owned flag). Not in the marker: the marker's directory is hashed by the tripwire, and the closing
 # time is only known after the manifest is taken.
 marker_closes() {
     local l
@@ -437,7 +437,7 @@ node_id() {
             if [[ $hex =~ ^[0-9a-f]{32}$ ]]; then printf '%s' "$hex"; return 0; fi
         fi
     fi
-    # Not readable as the bench's identity: the hash of the machine id (never
+    # Not readable as the S.A.W.'s identity: the hash of the machine id (never
     # the machine id itself, never anything the caller supplies).
     [ -f "$MACHINE_ID_FILE" ] || fail "refused: no node identity and no machine id"
     hex=$("$P_SHA256SUM" <"$MACHINE_ID_FILE" | "$P_CUT" -c1-32)
@@ -556,7 +556,7 @@ sshd_effective_ok() {
     return 0
 }
 
-# programs_root_only (round 9): every program this script runs as root, and the bench program the service runs
+# programs_root_only (round 9): every program this script runs as root, and the S.A.W. program the service runs
 # (sawd), must be reached only through root-owned directories that are not group- or world-writable, and be
 # root-owned and not group- or world-writable themselves. If the agent could write the directory holding sawd
 # or saw-ctl it could replace the program and run its own code through its allowed `saw-ctl restart`. Checked twice
@@ -786,7 +786,7 @@ req_path() { printf '%s/request-%s' "$MAINT_DIR" "$1"; }
 used_path() { printf '%s/used-%s' "$MAINT_DIR" "$1"; }
 replaced_path() { printf '%s/replaced-%s' "$MAINT_DIR" "$1"; }
 
-# window_open: only root-only paths count. The flag lives in the bench user's directory (R364-40), so the bench user
+# window_open: only root-only paths count. The flag lives in the sawbones user's directory (R364-40), so the sawbones user
 # creating or re-creating it must neither refuse a maint-open nor make a close fail (#479 items 2 and 3).
 window_open() {
     [ -e "$WINDOW_DROPIN" ] || [ -L "$WINDOW_DROPIN" ] || [ -e "$LEGACY_WINDOW_DROPIN" ] || [ -L "$LEGACY_WINDOW_DROPIN" ]
@@ -1424,7 +1424,7 @@ survivors() {
 # fixed root-only paths and needs no lock, so every close path runs it FIRST.
 revoke_grant() {
     "$P_RM" -f -- "$WINDOW_DROPIN" "$LEGACY_WINDOW_DROPIN" 2>/dev/null || true
-    # the flag is in the bench user's directory: it may have been replaced by a directory or anything else (rm -r never follows a link)
+    # the flag is in the sawbones user's directory: it may have been replaced by a directory or anything else (rm -r never follows a link)
     "$P_RM" -f -- "$FLAG_FILE" 2>/dev/null || "$P_RM" -rf --one-file-system -- "$FLAG_FILE" 2>/dev/null || true
     "$P_SYSTEMCTL" stop "$CLOSE_TIMER" >/dev/null 2>&1 || true
 }
@@ -1463,7 +1463,7 @@ do_close() {
         OUT_MSG='saw-ctl: no window is open'
         return 0
     fi
-    # the request id comes from the root-only marker; the bench-owned flag is only a bounded fallback (R364-40)
+    # the request id comes from the root-only marker; the sawbones-owned flag is only a bounded fallback (R364-40)
     local fl
     if fl=$(marker_request); then rid=$fl
     elif read_flag_text && [[ $FLAG_TEXT =~ request=([0-9a-f]{64}) ]]; then rid=${BASH_REMATCH[1]}
@@ -1842,7 +1842,7 @@ cmd_open() { # ID, signature on stdin
     # 5. the window marker (R364-26: a record, in a directory of its own, that a window was opened;
     # only a clean close removes it), a test that usermod works (R364-25: the close must be able to lock
     # the account; it also leaves /etc/shadow- holding the current contents, so that the opening and
-    # closing manifests compare like with like), the tripwire, then the grant: flag first (the bench
+    # closing manifests compare like with like), the tripwire, then the grant: flag first (the S.A.W.
     # refuses changes), the timer, and the root rule last.
     ensure_dir "$MARKER_DIR" 0700
     OPEN_PENDING=1 # from here until the grant is in place, any exit (a refusal, a signal, a failed step) removes what was made
@@ -2021,7 +2021,7 @@ cmd_maint_status() {
     # Everything is gathered first; nothing is printed while the lock is held.
     if window_open; then
         out+=$'window: OPEN\n'
-        # #479 item 1: the closing time is read from the root-only marker, never from the bench-owned flag
+        # #479 item 1: the closing time is read from the root-only marker, never from the sawbones-owned flag
         if cl=$(marker_closes); then
             out+="flag: closes_unix=$cl"$'\n'
             # R364-38: root in a window can stop the close timer; NOTAFTER ends the grant but nothing closes the window

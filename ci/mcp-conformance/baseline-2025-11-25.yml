@@ -7,12 +7,12 @@
 # fails the run, so this file can only shrink.
 #
 # Only two kinds of entry are allowed, each with a one-line reason above it:
-#   (a) a fixture tool or capability the bench does not offer;
+#   (a) a fixture tool or capability the S.A.W. does not offer;
 #   (b) an HTTP-transport rule that belongs to the later HTTP path (#211, #115),
 #       not to our server.
 # A failure that is our server's bug is fixed in the server, not listed here.
 server:
-  # (a) needs fixture tools, prompts, resources or capabilities the bench does not offer
+  # (a) needs fixture tools, prompts, resources or capabilities the S.A.W. does not offer
   - completion-complete:completion-complete
   - elicitation-sep1034-defaults:elicitation-sep1034-general
   - elicitation-sep1330-enums:elicitation-sep1330-general

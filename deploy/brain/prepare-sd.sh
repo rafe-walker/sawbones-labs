@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # prepare-sd.sh: set up a freshly flashed Raspberry Pi OS microSD card for the
-# S.A.W. bench brain (CM4 on a Waveshare CM4-IO-BASE-B). Run it on the Mac or a
+# S.A.W. brain (CM4 on a Waveshare CM4-IO-BASE-B). Run it on the Mac or a
 # Linux box with the card's boot partition mounted.
 #
 # Usage:

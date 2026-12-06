@@ -2,7 +2,7 @@ name: Fuzz (weekly)
 
 # cargo-fuzz on every decoder that reads outside bytes [#220]: the module
 # protocol frames, the Modbus RTU parser, approval messages and WorldText
-# fencing, and the bench MVP readers' parsers (meter replies, radar frames,
+# fencing, and the S.A.W. MVP readers' parsers (meter replies, radar frames,
 # serial capture files, Pinecil telemetry, network tool output and milli-unit
 # text). A crash fails the job and uploads the input as an artifact; nothing
 # is committed and no issue is opened (the token is read-only, so the red job

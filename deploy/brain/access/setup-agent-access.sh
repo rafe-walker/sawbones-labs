@@ -642,7 +642,7 @@ do_install() {
     RECORD_LINES+=("unit $BOOT_UNIT_NAME")
     RECORD_LINES+=("unit $SWEEP_UNIT_NAME")
     # R364-41: systemctl soft-reboot keeps /run, so root could leave a drop-in under /run/systemd/system that stops the boot unit and
-    # then soft-reboot past the close. The bench has no use for a soft reboot: both units are masked, and saw-ctl maint-open refuses
+    # then soft-reboot past the close. The S.A.W. has no use for a soft reboot: both units are masked, and saw-ctl maint-open refuses
     # while either is not masked. (systemd 254 and later: soft-reboot.target pulls in systemd-soft-reboot.service.)
     for u in "${SOFT_REBOOT_UNITS[@]}"; do
         if [ "$("$P_SYSTEMCTL" show -p LoadState --value "$u" 2>/dev/null || true)" != masked ]; then

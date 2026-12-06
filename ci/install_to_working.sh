@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install_to_working.sh: from a clean machine to a working MCP session (#336).
 #
-# Treats the machine it runs on as a stand-in for the bench brain. It follows
+# Treats the machine it runs on as a stand-in for the S.A.W. brain. It follows
 # deploy/brain/README.md ("Order of use", steps 4 and 6) AS WRITTEN: the `sudo`
 # commands are read out of that file and run word for word, from a staging
 # folder whose file names are the ones the README uses. Then it starts the real
@@ -230,7 +230,7 @@ install_present() {
 # GitHub-hosted runner has: the three variables, RUNNER_OS, the user "runner",
 # /home/runner/work, a workspace equal to this repository, and none of the
 # installation present. A Raspberry Pi has passwordless sudo, so this stands
-# between a mistaken run and the bench.
+# between a mistaken run and the S.A.W.
 guard_reason() {
     [ "$1" = true ] || { echo "CI=true is not set"; return 1; }
     [ "$2" = true ] || { echo "GITHUB_ACTIONS=true is not set"; return 1; }

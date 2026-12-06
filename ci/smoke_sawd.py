@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""End-to-end smoke for `sawd --sim` (bench MVP).
+"""End-to-end smoke for `sawd --sim` (S.A.W. MVP).
 
 Usage: ci/smoke_sawd.py PATH_TO_SAWD
        ci/smoke_sawd.py --self-test   (proves each checker refuses bad replies)
 
-Starts the simulated bench, speaks MCP to it over stdio (initialize, tools/list,
+Starts the simulated S.A.W., speaks MCP to it over stdio (initialize, tools/list,
 then one call to every tool), and checks the replies: one JSON message per
 line, the expected server name and tool list, no tool error, and the content
-of each reply (the bench says it is simulated, instruments are serving and none
+of each reply (the unit says it is simulated, instruments are serving and none
 withheld, a reading has a number and a unit, and each tool says something only
 it would), then a clean exit when stdin closes. Each tool's reply is also checked for the v1 result shape (design section 6):
 seven tools carry `structuredContent.saw` (shape, tool, latch, outside text,
@@ -68,10 +68,10 @@ def _count(text, pattern, what):
 
 
 def check_orient(text, mode="simulated"):
-    """The bench is up, serving instruments, with none withheld.
+    """The S.A.W. is up, serving instruments, with none withheld.
 
     `mode` is what the reply must call itself: "simulated" for `--sim` (the
-    smoke), "live" for a configured bench (ci/install_to_working.py)."""
+    smoke), "live" for a configured unit (ci/install_to_working.py)."""
     if f"({mode})" not in text:
         raise Broken(f"orient: not marked ({mode})")
     total = _count(text, r"(\d+) instrument\(s\)", "orient: instrument count")

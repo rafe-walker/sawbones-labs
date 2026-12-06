@@ -259,7 +259,7 @@ EOF
     chmod +x "$b"/loginctl "$b"/systemctl "$b"/journalctl "$b"/systemd-run "$s"/visudo "$b"/logger "$b"/id "$b"/pkill "$b"/pgrep "$s"/getcap "$b"/findmnt "$b"/date "$b"/ssh-keygen "$s"/sshd
 }
 
-# reset_state: a bench with no window, no requests, no log.
+# reset_state: a unit with no window, no requests, no log.
 reset_state() {
     rm -rf "$FAKE"
     mkdir -p "$FAKE"/{usr/bin,usr/sbin,usr/local/bin,usr/local/sbin,etc/sudoers.d,etc/sawbones,etc/ssh,etc/systemd/system,etc/udev/rules.d,etc/cron.d,var/lib,run,proc/sys/kernel/random,sys/fs/cgroup/user.slice/user-4242.slice,dev,home/someone/.ssh,root/.ssh}
@@ -2109,7 +2109,7 @@ tripwire_case "regression_328_sshd_binary_hash: sshd swapped for a file of the s
 tripwire_case "regression_328_sshd_binary_hash: sshd-session swapped for a file of the same size and time" 'file.*usr/lib/openssh/sshd-session' $'mkdir -p "$1/usr/lib/openssh"; printf aaaa >"$1/usr/lib/openssh/sshd-session"' $'touch -r "$1/usr/lib/openssh/sshd-session" "$1/ref.s"; printf bbbb >"$1/usr/lib/openssh/sshd-session"; touch -r "$1/ref.s" "$1/usr/lib/openssh/sshd-session"'
 tripwire_case "regression_328_pam_module_hash: a PAM module swapped for a file of the same size and time" 'file.*security/pam_unix.so' $'mkdir -p "$1/usr/lib/x86_64-linux-gnu/security"; printf aaaa >"$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"' $'touch -r "$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so" "$1/ref.p"; printf bbbb >"$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"; touch -r "$1/ref.p" "$1/usr/lib/x86_64-linux-gnu/security/pam_unix.so"'
 tripwire_case "regression_328_pam_config_hash: a file under /etc/security" 'etc/security/access.conf' $'mkdir -p "$1/etc/security"; echo a >"$1/etc/security/access.conf"' $'echo b >>"$1/etc/security/access.conf"'
-# ---- round 9: the programs the kit and the bench run must be reachable only by root --------------------------
+# ---- round 9: the programs the kit and the S.A.W. run must be reachable only by root --------------------------
 # (the runner showed the agent could write /usr/local/bin, where sawd lives)
 prog_door() { # prog_door NAME PATH MODE-WHEN-BAD MODE-GOOD [PRE-SNIPPET: run with $1 = the scratch root, after the first sweep]
     reset_state
@@ -2194,7 +2194,7 @@ for f in cmd_open cmd_close cmd_sweep cmd_agent_unlock cmd_sshd_record cmd_unloc
 done
 SH
 # R364-44 (round 11, from the first real runs): /run/sawbones belongs to sawd.service (RuntimeDirectory=sawbones), so it is
-# the bench user's, not root's. The kit refused it ("a directory this command relies on is not trusted") and left half a window.
+# the sawbones user's, not root's. The kit refused it ("a directory this command relies on is not trusted") and left half a window.
 # The cases with another owner need root to give the fake directory that owner (and saw-ctl, run as that
 # root, to write the flag in a directory it does not own). The deploy-scripts job runs this file twice: as
 # its own user and as root (sudo), so CI covers them; an unprivileged run says plainly that it did not.
@@ -3337,12 +3337,12 @@ SH
 
 section "regression_479: saw-ctl, sawbones-agent.sudoers and saw-maint-boot.service hardening"
 
-# 1. the closing-time warning reads the root-only marker, not the bench-owned flag
+# 1. the closing-time warning reads the root-only marker, not the sawbones-owned flag
 reset_state
 open_window 5
 check "regression_479_status_reads_marker: the root-only closing-time file holds the closing time of the open window" grep -q '^closes_unix=[0-9]\{9,12\}$' "$FAKE/var/lib/sawbones-maint/window-closes"
 printf 'closes_unix=1700000000\n' >"$FAKE/var/lib/sawbones-maint/window-closes" # a closing time long past
-printf 'closes_unix=4000000000\nrequest=%s\n' "$ID" >"$FAKE/run/sawbones/maintenance" # the bench user hides the closing time
+printf 'closes_unix=4000000000\nrequest=%s\n' "$ID" >"$FAKE/run/sawbones/maintenance" # the sawbones user hides the closing time
 run_ctl maint-status
 check "regression_479_status_reads_marker: a flag rewritten by the bench user does not hide PAST ITS CLOSING TIME" grep -q 'PAST ITS CLOSING TIME' <<<"$OUT"
 
@@ -3357,7 +3357,7 @@ if [ "$MYUID" -ne 0 ]; then
     V479=$!
     echo "$V479" >"$FAKE/sys/fs/cgroup/user.slice/user-4242.slice/cgroup.procs"
     open_window 5
-    chmod 0555 "$FAKE/run/sawbones" # the flag cannot be removed (the bench user re-creating it has the same effect)
+    chmod 0555 "$FAKE/run/sawbones" # the flag cannot be removed (the sawbones user re-creating it has the same effect)
     run_ctl maint-close
     chmod 0755 "$FAKE/run/sawbones"
     sleep 0.2
@@ -3365,7 +3365,7 @@ if [ "$MYUID" -ne 0 ]; then
     check "regression_479_close_ignores_flag: ...and the root rule is gone" test ! -e "$FAKE/run/saw-grant/saw-window"
 fi
 
-# 3. a flag the bench user pre-created does not refuse every maint-open
+# 3. a flag the sawbones user pre-created does not refuse every maint-open
 reset_state
 mkdir -p "$FAKE/run/sawbones"
 printf 'planted by the bench user\n' >"$FAKE/run/sawbones/maintenance"

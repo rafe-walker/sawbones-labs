@@ -1,5 +1,5 @@
 # >>> sawbones bench brain >>>
-# Lines for the S.A.W. bench brain: a CM4 on a Waveshare CM4-IO-BASE-B (Rev4).
+# Lines for the S.A.W. brain: a CM4 on a Waveshare CM4-IO-BASE-B (Rev4).
 # prepare-sd.sh appends this block to config.txt on the boot partition, between
 # the two marker lines. Running it again replaces the block; it is never added twice.
 # Each line names its source. "To verify" means not yet confirmed on our hardware.
@@ -44,7 +44,7 @@ dtoverlay=i2c-rtc,pcf85063a,i2c_csi_dsi
 dtoverlay=i2c-fan,emc2301,i2c_csi_dsi,midtemp=45000,maxtemp=65000
 
 # --- Audio off ----------------------------------------------------------------
-# Waveshare's RTC steps say to put a # in front of dtparam=audio=on. The bench
+# Waveshare's RTC steps say to put a # in front of dtparam=audio=on. The S.A.W.
 # needs no audio, so it is turned off here; a later dtparam wins. Why Waveshare
 # asks for it is not stated: to verify.
 # Source: https://www.waveshare.com/wiki/CM4-IO-BASE-B (RTC section)

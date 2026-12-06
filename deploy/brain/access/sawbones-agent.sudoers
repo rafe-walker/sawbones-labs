@@ -33,7 +33,7 @@ sawagent ALL=(root) NOPASSWD: /usr/local/sbin/saw-ctl ^unlock-show [0-9a-f]{64}$
 # /run: a tmpfs, so a reboot always clears it, and the rule carries NOTAFTER, so
 # sudo itself stops honouring it at the closing time even if every close step
 # fails. The directory is root:root 0700 and holds nothing else; it is kept apart
-# from /run/sawbones (the bench's own runtime files) so that no service's
+# from /run/sawbones (the S.A.W.'s own runtime files) so that no service's
 # RuntimeDirectory can ever own its parent. sudo checks the directory and the
 # files in it but not their parents, which is why nothing else may live here.
 # A missing directory is ignored by sudo.
