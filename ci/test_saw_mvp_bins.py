@@ -86,7 +86,7 @@ class Plan(unittest.TestCase):
         build, skipped = bmb.plan(["sawbones-lib-only", "sawbones-host"], METADATA)
         self.assertEqual(len(bmb.problems(build, skipped)), 1)
 
-    def test_binaries_that_need_a_feature_are_not_built(self):
+    def test_regression_629_binaries_that_need_a_feature_are_not_built(self):
         build, skipped = bmb.plan(["driver-host"], METADATA)
         self.assertEqual(build, [("driver-host", ["spawn"])])
         self.assertEqual(skipped, [])
@@ -95,7 +95,7 @@ class Plan(unittest.TestCase):
         build, skipped = bmb.plan(["tests-only"], METADATA)
         self.assertEqual(skipped, [("tests-only", "has no binary target")])
 
-    def test_the_shipped_list_has_the_spawner_and_the_drivers(self):
+    def test_regression_629_the_shipped_list_has_the_spawner_and_the_drivers(self):
         names = bmb.read_list(Path(__file__).with_name("saw-mvp-bins.txt").read_text())
         for name in ["sawbones-driver-host", "saw-driver-owon-xdm", "saw-driver-sysfs-sensors"]:
             self.assertIn(name, names)

@@ -319,9 +319,11 @@ def run_session(cmd, settle_s=60, principal=None):
                     # inventory prints each instrument's last start or identify
                     # error ("last call: ..."), the reason a withheld one is withheld.
                     if tool != "inventory":
+                        # Raw, without the shape check: this is a diagnostic.
                         try:
-                            print(f"session: inventory at the deadline:\n{call('inventory', {})}", file=sys.stderr)
-                        except Broken as why:
+                            raw = request("tools/call", {"name": "inventory", "arguments": {}})
+                            print(f"session: inventory at the deadline:\n{json.dumps(raw, indent=1)}", file=sys.stderr)
+                        except Exception as why:  # noqa: BLE001 - diagnostics only
                             print(f"session: inventory failed too: {why}", file=sys.stderr)
                     raise Broken(f"{e} (after {tries} tries over {settle_s} s)")
                 time.sleep(1)
