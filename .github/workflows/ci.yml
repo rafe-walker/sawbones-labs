@@ -237,10 +237,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Rust toolchain
-        # rustup reads rust-toolchain.toml: version, components and profile.
+      - name: Install the pinned Rust toolchain (compiler only)
+        # Only the channel from rust-toolchain.toml, profile minimal: no
+        # rustfmt, clippy, llvm-tools or extra targets, which this job never
+        # uses (#581). The lint job keeps the full set.
         run: |
-          rustup show active-toolchain || rustup toolchain install
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
           rustc --version
           cargo --version
       # Cache family: x86-dev; saver (#455).
@@ -350,10 +353,13 @@ jobs:
             echo "::error::CI must be true for this job"
             exit 1
           fi
-      - name: Install the pinned Rust toolchain
-        # rustup reads rust-toolchain.toml: version, components and profile.
+      - name: Install the pinned Rust toolchain (compiler only)
+        # Only the channel from rust-toolchain.toml, profile minimal: no
+        # rustfmt, clippy, llvm-tools or extra targets, which this job never
+        # uses (#581). The lint job keeps the full set.
         run: |
-          rustup show active-toolchain || rustup toolchain install
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
           rustc --version
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
