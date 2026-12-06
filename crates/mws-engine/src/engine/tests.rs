@@ -273,6 +273,27 @@ impl Domain for Toy {
         }
     }
 
+    fn inverse(
+        &self,
+        step: &Step,
+        before: Option<&Value>,
+        after: Option<&Version>,
+    ) -> Option<Step> {
+        if step.kind != "item.update" {
+            return None;
+        }
+        let title = before?.get("title")?.clone();
+        Some(Step {
+            kind: "item.update".into(),
+            target: step.target.clone(),
+            args: json!({ "title": title }).as_object().cloned()?,
+            if_version: after.cloned(),
+            bind: None,
+            fences: BTreeMap::new(),
+            for_each: None,
+        })
+    }
+
     fn prepare(
         &self,
         _ctx: &Ctx<'_>,
@@ -649,11 +670,135 @@ fn ordered_stop_is_partial_and_all_or_nothing_is_unknown() {
     assert_eq!(m["outcome"], "partial", "{m}");
     assert_eq!(m["items"][2]["outcome"], "not_attempted");
     assert_eq!(toy.title("T-1"), "ok");
+    // The first step is a create, which the toy has no inverse for, so the
+    // failure after it is still unknown (an update first would now roll back).
     let (mut e, _) = ordered();
-    let plan = e.plan(&c(&p, 0), steps(), Guarantee::AllOrNothing).unwrap();
+    let mut unput = steps();
+    unput[0] = step("item.create", None, json!({"title": "kept"}), None);
+    let plan = e.plan(&c(&p, 0), unput, Guarantee::AllOrNothing).unwrap();
     let m = mws(&e.commit(&c(&p, 1), &plan.id(), "key-stop-2"));
     assert_eq!(m["outcome"], "unknown", "{m}");
     assert_eq!(e.journal().unsettled().unwrap().len(), 0);
+}
+
+fn fail_second() -> Vec<Step> {
+    vec![
+        step("item.update", Some("T-1"), json!({"title": "one"}), None),
+        step("item.update", Some("T-2"), json!({"title": "two"}), None),
+        step(
+            "item.update",
+            Some("T-2"),
+            json!({"title": "FAIL_APPLY"}),
+            None,
+        ),
+        step("item.create", None, json!({"title": "never"}), None),
+    ]
+}
+
+#[test]
+fn putback_all_or_nothing_rolls_back_landed_steps() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), fail_second(), Guarantee::AllOrNothing)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-pb-1");
+    let m = mws(&r);
+    assert_eq!(m["outcome"], "not_applied", "{m}");
+    assert_eq!(m["items"][0]["outcome"], "not_applied");
+    assert_eq!(m["items"][0]["code"], "rolled_back");
+    assert_eq!(m["items"][1]["code"], "rolled_back");
+    assert_eq!(m["items"][2]["outcome"], "not_applied");
+    assert!(m["items"][2].get("code").is_none_or(Value::is_null));
+    assert_eq!(m["items"][3]["outcome"], "not_attempted");
+    assert_eq!(m["changed"], json!([]));
+    // The failed step's refusal is kept, with the put-back beside it.
+    let refusal = &r.to_json()["engine"]["refusal"];
+    assert_eq!(refusal["step"], 2, "{refusal}");
+    assert_eq!(refusal["put_back"]["result"], "rolled_back");
+    assert_eq!(refusal["put_back"]["steps"], json!([1, 0]));
+    assert_eq!(toy.title("T-1"), "item T-1");
+    assert_eq!(toy.title("T-2"), "item T-2");
+    assert_eq!(e.journal().unsettled().unwrap().len(), 0);
+    // The key stays bound: the same request replays, another is refused.
+    let again = e.commit(&c(&p, 2), &plan.id(), "key-pb-1");
+    assert_eq!(mws(&again)["replayed"], true);
+    assert_eq!(mws(&again)["outcome"], "not_applied");
+    assert_eq!(mws(&again)["items"][1]["code"], "rolled_back");
+}
+
+#[test]
+fn putback_missing_inverse_is_unknown_and_names_the_step() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let steps = vec![
+        step("item.update", Some("T-1"), json!({"title": "one"}), None),
+        step("item.create", None, json!({"title": "made"}), None),
+        step(
+            "item.update",
+            Some("T-2"),
+            json!({"title": "FAIL_APPLY"}),
+            None,
+        ),
+    ];
+    let plan = e.plan(&c(&p, 0), steps, Guarantee::AllOrNothing).unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-pb-2");
+    let m = mws(&r);
+    assert_eq!(m["outcome"], "unknown", "{m}");
+    assert_eq!(m["items"][0]["outcome"], "unknown");
+    assert_eq!(m["items"][1]["outcome"], "unknown");
+    let pb = &r.to_json()["engine"]["refusal"]["put_back"];
+    assert_eq!(pb["step"], 1);
+    assert_eq!(pb["reason"], "no_inverse");
+    // Nothing was put back, since one landed step could not be.
+    assert_eq!(toy.title("T-1"), "one");
+}
+
+#[test]
+fn putback_failing_inverse_is_unknown_and_names_the_step() {
+    let (mut e, toy) = ordered();
+    // Putting T-1 back means writing this title, which the toy refuses.
+    toy.st.borrow_mut().items.get_mut("T-1").unwrap().title = "FAIL_APPLY".into();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), fail_second(), Guarantee::AllOrNothing)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-pb-3");
+    let m = mws(&r);
+    assert_eq!(m["outcome"], "unknown", "{m}");
+    // T-2 was put back; T-1's inverse failed, so it is the unknown one.
+    assert_eq!(m["items"][1]["code"], "rolled_back");
+    assert_eq!(m["items"][0]["outcome"], "unknown");
+    let pb = &r.to_json()["engine"]["refusal"]["put_back"];
+    assert_eq!(pb["step"], 0);
+    assert_eq!(pb["reason"], "inverse_failed");
+    assert_eq!(pb["code"], "store_full");
+    assert_eq!(toy.title("T-2"), "item T-2");
+    assert_eq!(toy.title("T-1"), "one");
+    let again = mws(&e.commit(&c(&p, 2), &plan.id(), "key-pb-3"));
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["outcome"], "unknown");
+}
+
+#[test]
+fn putback_ordered_stop_and_first_step_failure_are_unchanged() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), fail_second(), Guarantee::OrderedStop)
+        .unwrap();
+    let m = mws(&e.commit(&c(&p, 1), &plan.id(), "key-pb-4"));
+    assert_eq!(m["outcome"], "partial", "{m}");
+    assert_eq!(toy.title("T-1"), "one");
+    let one = vec![step(
+        "item.update",
+        Some("T-2"),
+        json!({"title": "FAIL_APPLY"}),
+        None,
+    )];
+    let plan = e.plan(&c(&p, 2), one, Guarantee::AllOrNothing).unwrap();
+    let m = mws(&e.commit(&c(&p, 3), &plan.id(), "key-pb-5"));
+    assert_eq!(m["outcome"], "not_applied");
 }
 
 #[test]
