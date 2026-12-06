@@ -1939,18 +1939,21 @@ max_skew_ms = 2000
         assert!(message(&meter_with(&six.replace("/opt/x/exe", "exe"))).contains("driver_exe"));
     }
 
+    /// Every kind may name a driver now (#534, step 8), and a driver entry
+    /// does not loosen what an entry's other keys may be: a network check
+    /// still takes no serial port.
     #[test]
-    fn only_the_meter_the_sensors_the_radar_the_taps_and_the_iron_may_name_a_driver() {
+    fn a_driver_entry_does_not_loosen_the_other_keys_of_its_kind() {
         let text = format!(
-            "[[instrument]]\nid = \"b\"\nkind = \"brain\"\n{}",
-            all_six()
-        );
-        assert!(message(&text).contains("does not apply"));
-        let text = format!(
-            "[[instrument]]\nid = \"b\"\nkind = \"netcheck\"\nport = \"/dev/x\"\n{}",
+            "[[instrument]]\nid = \"n\"\nkind = \"netcheck\"\ninterface = \"eth0\"\nport = \"/dev/x\"\n{}",
             all_six()
         );
         assert!(message(&text).contains("does not apply"), "netcheck");
+        let text = format!(
+            "[[instrument]]\nid = \"b\"\nkind = \"brain\"\nport = \"/dev/x\"\n{}",
+            all_six()
+        );
+        assert!(message(&text).contains("does not apply"), "brain");
     }
 
     /// #534 step 7: a Pinecil entry takes the six driver keys and keeps its

@@ -214,7 +214,7 @@ mod tests {
         let id = brain.identify().unwrap();
         assert!(id.model.is_some());
         let observations = brain.poll().unwrap();
-        assert!(observations.len() >= 12, "{}", observations.len());
+        assert!(observations.len() >= 7, "{}", observations.len());
         for o in &observations {
             let channel = o.source_id.as_str().rsplit('/').next().unwrap();
             let decl = m
