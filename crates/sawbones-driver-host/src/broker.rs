@@ -745,6 +745,8 @@ mod tests {
                         "connect",
                         &[
                             "--system",
+                            "--json=short",
+                            "--no-pager",
                             "--timeout={timeout}",
                             "call",
                             "org.bluez",
@@ -758,6 +760,8 @@ mod tests {
                         "lie",
                         &[
                             "--system",
+                            "--json=short",
+                            "--no-pager",
                             "--timeout={timeout}",
                             "call",
                             "org.bluez",

@@ -2086,7 +2086,8 @@ max_skew_ms = 2000
                 "dep:sawbones-xdm1241",
                 "in-process-sensors",
                 "in-process-radar",
-                "in-process-taps"
+                "in-process-taps",
+                "in-process-iron"
             ]
         );
     }
