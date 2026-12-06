@@ -90,7 +90,9 @@ run() {
 DRIVERS="saw-driver-owon-xdm saw-driver-sysfs-sensors"
 
 for b in saw-driver-spawn saw-driver-launch $DRIVERS; do
-    [ -f "$BIN_DIR/$b" ] && [ ! -L "$BIN_DIR/$b" ] || die "$b missing from $BIN_DIR (or a link)"
+    if [ ! -f "$BIN_DIR/$b" ] || [ -L "$BIN_DIR/$b" ]; then
+        die "$b missing from $BIN_DIR (or a link)"
+    fi
 done
 UNIT="$REPO/deploy/brain/saw-driver-spawn.service"
 [ -f "$UNIT" ] || die "saw-driver-spawn.service not found under $REPO/deploy/brain"
@@ -109,10 +111,12 @@ for b in $DRIVERS; do
     [ -f "$m" ] || die "manifest missing: $m"
     name=$(manifest_field "$m" name) || die "$m: no driver.name"
     version=$(manifest_field "$m" version) || die "$m: no driver.version"
-    [[ "$name" =~ ^[a-z0-9_.]{1,32}$ ]] && [ "$name" != . ] && [ "$name" != .. ] \
-        || die "$m: driver name '$name' is not [a-z0-9_.]{1,32}"
-    [[ "$version" =~ ^[0-9a-z.+-]{1,32}$ ]] && [ "$version" != . ] && [ "$version" != .. ] \
-        || die "$m: driver version '$version' is not [0-9a-z.+-]{1,32}"
+    if ! [[ "$name" =~ ^[a-z0-9_.]{1,32}$ ]] || [ "$name" = . ] || [ "$name" = .. ]; then
+        die "$m: driver name '$name' is not [a-z0-9_.]{1,32}"
+    fi
+    if ! [[ "$version" =~ ^[0-9a-z.+-]{1,32}$ ]] || [ "$version" = . ] || [ "$version" = .. ]; then
+        die "$m: driver version '$version' is not [0-9a-z.+-]{1,32}"
+    fi
 done
 
 # ---- the driver user and the spawner -----------------------------------------
