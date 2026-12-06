@@ -94,11 +94,13 @@ done
 features() {
   cargo tree --locked -p sawbones-mvp-host -e normal,build --target all --prefix none -f '{p} [{f}]' "$@"
 }
-if features --no-default-features | grep -q 'dynamic-drivers'; then
+release_features="$(features --no-default-features)"
+asked_features="$(features --no-default-features --features dynamic-drivers)"
+if grep -q 'dynamic-drivers' <<<"$release_features"; then
   echo "::error::the release build of sawd (no dev-dependencies, no features) turns on the cargo feature 'dynamic-drivers', so it would admit dynamically linked drivers. Only test builds may enable it (#534)."
   status=1
 fi
-if ! features --no-default-features --features dynamic-drivers | grep -q 'dynamic-drivers'; then
+if ! grep -q 'dynamic-drivers' <<<"$asked_features"; then
   echo "::error::self-test: asking for 'dynamic-drivers' did not show it in the feature walk; the check is blind."
   status=1
 fi

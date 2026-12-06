@@ -122,6 +122,12 @@ pub fn check_static_executable(bytes: &[u8], expected_machine: u16) -> Result<()
         Some(_) => return Err(StaticExeError::BadEndian),
         None => return Err(StaticExeError::Malformed),
     };
+    // Both machines a driver can be admitted for are 64-bit little-endian;
+    // a header that says otherwise would be read here in a layout the
+    // kernel does not use, so it is refused before any field is read.
+    if matches!(expected_machine, 62 | 183) && (!wide || big) {
+        return Err(StaticExeError::BadClass);
+    }
     let r = Reader { b: bytes, big };
     let e_type = r.u16(16)?;
     if e_type != 2 && e_type != 3 {
@@ -338,6 +344,23 @@ mod tests {
             check_static_executable(&b, X86),
             Err(StaticExeError::Malformed)
         );
+    }
+
+    #[test]
+    fn regression_534_static_driver_a_32_bit_header_for_a_64_bit_host_is_refused() {
+        for (class, endian) in [(1u8, 1u8), (2, 2), (1, 2)] {
+            let mut b = vec![0u8; 64];
+            b[..4].copy_from_slice(b"\x7fELF");
+            b[4] = class;
+            b[5] = endian;
+            b[16..18].copy_from_slice(&2u16.to_le_bytes());
+            b[18..20].copy_from_slice(&62u16.to_le_bytes());
+            assert_eq!(
+                check_static_executable(&b, 62),
+                Err(StaticExeError::BadClass),
+                "class {class} endian {endian}"
+            );
+        }
     }
 
     #[test]
