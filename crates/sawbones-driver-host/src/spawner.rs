@@ -262,7 +262,7 @@ const REAP_INTERVAL: Duration = Duration::from_millis(250);
 /// where that file is not there. Killing only the driver would leave what it
 /// forked running.
 fn kill_group(dir: &Path) {
-    if std::fs::write(dir.join("cgroup.kill"), "1").is_ok() {
+    if write_existing(&dir.join("cgroup.kill"), "1").is_ok() {
         return;
     }
     if let Ok(list) = std::fs::read_to_string(dir.join("cgroup.procs")) {
@@ -288,6 +288,44 @@ fn remove_dir_retry(dir: &Path, tries: u32, delay: Duration) -> bool {
         }
     }
     false
+}
+
+/// Whether `name` is a driver cgroup this spawner makes: `driver-<pid>-<n>`.
+fn is_driver_group_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("driver-") else {
+        return false;
+    };
+    let mut parts = rest.split('-');
+    let digits =
+        |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
+}
+
+/// Kills and removes the driver cgroups an earlier spawner left in `root`
+/// (it crashed, or was killed, before it could clean up), and returns how
+/// many are gone. Call it once at start, before the first connection: the
+/// spawner is the only maker of `driver-<pid>-<n>` groups in its delegated
+/// cgroup, so none of them can be live then. Anything else in `root` stays.
+pub fn clean_stale_groups(root: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut cleaned = 0;
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if !is_dir || !is_driver_group_name(&name) {
+            continue;
+        }
+        let dir = entry.path();
+        kill_group(&dir);
+        if remove_dir_retry(&dir, REMOVE_TRIES, REMOVE_DELAY) {
+            cleaned += 1;
+        }
+    }
+    cleaned
 }
 
 /// A cgroup for one process. Dropping it kills everything in it and removes
@@ -787,6 +825,41 @@ mod tests {
     }
 
     #[test]
+    fn regression_586_stale_driver_groups_are_removed_at_start_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("saw-spawn-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "driver-12-0",
+            "driver-7-31",
+            "driver-x-1",
+            "driver-1",
+            "driver-1-2-3",
+            "other",
+            "driver--1",
+        ] {
+            std::fs::create_dir(dir.join(name)).unwrap();
+        }
+        std::fs::write(dir.join("driver-9-9"), "a file").unwrap();
+        assert_eq!(clean_stale_groups(&dir), 2);
+        for gone in ["driver-12-0", "driver-7-31"] {
+            assert!(!dir.join(gone).exists(), "{gone}");
+        }
+        for kept in [
+            "driver-x-1",
+            "driver-1",
+            "driver-1-2-3",
+            "other",
+            "driver--1",
+            "driver-9-9",
+        ] {
+            assert!(dir.join(kept).exists(), "{kept}");
+        }
+        assert_eq!(clean_stale_groups(&dir.join("missing")), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_configuration_refuses_root_and_the_daemons_own_user() {
         assert!(config().validate().is_ok());
         let mut c = config();
@@ -931,7 +1004,10 @@ mod tests {
     #[test]
     fn killing_a_group_writes_one_to_cgroup_kill() {
         // A plain directory stands in for the cgroup: the file is just a file.
+        // A real cgroup has `cgroup.kill` already and the spawner never
+        // creates it (#586), so the test makes it first.
         let dir = scratch("kill");
+        std::fs::write(dir.join("cgroup.kill"), "").unwrap();
         kill_group(&dir);
         assert_eq!(
             std::fs::read_to_string(dir.join("cgroup.kill")).unwrap(),
