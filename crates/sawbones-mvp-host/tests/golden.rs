@@ -20,7 +20,10 @@ fn check(file: &str, got: &Value) {
         std::fs::write(&path, &text).unwrap();
     }
     let want = std::fs::read_to_string(&path).expect("golden file; bless it");
-    assert_eq!(text, want, "{file} changed: review, then bless");
+    assert_eq!(
+        text, want,
+        "{file} changed: review, then bless. Now:\n{text}"
+    );
 }
 
 #[test]

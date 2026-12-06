@@ -43,6 +43,7 @@ pub mod spawn_client;
 pub mod spawn_wire;
 #[cfg(target_os = "linux")]
 pub mod spawner;
+pub mod widen;
 
 pub use admit::{Admission, AdmitError, AdmittedDriver};
 pub use broker::{
@@ -50,8 +51,9 @@ pub use broker::{
 };
 pub use config::{Limits, ProcLimits, SpawnSpec};
 pub use process::{CallError, Stats, StatsSnapshot};
-pub use remote::{RemoteConfig, RemoteInstrument, RemoteState};
+pub use remote::{RemoteConfig, RemoteInstrument, RemoteState, SwapError, SwapTo};
 pub use scpi::ScpiMeterTable;
+pub use widen::{widening, Widening};
 
 /// Lowercase hexadecimal SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {

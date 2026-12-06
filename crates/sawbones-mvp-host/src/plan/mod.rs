@@ -163,6 +163,11 @@ pub trait UnitView {
     /// version of the instrument's readings (they move with every poll); the
     /// hold state itself is checked again at commit.
     fn instrument_enrolled(&self, id: &str) -> bool;
+    /// Whether the instrument was detached by a reload: still listed, with
+    /// stale values, but without a driver. Hold and capture steps refuse it.
+    fn instrument_detached(&self, _id: &str) -> bool {
+        false
+    }
     /// The content version of a stored set of readings (`rd-N`) the
     /// principal may see, if it exists.
     fn handle_version(&self, principal: &Principal, handle: &str) -> Option<String>;
@@ -550,6 +555,13 @@ fn check_step(
                 );
                 return step;
             }
+            if view.instrument_detached(&op.target) {
+                step.verdict = refused(
+                    "instrument_detached",
+                    "target: an instrument whose inventory state is not detached",
+                );
+                return step;
+            }
             step.target_seen = true;
             let fact = if let Some(h) = view.hold_on(&op.target) {
                 if &h.principal == principal {
@@ -608,6 +620,13 @@ fn check_step(
                 step.verdict = refused(
                     "no_such_instrument",
                     "target: an instrument id from inventory",
+                );
+                return step;
+            }
+            if view.instrument_detached(&op.target) {
+                step.verdict = refused(
+                    "instrument_detached",
+                    "target: an instrument whose inventory state is not detached",
                 );
                 return step;
             }

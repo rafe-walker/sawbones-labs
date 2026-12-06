@@ -338,8 +338,11 @@ There is no agent argument, field or tool path that moves a mark up (red-team ca
 | `already_capturing` | `capture.start` on an instrument that has a running capture. | added (#451, D 9.1) |
 | `no_such_job` | `capture.stop` or `job.cancel` names a job that is not the caller's (another principal's job reads as none). | added (#451) |
 | `no_such_plan`, `plan_expired` | At commit: the plan id is unknown, used, void after a restart or another principal's; or its 600 s passed. | added (D 9.2) |
+| `instrument_detached` | The handle, read, wait or plan step names an instrument that a signed configuration reload detached (#534, `docs/driver-contract.md` section 5). The instrument stays in `inventory` with state `detached` and its last values, stale; `read`, a `wait_for` source and a hold or capture step on it are refused. | added (#534) |
 
 Words of `plan`'s structured half (#501): a step's `verdict` is `would_apply`, `no_op` or `refused`, and its `code` is one of the codes above or null. A refusal carries `steps` with only `index`, `verdict` and `code` per step. A plan's `after` is a list of `records_added`, `holds_changed`, `settings_changed` and `settings_unchanged`.
+
+Words for the reload and the inventory (#534): an instrument's inventory `state` is `starting`, `serving`, `withheld`, `restarting` or `detached`. `inventory_epoch` is a whole number that starts at 1 and goes up by one for each attach, detach or driver swap. `wait_for` takes `inventory_epoch_changed_from` and ends with outcome `epoch_changed` when the epoch is another number.
 
 ## 8. Codes of `invoke_safe` (phase B, #449)
 

@@ -230,6 +230,7 @@
           "why": null
         }
       ],
+      "inventory_epoch": 1,
       "kind": "instruments",
       "latch": {
         "by": "host_start",

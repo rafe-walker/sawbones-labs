@@ -315,7 +315,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -421,6 +422,11 @@
                   "withheld"
                 ],
                 "type": "object"
+              },
+              "inventory_epoch": {
+                "description": "Goes up on every attach, detach and driver swap: if it is not the one you last saw, call inventory.",
+                "minimum": 1,
+                "type": "integer"
               },
               "latch": {
                 "additionalProperties": false,
@@ -1373,7 +1379,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -1387,6 +1394,30 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "driver": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "pattern": "^[a-z0-9_.]{1,32}$",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "pattern": "^[0-9a-z.+-]{1,32}$",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "version"
+                      ],
+                      "type": "object"
+                    },
                     "health": {
                       "additionalProperties": false,
                       "properties": {
@@ -1470,7 +1501,9 @@
                       "enum": [
                         "starting",
                         "serving",
-                        "withheld"
+                        "withheld",
+                        "restarting",
+                        "detached"
                       ],
                       "type": "string"
                     },
@@ -1496,6 +1529,11 @@
                   "type": "object"
                 },
                 "type": "array"
+              },
+              "inventory_epoch": {
+                "description": "Goes up on every attach, detach and driver swap: an agent compares it with the one it last saw, and wait_for can wait for it to change.",
+                "minimum": 1,
+                "type": "integer"
               },
               "kind": {
                 "enum": [
@@ -1934,7 +1972,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -2362,7 +2401,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -2926,7 +2966,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -3253,7 +3294,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -3732,7 +3774,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -4238,7 +4281,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -4627,6 +4671,7 @@
                     "enum": [
                       "invalid_arguments",
                       "unknown_instrument",
+                      "instrument_detached",
                       "store_full",
                       "bad_handle",
                       "no_such_handle",
@@ -4673,6 +4718,7 @@
                     "enum": [
                       "arguments_fit_schema",
                       "instrument_is_configured",
+                      "instrument_is_attached",
                       "session_store_has_room",
                       "value_is_read_handle",
                       "handle_is_in_store",
@@ -4719,6 +4765,7 @@
                     "enum": [
                       "arguments_outside_schema",
                       "instrument_not_configured",
+                      "instrument_detached",
                       "session_store_exhausted",
                       "not_a_read_handle",
                       "handle_not_in_store",
@@ -4975,7 +5022,7 @@
         "additionalProperties": false,
         "properties": {
           "any": {
-            "description": "One to four conditions; the call returns when the first holds.",
+            "description": "One to four conditions; the call returns when the first holds. May be left out only with inventory_epoch_changed_from.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -5025,8 +5072,13 @@
               "type": "object"
             },
             "maxItems": 4,
-            "minItems": 1,
+            "minItems": 0,
             "type": "array"
+          },
+          "inventory_epoch_changed_from": {
+            "description": "An inventory_epoch from orient or inventory: the call also returns, with outcome epoch_changed, as soon as the epoch is another number (an instrument was attached, detached or had its driver swapped).",
+            "minimum": 1,
+            "type": "integer"
           },
           "response_format": {
             "description": "detailed adds when each last reading was received and the poll period.",
@@ -5044,9 +5096,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "any"
-        ],
+        "required": [],
         "type": "object"
       },
       "name": "wait_for",
@@ -5219,7 +5269,8 @@
                       "bad_decimal",
                       "unknown_source",
                       "not_in_this_phase",
-                      "cursor_not_built"
+                      "cursor_not_built",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -5228,6 +5279,10 @@
                   "code"
                 ],
                 "type": "object"
+              },
+              "inventory_epoch": {
+                "minimum": 0,
+                "type": "integer"
               },
               "latch": {
                 "additionalProperties": false,
@@ -5295,7 +5350,8 @@
               "outcome": {
                 "enum": [
                   "met",
-                  "timed_out"
+                  "timed_out",
+                  "epoch_changed"
                 ],
                 "type": "string"
               },
@@ -5494,7 +5550,8 @@
                       "within_too_short",
                       "too_many_conditions",
                       "already_capturing",
-                      "no_such_job"
+                      "no_such_job",
+                      "instrument_detached"
                     ],
                     "type": "string"
                   }
@@ -5709,7 +5766,8 @@
                         "within_too_short",
                         "too_many_conditions",
                         "already_capturing",
-                        "no_such_job"
+                        "no_such_job",
+                        "instrument_detached"
                       ],
                       "type": [
                         "string",

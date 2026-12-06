@@ -291,7 +291,11 @@ enum Req {
     WaitCheck {
         sources: Vec<String>,
         since: Vec<Option<i64>>,
-        reply: SyncSender<Result<Vec<wait::Sample>, usize>>,
+        reply: SyncSender<Result<(Vec<wait::Sample>, u64), usize>>,
+    },
+    /// Reload the configuration file (hot attach, detach and driver swap).
+    Reload {
+        reply: SyncSender<Result<Vec<String>, String>>,
     },
     Stop,
 }
@@ -343,6 +347,25 @@ impl Stopper {
     #[must_use]
     pub fn stores_held(&self) -> usize {
         self.inner.stores.load(Ordering::SeqCst)
+    }
+
+    /// Asks the daemon to reload its configuration file now, as a reload
+    /// request in the state directory does (the same checks: the signature,
+    /// a serial above the running one, nothing changed but instruments).
+    /// Returns the report lines of an applied reload, or why it was refused.
+    ///
+    /// # Errors
+    ///
+    /// The reason the reload was refused, or that the bench thread is gone.
+    pub fn reload(&self) -> Result<Vec<String>, String> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        self.inner
+            .tx
+            .send(Req::Reload { reply })
+            .map_err(|_| "the bench thread is gone".to_owned())?;
+        answer
+            .recv_timeout(Duration::from_secs(120))
+            .map_err(|_| "the bench thread did not answer".to_owned())?
     }
 
     /// Asks the daemon to stop: the bench thread ends, connections close
@@ -557,9 +580,16 @@ pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
     let heartbeat = Duration::from_secs(config.heartbeat_s);
     let dir = state_dir.to_path_buf();
     let opener_clock = Arc::clone(&clock);
+    let attach_clock = Arc::clone(&opener_clock);
     let mut host = Host::new(config, clock, move |c| {
         real_opener_in(c, Arc::clone(&opener_clock), Some(dir.clone()))
     });
+    // A reload (a newly signed configuration, #534) opens and admits with the
+    // same real readers.
+    host.set_attacher(Box::new(crate::readers::RealAttacher::new(
+        attach_clock,
+        Some(state_dir.to_path_buf()),
+    )));
     // If the outbox cannot open, the bench still serves readings and
     // orient says the outbox is off.
     match OutboxSink::open(state_dir, stated, heartbeat) {
@@ -942,13 +972,20 @@ fn unit_thread<F>(
             );
             return;
         }
+        poll_reload_request(&mut bench, ctx);
         match rx.recv_timeout(wait(bench.host())) {
+            Ok(Req::Reload { reply }) => {
+                let _ = reply.send(do_reload(&mut bench, ctx));
+            }
             Ok(Req::WaitCheck {
                 sources,
                 since,
                 reply,
             }) => {
-                let _ = reply.send(wait::check(bench.host(), &sources, &since));
+                let epoch = bench.host().inventory_epoch();
+                let _ = reply.send(
+                    wait::check(bench.host(), &sources, &since).map(|samples| (samples, epoch)),
+                );
             }
             Ok(Req::Call {
                 conn,
@@ -1000,10 +1037,168 @@ fn unit_thread<F>(
         if let Some(due) = bench.host().next_due() {
             if due.nanos_since(bench.host().now()) <= 0 {
                 bench.host_mut().tick();
+                bench.record_driver_events();
                 bench.observe();
                 bench.maintain_handles();
             }
         }
+    }
+}
+
+/// The file a reload is asked for with, in the state directory: one line,
+/// a nonce of 1 to 64 letters and digits. The reply is [`RELOAD_REPORT`].
+pub const RELOAD_REQUEST: &str = "reload.request";
+/// The answer to a reload request: the nonce, `applied` or `refused`, then
+/// the report lines.
+pub const RELOAD_REPORT: &str = "reload.report";
+
+/// Reloads the configuration file the daemon was started from: attaches the
+/// instruments it adds, detaches the ones it drops, swaps the drivers it moves
+/// to a new version.
+///
+/// The order is the safe one. The file is read; what it changes is planned
+/// (a serial not above the running one, or a change to anything but the
+/// instruments' drivers, is refused here, before the signature check can
+/// record anything); the owner's signature is verified exactly as at start;
+/// only then is anything touched.
+fn do_reload(bench: &mut Bench, ctx: &UnitCtx) -> Result<Vec<String>, String> {
+    let Some(path) = &ctx.config_path else {
+        return Err("the daemon was not started from a configuration file".to_owned());
+    };
+    let (config, daemon) = crate::daemon_config::load(path)
+        .map_err(|e| format!("refused: the configuration cannot be read: {e}"))?;
+    if daemon.principal_entries() != ctx.principal_entries {
+        return Err(
+            "refused: the principals changed, which needs a restart of sawd (nothing was changed)"
+                .to_owned(),
+        );
+    }
+    bench
+        .host()
+        .plan_reload(&config)
+        .map_err(|why| why.to_string())?;
+    let text = crate::canonical::canonical_with(&config, &ctx.principal_entries);
+    let sig_path = crate::config_sig::signature_path(path);
+    let signed = crate::config_sig::verify_config(&crate::config_sig::Request {
+        canonical: &text,
+        sig_path: &sig_path,
+        allowed_signers: ctx.allowed_signers.as_deref(),
+        state_dir: &ctx.state_dir,
+        signed_unit_id: config.unit_id.as_ref().map(|b| b.as_str()),
+        daemon_unit_id: ctx.unit_id.as_deref(),
+        serial: config.config_serial,
+    });
+    if let crate::config_sig::ConfigSigned::Unsigned { reason } = &signed {
+        return Err(format!(
+            "refused: the new configuration's signature was not accepted ({reason:?}); nothing was changed"
+        ));
+    }
+    let report = bench
+        .apply_reload(config, signed)
+        .map_err(|why| why.to_string())?;
+    Ok(report.lines())
+}
+
+/// `sawd reload`: asks the running daemon, through its state directory, to
+/// reload its configuration file, and waits for its answer. Returns whether it
+/// was applied, and the report lines. Must run as the daemon's own user (the
+/// state directory is closed to everyone else).
+///
+/// # Errors
+///
+/// Why no answer was obtained: the directory is not the caller's, a request is
+/// already waiting, or the daemon did not answer in time.
+pub fn request_reload(state_dir: &Path, wait_for: Duration) -> Result<(bool, Vec<String>), String> {
+    let me = current_uid();
+    let meta = std::fs::metadata(state_dir)
+        .map_err(|e| format!("the state directory cannot be read: {e}"))?;
+    if meta.uid() != me {
+        return Err("the state directory is not this user's; run as the daemon's user".to_owned());
+    }
+    let nonce = format!("{:016x}", crate::epoch::random_u64());
+    let request = state_dir.join(RELOAD_REQUEST);
+    let report = state_dir.join(RELOAD_REPORT);
+    let _ = std::fs::remove_file(&report);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    opts.open(&request)
+        .and_then(|mut f| f.write_all(format!("{nonce}\n").as_bytes()))
+        .map_err(|e| format!("the reload request cannot be made: {e}"))?;
+    let began = Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&report) {
+            let mut lines = text.lines();
+            if lines.next() == Some(nonce.as_str()) {
+                let applied = lines.next() == Some("applied");
+                let _ = std::fs::remove_file(&report);
+                return Ok((applied, lines.map(str::to_owned).collect()));
+            }
+        }
+        if began.elapsed() >= wait_for {
+            let _ = std::fs::remove_file(&request);
+            return Err("the daemon did not answer in time".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Answers a reload request left in the state directory, if there is one.
+/// The directory is the daemon's alone, so the request comes from the daemon's
+/// own user; what it asks is still judged in full by [`do_reload`], and the
+/// owner's signature, not the request, is what allows a change.
+fn poll_reload_request(bench: &mut Bench, ctx: &UnitCtx) {
+    let path = ctx.state_dir.join(RELOAD_REQUEST);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return;
+    };
+    let nonce = if meta.file_type().is_file()
+        && meta.uid() == ctx.me
+        && meta.mode() & 0o077 == 0
+        && meta.len() <= 128
+    {
+        std::fs::read_to_string(&path)
+            .ok()
+            .map(|t| t.lines().next().unwrap_or("").trim().to_owned())
+            .filter(|n| (1..=64).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric()))
+    } else {
+        None
+    };
+    let _ = std::fs::remove_file(&path);
+    let (nonce, answer) = match nonce {
+        Some(n) => (n, do_reload(bench, ctx)),
+        None => (
+            "none".to_owned(),
+            Err("refused: the reload request is not a plain file of the daemon's own user with a nonce".to_owned()),
+        ),
+    };
+    let mut text = format!("{nonce}\n");
+    match answer {
+        Ok(lines) => {
+            text.push_str("applied\n");
+            for l in lines {
+                text.push_str(&l);
+                text.push('\n');
+            }
+        }
+        Err(why) => {
+            text.push_str("refused\n");
+            text.push_str(&why);
+            text.push('\n');
+        }
+    }
+    let tmp = ctx.state_dir.join("reload.report.tmp");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    if opts
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .is_ok()
+    {
+        let _ = std::fs::rename(&tmp, ctx.state_dir.join(RELOAD_REPORT));
+    } else {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -1191,7 +1386,7 @@ impl wait::WaitPort for ConnBackend<'_> {
         &mut self,
         sources: &[String],
         since: &[Option<i64>],
-    ) -> Result<Result<Vec<wait::Sample>, usize>, ToolResult> {
+    ) -> Result<Result<(Vec<wait::Sample>, u64), usize>, ToolResult> {
         self.ask(|reply| Req::WaitCheck {
             sources: sources.to_vec(),
             since: since.to_vec(),

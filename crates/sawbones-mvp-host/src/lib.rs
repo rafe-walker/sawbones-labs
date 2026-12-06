@@ -96,6 +96,8 @@
 //! tolerances are sensible for the real meter and power meter.
 
 #![forbid(unsafe_code)]
+// The tool schemas in `tools.rs` are large `serde_json::json!` literals.
+#![recursion_limit = "256"]
 
 pub mod budget;
 pub mod canonical;

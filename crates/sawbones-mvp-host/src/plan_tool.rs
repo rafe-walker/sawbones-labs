@@ -121,6 +121,10 @@ impl crate::invoke::UnitFacts for State<'_> {
         self.host.slot(id).is_some()
     }
 
+    fn instrument_detached(&self, id: &str) -> bool {
+        self.host.slot(id).is_some_and(|s| s.is_detached())
+    }
+
     fn handle_version(&self, handle: &str) -> Option<String> {
         self.version_of(handle)
     }
@@ -180,6 +184,10 @@ impl UnitView for State<'_> {
 
     fn instrument_enrolled(&self, id: &str) -> bool {
         self.host.slot(id).is_some()
+    }
+
+    fn instrument_detached(&self, id: &str) -> bool {
+        self.host.slot(id).is_some_and(|s| s.is_detached())
     }
 
     /// The version of a stored set of readings is the token `session_query`

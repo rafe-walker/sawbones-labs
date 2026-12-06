@@ -48,6 +48,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+use sawbones_driver_host::{SwapTo, Widening};
 use sawbones_instrument::{
     corroborate_fresh, Agreement, Clock, ConfigChange, ConfigEffect, ConfigOutcome, Configurable,
     Health, HealthCounters, HealthState, Identity, Instrument, InstrumentError, NotComparable,
@@ -57,7 +58,7 @@ use sawbones_pinecil::{BulkData, JointReport, JointSample, JointThresholds, Join
 use sawbones_powerz::{EnergyIntegrator, EnergyTotals, IntegratorError, Sample};
 use sawbones_reading::{Ident, Observation, Reading, Trust, UtcNanos};
 
-use crate::config::{Config, InstrumentConfig, Kind, PairConfig};
+use crate::config::{Config, DriverEntry, InstrumentConfig, Kind, PairConfig};
 use crate::readers::{CHANNEL_IBUS, CHANNEL_VBUS, UNIT_AMP, UNIT_VOLT};
 use crate::taps::{CaptureState, RefusalReason};
 
@@ -122,6 +123,126 @@ pub trait MeterReader: Configurable {
     fn on_current_function(&self) -> Option<bool> {
         None
     }
+
+    /// Where the driver program behind this reader is in its life; `None`
+    /// for a reader that is not a driver program (#534).
+    fn driver_run(&self) -> Option<DriverRun> {
+        None
+    }
+
+    /// How many times the driver process crashed (exited, faulted or missed a
+    /// deadline) since this reader was built; 0 for a reader that is not a
+    /// driver program.
+    fn driver_crashes(&self) -> u64 {
+        0
+    }
+
+    /// What a swap to `to` would ask for beyond the running version (a
+    /// "widening": a write list, command list, sysfs list or link set that
+    /// grew); empty for a reader that is not a driver program.
+    fn swap_widening(&self, _to: &SwapTo) -> Widening {
+        Widening::default()
+    }
+
+    /// Swaps in a new version of the same driver program, with the link going
+    /// to the new one only after it has opened as the pinned instrument; on
+    /// an error the running one is untouched. A reader that is not a driver
+    /// program refuses.
+    ///
+    /// # Errors
+    ///
+    /// [`SwapFailure`].
+    fn swap_driver(&mut self, _to: SwapTo) -> Result<(), SwapFailure> {
+        Err(SwapFailure::NotADriver)
+    }
+}
+
+/// Why a driver version swap did not happen. The running version keeps the
+/// instrument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwapFailure {
+    /// The new version was not admitted (a file is missing, a hash is not the
+    /// signed one, the manifest is invalid). The text is host-written, with
+    /// anything from the file system bounded.
+    NotAdmitted(String),
+    /// The new version did not get through start-up.
+    StartFailed(String),
+    /// The new version opened as another instrument than the pinned one.
+    IdentityDiffers,
+    /// The new executable is another driver, not another version.
+    OtherDriver,
+    /// The instrument does not run as a driver program.
+    NotADriver,
+    /// The instrument was closed.
+    Closed,
+}
+
+impl SwapFailure {
+    /// The closed word, for the journal.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            SwapFailure::NotAdmitted(_) => "not_admitted",
+            SwapFailure::StartFailed(_) => "start_failed",
+            SwapFailure::IdentityDiffers => "identity_differs",
+            SwapFailure::OtherDriver => "other_driver",
+            SwapFailure::NotADriver => "not_a_driver",
+            SwapFailure::Closed => "closed",
+        }
+    }
+}
+
+/// `text` as one bounded line of printable ASCII: what may be shown of a
+/// message that came from outside the host.
+fn bounded_line(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .take(160)
+        .collect()
+}
+
+impl std::fmt::Display for SwapFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SwapFailure::NotAdmitted(why) => {
+                write!(f, "the new driver was not admitted: {}", bounded_line(why))
+            }
+            SwapFailure::StartFailed(why) => {
+                write!(f, "the new driver did not start: {}", bounded_line(why))
+            }
+            SwapFailure::IdentityDiffers => {
+                f.write_str("the new driver opened as another instrument than the pinned one")
+            }
+            SwapFailure::OtherDriver => {
+                f.write_str("the new driver has another name than the one it replaces")
+            }
+            SwapFailure::NotADriver => {
+                f.write_str("this instrument does not run as a driver program")
+            }
+            SwapFailure::Closed => f.write_str("the instrument is closed"),
+        }
+    }
+}
+
+/// Where a driver program is in its life, as the inventory shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DriverRun {
+    /// Not started yet.
+    Starting,
+    /// Running and open.
+    Serving,
+    /// Down, to be started again after a back-off.
+    Restarting,
+    /// Not restarted: a refusal that retrying cannot fix.
+    Withheld,
+    /// Closed by the host.
+    Closed,
 }
 
 /// A listen-only serial tap. Besides the [`Instrument`] contract it says,
@@ -166,6 +287,13 @@ impl Driver {
         }
     }
 
+    fn run_state(&self) -> Option<DriverRun> {
+        match self {
+            Driver::Configurable(m) => m.driver_run(),
+            _ => None,
+        }
+    }
+
     fn health(&self) -> Health {
         match self {
             Driver::Plain(i) => i.health(),
@@ -180,6 +308,26 @@ impl Driver {
 /// after the host dropped a reader that faulted or lost its link, so a
 /// replugged port or a renumbered sysfs directory is found afresh.
 pub type Opener = Box<dyn FnMut() -> Result<Driver, InstrumentError>>;
+
+mod reload;
+pub use reload::{LifecycleEvent, LifecycleKind, ReloadPlan, ReloadRefusal, ReloadReport};
+
+/// How the host makes what a reload needs: the opener of an instrument that is
+/// new, and the admitted new version of the driver of one that is swapped
+/// (#534). The daemon's is `readers::RealAttacher`; the tests bring their own.
+pub trait Attacher {
+    /// The opener for `config`, as [`Host::new`]'s closure makes one.
+    fn opener(&mut self, config: &InstrumentConfig) -> Opener;
+
+    /// Admits the driver `config` names (reads and hashes the executable and
+    /// the manifest, makes the sealed copy) and says how to start it.
+    ///
+    /// # Errors
+    ///
+    /// A host-written reason: a file is missing, a hash is not the signed one,
+    /// the manifest is not valid.
+    fn admit(&mut self, config: &InstrumentConfig) -> Result<SwapTo, String>;
+}
 
 /// What a sink reports about itself, for `orient`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -316,6 +464,10 @@ pub enum SlotState {
     Serving,
     /// Readings are withheld until the host re-identifies it.
     Withheld(Withheld),
+    /// Taken off by a newly signed configuration (#534): never polled again,
+    /// its id and its last values stay visible, marked stale. The place in
+    /// the host's list stays, so nothing keyed by position moves.
+    Detached,
 }
 
 impl SlotState {
@@ -326,6 +478,7 @@ impl SlotState {
             SlotState::Starting => "starting, not identified yet".to_owned(),
             SlotState::Serving => "serving".to_owned(),
             SlotState::Withheld(w) => format!("withheld: {}", w.reason()),
+            SlotState::Detached => "detached: the owner's newer signed configuration no longer lists it; its last values stay, stale".to_owned(),
         }
     }
 }
@@ -430,6 +583,12 @@ pub struct Slot {
     carried: Health,
     /// Drops since a reader last served an ok poll (the reopen backoff).
     reopen_streak: u32,
+    /// Driver crashes already counted in the journal, for the current reader.
+    crashes_seen: u64,
+    /// Crashes seen by the last poll and not yet turned into an event.
+    crash_new: u64,
+    /// When a reload detached it.
+    detached_at: Option<UtcNanos>,
     /// The last time the meter was seen on a current function.
     last_current: Option<UtcNanos>,
 }
@@ -461,6 +620,59 @@ impl std::fmt::Debug for Slot {
 }
 
 impl Slot {
+    fn fresh(config: InstrumentConfig, opener: Opener, now: UtcNanos) -> Slot {
+        Slot {
+            config,
+            opener,
+            driver: None,
+            pinned: None,
+            latest_identity: None,
+            state: SlotState::Starting,
+            next_due: now,
+            health: HealthCounters::new().health(),
+            carried: HealthCounters::new().health(),
+            reopen_streak: 0,
+            last_error: None,
+            withheld_since: None,
+            opens: 0,
+            reidentified: 0,
+            foreign: 0,
+            channels: BTreeMap::new(),
+            capture: None,
+            refused: false,
+            crashes_seen: 0,
+            crash_new: 0,
+            detached_at: None,
+            last_current: None,
+        }
+    }
+
+    /// Where its driver program is in its life: `None` when it is not a
+    /// driver program or has no reader open now.
+    #[must_use]
+    pub fn driver_run(&self) -> Option<DriverRun> {
+        self.driver.as_ref().and_then(Driver::run_state)
+    }
+
+    /// The driver the signed configuration names for it, if it runs as a
+    /// driver program.
+    #[must_use]
+    pub const fn driver_entry(&self) -> Option<&DriverEntry> {
+        self.config.driver.as_ref()
+    }
+
+    /// Whether a reload detached it.
+    #[must_use]
+    pub fn is_detached(&self) -> bool {
+        self.state == SlotState::Detached
+    }
+
+    /// When a reload detached it, while it is.
+    #[must_use]
+    pub const fn detached_at(&self) -> Option<UtcNanos> {
+        self.detached_at
+    }
+
     /// Whether the meter reported a current function at its last poll
     /// ([`MeterReader::on_current_function`]); `None` when not known or the
     /// reader has no dial.
@@ -968,6 +1180,11 @@ pub struct Host {
     readings: u64,
     measured: u64,
     ticks: u64,
+    /// Goes up on every attach, detach and driver swap (#534).
+    epoch: u64,
+    attacher: Option<Box<dyn Attacher>>,
+    events: Vec<LifecycleEvent>,
+    last_reload: Option<ReloadReport>,
 }
 
 impl std::fmt::Debug for Host {
@@ -1030,27 +1247,7 @@ impl Host {
         let slots: Vec<Slot> = config
             .instruments
             .iter()
-            .map(|c| Slot {
-                config: c.clone(),
-                opener: open(c),
-                driver: None,
-                pinned: None,
-                latest_identity: None,
-                state: SlotState::Starting,
-                next_due: now,
-                last_current: None,
-                health: HealthCounters::new().health(),
-                carried: HealthCounters::new().health(),
-                reopen_streak: 0,
-                last_error: None,
-                withheld_since: None,
-                opens: 0,
-                reidentified: 0,
-                foreign: 0,
-                channels: BTreeMap::new(),
-                capture: None,
-                refused: false,
-            })
+            .map(|c| Slot::fresh(c.clone(), open(c), now))
             .collect();
         let energy = slots
             .iter()
@@ -1104,7 +1301,37 @@ impl Host {
             readings: 0,
             measured: 0,
             ticks: 0,
+            epoch: 1,
+            attacher: None,
+            events: Vec::new(),
+            last_reload: None,
         }
+    }
+
+    /// Sets how a reload makes openers and admits drivers (#534). Without it
+    /// a reload can detach but not attach or swap.
+    pub fn set_attacher(&mut self, attacher: Box<dyn Attacher>) {
+        self.attacher = Some(attacher);
+    }
+
+    /// The inventory epoch: 1 at start, and up by one on every attach,
+    /// detach and driver swap, so an agent can tell its picture of the
+    /// inventory is out of date.
+    #[must_use]
+    pub const fn inventory_epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// The lifecycle events since the last call (attach, detach, swap, swap
+    /// failure, crash), oldest first, for the journal.
+    pub fn take_events(&mut self) -> Vec<LifecycleEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// What the last applied reload did.
+    #[must_use]
+    pub const fn last_reload(&self) -> Option<&ReloadReport> {
+        self.last_reload.as_ref()
     }
 
     /// Hands every reading the host makes to `sink` from now on.
@@ -1224,7 +1451,11 @@ impl Host {
     /// When the next instrument is due, or a held reading must be released.
     #[must_use]
     pub fn next_due(&self) -> Option<UtcNanos> {
-        let polls = self.slots.iter().map(|s| s.next_due.as_unix_nanos());
+        let polls = self
+            .slots
+            .iter()
+            .filter(|s| !s.is_detached())
+            .map(|s| s.next_due.as_unix_nanos());
         let held = self.held.iter().map(|h| h.deadline.saturating_add(1));
         polls.chain(held).min().map(UtcNanos::from_unix_nanos)
     }
@@ -1239,7 +1470,9 @@ impl Host {
         let mut report = TickReport::default();
         let mut fresh: Vec<(usize, Observation)> = Vec::new();
         for i in 0..self.slots.len() {
-            if self.slots[i].next_due.as_unix_nanos() > now.as_unix_nanos() {
+            if self.slots[i].is_detached()
+                || self.slots[i].next_due.as_unix_nanos() > now.as_unix_nanos()
+            {
                 continue;
             }
             report.serviced += 1;
@@ -1248,6 +1481,7 @@ impl Host {
             let start = fresh.len();
             self.service(i, now, &mut fresh);
             self.feed_energy(i, &fresh[start..]);
+            self.note_crash(i, now);
             if self.slots[i].on_current_function() == Some(true) {
                 self.slots[i].last_current = Some(now);
             }
@@ -1357,7 +1591,7 @@ impl Host {
     /// Opens, identifies and polls one instrument, following its health.
     fn service(&mut self, i: usize, now: UtcNanos, fresh: &mut Vec<(usize, Observation)>) {
         let slot = &mut self.slots[i];
-        if slot.refused {
+        if slot.refused || slot.is_detached() {
             return;
         }
         if slot.driver.is_none() {
@@ -1367,6 +1601,7 @@ impl Host {
                         slot.capture = Some(t.capture_state());
                     }
                     slot.driver = Some(d);
+                    slot.crashes_seen = 0;
                     slot.opens = slot.opens.saturating_add(1);
                 }
                 Err(e) => {
@@ -1416,6 +1651,13 @@ impl Host {
             other => other.instrument().poll(),
         };
         slot.record_call(polled.as_ref().map(|_| ()));
+        if let Some(Driver::Configurable(m)) = &slot.driver {
+            let crashes = m.driver_crashes();
+            if crashes > slot.crashes_seen {
+                slot.crash_new = slot.crash_new.saturating_add(crashes - slot.crashes_seen);
+                slot.crashes_seen = crashes;
+            }
+        }
         if let Some(Driver::Tap(t)) = &slot.driver {
             slot.capture = Some(t.capture_state());
         }

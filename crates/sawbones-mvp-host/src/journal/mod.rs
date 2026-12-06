@@ -181,6 +181,12 @@ pub enum FieldError {
     /// A refusal code outside 1 to 48 characters of `a-z 0-9 _`.
     #[error("a refusal code is 1 to 48 characters of a-z, 0-9 and '_'")]
     Code,
+    /// A driver name or version outside 1 to 64 characters of
+    /// `A-Z a-z 0-9 _ . - +`.
+    #[error(
+        "a driver name or version is 1 to 64 characters of A-Z, a-z, 0-9, '_', '.', '-' and '+'"
+    )]
+    DriverText,
     /// A decimal value outside the closed grammar of [`DecimalText`].
     #[error("a decimal value is an optional sign, digits, and optionally a point and digits, in at most 32 characters")]
     Decimal,
@@ -273,6 +279,16 @@ checked_string!(
     48,
     FieldError::Code,
     |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+);
+
+checked_string!(
+    /// A driver's name or version as the owner's signed configuration spells
+    /// it, checked again here so the journal holds no free text.
+    DriverText,
+    1,
+    64,
+    FieldError::DriverText,
+    |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'+')
 );
 
 /// The longest [`DecimalText`], in characters.
@@ -602,6 +618,89 @@ pub enum Body {
         /// The principal's latch state.
         latch: LatchState,
     },
+    /// A driver came, went, was swapped or crashed (#534). Host-written from
+    /// checked fields only; it opens no intent and binds no key.
+    Driver(DriverRecord),
+}
+
+/// A driver lifecycle entry (#534). Host-written from checked fields only; it
+/// opens no intent and binds no key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriverRecord {
+    /// What happened.
+    pub event: DriverEvent,
+    /// The instrument.
+    pub instrument: Target,
+    /// The driver concerned: the new one for an attach or a swap, the one
+    /// that ran for a detach or a crash.
+    pub driver: Option<DriverRef>,
+    /// The driver a swap replaced.
+    pub from: Option<DriverRef>,
+    /// What the new driver version asks for beyond the old one, if anything:
+    /// a widening, which the reload report flags too.
+    pub widened: Option<Widened>,
+    /// The closed word of why a swap failed.
+    pub code: Option<Code>,
+}
+
+/// What happened to a driver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DriverEvent {
+    /// An instrument was attached.
+    Attach,
+    /// An instrument was detached.
+    Detach,
+    /// A driver was swapped to a new version.
+    Swap,
+    /// A swap failed and the old version kept the instrument.
+    SwapFailed,
+    /// A driver process crashed.
+    Crash,
+}
+
+/// A driver as the journal names it: name, version and the two pinned
+/// hashes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriverRef {
+    /// The driver's name.
+    pub name: DriverText,
+    /// Its version.
+    pub version: DriverText,
+    /// The executable's SHA-256.
+    pub exe_sha256: Digest32,
+    /// The manifest's SHA-256.
+    pub manifest_sha256: Digest32,
+}
+
+impl DriverRef {
+    /// The journal's name for a driver entry of the configuration, or `None`
+    /// if a field is outside the checked grammar (the configuration's own
+    /// checks make that unlikely; the journal does not trust them).
+    #[must_use]
+    pub fn from_entry(e: &crate::config::DriverEntry) -> Option<Self> {
+        Some(DriverRef {
+            name: DriverText::new(&e.name).ok()?,
+            version: DriverText::new(&e.version).ok()?,
+            exe_sha256: Digest32(parse_hex32(&e.exe_sha256)?),
+            manifest_sha256: Digest32(parse_hex32(&e.manifest_sha256)?),
+        })
+    }
+}
+
+/// What a driver version asks for beyond the one before it, as counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Widened {
+    /// Write frames added.
+    pub writes_added: u32,
+    /// Write frames changed.
+    pub writes_changed: u32,
+    /// Command lines added.
+    pub commands_added: u32,
+    /// Sysfs attributes added.
+    pub sysfs_added: u32,
+    /// Link kinds added.
+    pub links_added: u32,
 }
 
 /// One entry as it is on disk.
@@ -1004,7 +1103,7 @@ fn index_entry(
                 _ => false,
             }
         }
-        Body::Refusal { .. } => true,
+        Body::Refusal { .. } | Body::Driver(_) => true,
     }
 }
 
@@ -1755,6 +1854,19 @@ impl Journal {
             },
             at,
         )
+    }
+
+    /// Journals a driver lifecycle event (#534).
+    ///
+    /// # Errors
+    ///
+    /// Any write failure.
+    pub fn record_driver(
+        &mut self,
+        record: DriverRecord,
+        at: UtcNanos,
+    ) -> Result<u64, JournalError> {
+        self.append(Body::Driver(record), at)
     }
 
     /// Every intent with no outcome, oldest first, with its effects.

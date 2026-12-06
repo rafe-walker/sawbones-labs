@@ -8,6 +8,7 @@
   "isError": false,
   "structuredContent": {
     "saw": {
+      "inventory_epoch": 1,
       "kind": "usb",
       "latch": {
         "by": "host_start",

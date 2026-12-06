@@ -145,7 +145,7 @@ pub struct Refusal {
 /// Every refusal code this host emits, from `failure(` and `error_coded(`
 /// in `src/` (`tests/explain.rs` checks that none is missing). Host-written
 /// text; nothing here comes from a device, a file or a client.
-pub const REFUSALS: [Refusal; 41] = [
+pub const REFUSALS: [Refusal; 42] = [
     Refusal {
         code: "invalid_arguments",
         tools: &[
@@ -172,6 +172,14 @@ pub const REFUSALS: [Refusal; 41] = [
         rule_word: "instrument_not_configured",
         passes_when: "name an instrument id that inventory lists",
         needs_word: "instrument_is_configured",
+    },
+    Refusal {
+        code: "instrument_detached",
+        tools: &["read", "wait_for", "plan"],
+        rule: "the instrument was removed from the running configuration and its driver is stopped; its last values stay visible in inventory as stale",
+        rule_word: "instrument_detached",
+        passes_when: "name an instrument whose inventory state is not detached, or wait for the inventory epoch to change after a reload attaches it again",
+        needs_word: "instrument_is_attached",
     },
     Refusal {
         code: "store_full",

@@ -37,10 +37,10 @@ use sawbones_mvp_host::readers::real_opener_in;
 use sawbones_mvp_host::sim::SimWorld;
 use sawbones_mvp_host::{Bench, Host};
 
-const USAGE: &str = "usage: sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH]\n       sawd front [--socket PATH]\n       sawd config canonical FILE\n       sawd config diff FILE --state-dir DIR\n       sawd --sim | sawd --config FILE [--state-dir DIR] [--headless]   (single-process development mode, not for the brain)\n       sawd --help";
+const USAGE: &str = "usage: sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH]\n       sawd front [--socket PATH]\n       sawd config canonical FILE\n       sawd config diff FILE --state-dir DIR\n       sawd reload --state-dir DIR\n       sawd --sim | sawd --config FILE [--state-dir DIR] [--headless]   (single-process development mode, not for the brain)\n       sawd --help";
 
 /// Printed by `--help`.
-const HELP: &str = "sawd: the S.A.W. bench MVP host\n\nOn the brain:\n  sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH]\n      The bench host, run by the service user. It alone opens the instruments and the\n      state directory, opens each port once at start, and serves MCP on the Unix\n      socket named in the configuration (default /run/sawbones/sawd.sock). It\n      takes each caller from the socket's peer credentials and keeps one taint latch\n      per principal. The owner's signature on the configuration counts only with\n      --unit-id equal to the file's unit_id, and an allowed-signers file (default\n      /etc/sawbones/config_allowed_signers) that root or the daemon's user owns, in\n      directories only they can write.\n  sawd front [--socket PATH]\n      What the MCP client runs (over ssh): connects to the daemon's socket and\n      relays bytes. Opens no device or state file and is trusted for nothing.\n  sawd config canonical FILE\n      Prints the canonical text of the parsed configuration: the text the owner signs\n      (ssh-keygen -Y sign -n sawbones-config). Comments, spacing and order do not change it.\n  sawd config diff FILE --state-dir DIR\n      Prints the lines that differ from the canonical text the daemon last accepted as\n      signed (config.signed in the state directory): '- ' removed, '+ ' added.\n\nSingle-process development mode (not for the brain: no principals, no separation,\nruns everything as whoever started it):\n  sawd --sim\n  sawd --config FILE [--state-dir DIR] [--headless]\n";
+const HELP: &str = "sawd: the S.A.W. bench MVP host\n\nOn the brain:\n  sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH]\n      The bench host, run by the service user. It alone opens the instruments and the\n      state directory, opens each port once at start, and serves MCP on the Unix\n      socket named in the configuration (default /run/sawbones/sawd.sock). It\n      takes each caller from the socket's peer credentials and keeps one taint latch\n      per principal. The owner's signature on the configuration counts only with\n      --unit-id equal to the file's unit_id, and an allowed-signers file (default\n      /etc/sawbones/config_allowed_signers) that root or the daemon's user owns, in\n      directories only they can write.\n  sawd front [--socket PATH]\n      What the MCP client runs (over ssh): connects to the daemon's socket and\n      relays bytes. Opens no device or state file and is trusted for nothing.\n  sawd config canonical FILE\n      Prints the canonical text of the parsed configuration: the text the owner signs\n      (ssh-keygen -Y sign -n sawbones-config). Comments, spacing and order do not change it.\n  sawd config diff FILE --state-dir DIR\n      Prints the lines that differ from the canonical text the daemon last accepted as\n      signed (config.signed in the state directory): '- ' removed, '+ ' added.\n  sawd reload --state-dir DIR\n      Run as the daemon's user: asks the running daemon to reload its configuration file\n      without a restart. It applies only a newly signed file (same signature checks as at\n      start, config_serial above the running one) that adds, removes or version-swaps\n      instrument drivers; anything else is refused with a restart-needed reason.\n\n\nSingle-process development mode (not for the brain: no principals, no separation,\nruns everything as whoever started it):\n  sawd --sim\n  sawd --config FILE [--state-dir DIR] [--headless]\n";
 
 /// The longest the loop sleeps between instrument polls.
 const MAX_WAIT: Duration = Duration::from_millis(1000);
@@ -88,6 +88,7 @@ fn main() {
         Some("daemon") => daemon_main(argv.collect()),
         Some("front") => front_main(argv.collect()),
         Some("config") => config_main(argv.collect()),
+        Some("reload") => reload_main(argv.collect()),
         Some("--help" | "-h") => {
             print!("{HELP}");
             return;
@@ -228,6 +229,32 @@ fn live(mut server: Server<Bench>) {
             if written.is_err() {
                 return;
             }
+        }
+    }
+}
+
+/// `sawd reload --state-dir DIR`: asks the running daemon to reload its
+/// signed configuration (attach, detach, driver swap) and prints its answer.
+/// Exits 0 if it was applied, 1 if refused or unanswered.
+fn reload_main(args: Vec<std::ffi::OsString>) -> ! {
+    let mut it = args.into_iter();
+    let dir = match (it.next(), it.next(), it.next()) {
+        (Some(flag), Some(dir), None) if flag.to_str() == Some("--state-dir") => PathBuf::from(dir),
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2)
+        }
+    };
+    match sawbones_mvp_host::daemon::request_reload(&dir, Duration::from_secs(60)) {
+        Ok((applied, lines)) => {
+            for l in lines {
+                println!("{l}");
+            }
+            std::process::exit(i32::from(!applied))
+        }
+        Err(why) => {
+            eprintln!("sawd reload: {why}");
+            std::process::exit(1)
         }
     }
 }

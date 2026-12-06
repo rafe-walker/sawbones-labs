@@ -59,7 +59,7 @@ use crate::changes::{epoch_tag, make_cursor, parse_cursor, ChangeLog, Changes, C
 use crate::config::{Endpoint, OpenResets, PortMark};
 use crate::config_sig::{ConfigSigned, UnsignedReason};
 use crate::handles::{Fact, HandleBackend, MemoryHandles, Resolved, WHY_UNKNOWN};
-use crate::host::{Host, PairSide, PairVerdict, Slot, SlotState, Withheld};
+use crate::host::{DriverRun, Host, PairSide, PairVerdict, Slot, SlotState, Withheld};
 use crate::journal::{Journal, JournalError};
 use crate::latch::{HostLatch, Tripped};
 use crate::outbox::{OutboxSink, StatedClock};
@@ -320,6 +320,76 @@ impl Bench {
     /// journal.
     pub fn set_journal(&mut self, journal: Result<Journal, JournalError>) {
         self.journal = Some(journal);
+    }
+
+    /// Applies a reloaded, already verified configuration to the host
+    /// ([`Host::reload`]), keeps the names it adds readable, takes the
+    /// signature state of the new file, and writes the driver events to the
+    /// journal. Nothing changes when the reload is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::host::ReloadRefusal`].
+    pub fn apply_reload(
+        &mut self,
+        new: crate::config::Config,
+        signed: ConfigSigned,
+    ) -> Result<crate::host::ReloadReport, crate::host::ReloadRefusal> {
+        let report = self.host.reload(new)?;
+        for s in self.host.slots() {
+            self.vocab.names.add_operator_name(s.config().id.as_str());
+            self.vocab
+                .names
+                .add_operator_name(&format!("instrument/{}", s.config().id));
+        }
+        self.config_signed = signed;
+        self.record_driver_events();
+        self.observe();
+        Ok(report)
+    }
+
+    /// Writes the host's driver lifecycle events (attach, detach, swap, failed
+    /// swap, crash) to the journal, if there is one that works. A journal that
+    /// cannot take them loses them: they are a record, not a guard, and the
+    /// state they describe is already in the inventory.
+    pub fn record_driver_events(&mut self) {
+        use crate::host::LifecycleKind;
+        use crate::journal::{Code, DriverEvent, DriverRecord, DriverRef, Target, Widened};
+        let events = self.host.take_events();
+        let Some(Ok(journal)) = self.journal.as_mut() else {
+            return;
+        };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        for e in events {
+            let Ok(instrument) = Target::new(e.instrument.as_str()) else {
+                continue;
+            };
+            let event = match e.kind {
+                LifecycleKind::Attach => DriverEvent::Attach,
+                LifecycleKind::Detach => DriverEvent::Detach,
+                LifecycleKind::Swap => DriverEvent::Swap,
+                LifecycleKind::SwapFailed => DriverEvent::SwapFailed,
+                LifecycleKind::Crash => DriverEvent::Crash,
+            };
+            let widened = (!e.widening.is_empty()).then(|| Widened {
+                writes_added: count(e.widening.writes_added.len()),
+                writes_changed: count(e.widening.writes_changed.len()),
+                commands_added: count(e.widening.commands_added),
+                sysfs_added: count(e.widening.sysfs_added),
+                links_added: count(e.widening.links_added.len()),
+            });
+            let record = DriverRecord {
+                event,
+                instrument,
+                driver: e.driver.as_ref().and_then(DriverRef::from_entry),
+                from: e.from.as_ref().and_then(DriverRef::from_entry),
+                widened,
+                code: e.detail.and_then(|d| Code::new(d).ok()),
+            };
+            if journal.record_driver(record, e.at).is_err() {
+                break;
+            }
+        }
     }
 
     /// The journal, if one was installed.
@@ -1289,7 +1359,7 @@ const CORROBORATION_WORDS: [&str; 6] = [
     "no_pair",
 ];
 
-pub(crate) const ERROR_CODES: [&str; 34] = [
+pub(crate) const ERROR_CODES: [&str; 35] = [
     "invalid_arguments",
     "unknown_instrument",
     "store_full",
@@ -1324,6 +1394,7 @@ pub(crate) const ERROR_CODES: [&str; 34] = [
     "too_many_conditions",
     "already_capturing",
     "no_such_job",
+    "instrument_detached",
 ];
 
 /// `structuredContent` for a tool: `saw` with the common fields (the same on
@@ -1430,6 +1501,7 @@ fn orient_output() -> Value {
         "response_format": s_word(&["concise", "detailed"]),
         "principal": s_id(),
         "writes": s_word(&["on", "read_only"]),
+        "inventory_epoch": json!({ "type": "integer", "minimum": 1, "description": "Goes up on every attach, detach and driver swap: if it is not the one you last saw, call inventory." }),
         "you_may": s_array(s_word(&you_may_words())),
         "needs_owner": s_array(s_id()),
         "latches": s_array(s_object(
@@ -1723,12 +1795,20 @@ fn inventory_output() -> Value {
     let latch = s_word(&["none", "text"]);
     output_schema(json!({
         "kind": s_word(&["instruments", "pairs", "usb"]),
+        "inventory_epoch": json!({ "type": "integer", "minimum": 1, "description": "Goes up on every attach, detach and driver swap: an agent compares it with the one it last saw, and wait_for can wait for it to change." }),
         "instruments": s_array(s_object(
             json!({
                 "item_id": s_id(),
                 "id": s_id(),
                 "kind": s_id(),
-                "state": s_word(&["starting", "serving", "withheld"]),
+                "state": s_word(&["starting", "serving", "withheld", "restarting", "detached"]),
+                "driver": s_object(
+                    json!({
+                        "name": json!({ "type": ["string", "null"], "pattern": "^[a-z0-9_.]{1,32}$" }),
+                        "version": json!({ "type": ["string", "null"], "pattern": "^[0-9a-z.+-]{1,32}$" }),
+                    }),
+                    &["name", "version"],
+                ),
                 "why": json!({ "type": ["string", "null"] }),
                 "poll_ms": s_uint(),
                 "health": s_object(
@@ -2322,6 +2402,8 @@ fn state_counts(host: &Host) -> (u64, u64, u64) {
             SlotState::Serving => serving += 1,
             SlotState::Starting => starting += 1,
             SlotState::Withheld(_) => withheld += 1,
+            // A detached instrument is none of these: orient counts it apart.
+            SlotState::Detached => {}
         }
     }
     (serving, starting, withheld)
@@ -2355,7 +2437,7 @@ fn unit_stable(host: &Host, vocab: &Vocab, signed: bool) -> Vec<(&'static str, S
     stable.push((
         "instruments",
         obj(vec![
-            ("total", count(host.slots().len())),
+            ("total", count(active_count(host))),
             ("serving", n(serving)),
             ("starting", n(starting)),
             ("withheld", n(withheld)),
@@ -2726,9 +2808,25 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
     env.host(format!(
         "unit: sawd ({mode}) at {}: {} instrument(s), {serving} serving, {starting} starting, {withheld} withheld | withheld: {withheld_text} | identity changed: {identity_text} | clock: {} | writes: {writes_word}",
         now.to_rfc3339(),
-        host.slots().len(),
+        active_count(host),
         time_source_word(host.config().time_source),
     ));
+    let detached: Vec<String> = host
+        .slots()
+        .iter()
+        .filter(|s| s.is_detached())
+        .map(|s| id_text(vocab, s.id().as_str()))
+        .collect();
+    // Said only once the inventory has changed since start, so a bench that
+    // never reloads reads as it always has.
+    if host.inventory_epoch() > 1 || !detached.is_empty() {
+        env.host(format!(
+            "inventory epoch {} (up on every attach, detach or driver swap; call inventory if it is not the one you last saw) | detached: {}",
+            host.inventory_epoch(),
+            if detached.is_empty() { "none".to_owned() } else { detached.join(", ") },
+        ));
+    }
+    data.push(("inventory_epoch", n(host.inventory_epoch())));
     data.push((
         "withheld",
         Sterile::list(
@@ -3672,7 +3770,55 @@ fn state_words(state: SlotState) -> (&'static str, Option<&'static str>) {
         SlotState::Starting => ("starting", None),
         SlotState::Serving => ("serving", None),
         SlotState::Withheld(why) => ("withheld", Some(withheld_word(why))),
+        SlotState::Detached => ("detached", None),
     }
+}
+
+/// The state word of an inventory row: [`state_words`], except that an
+/// instrument whose driver program is down and waiting to be started again
+/// reads `restarting` (it is not withheld: nothing is wrong with it that a
+/// restart will not mend).
+fn row_state_words(s: &Slot) -> (&'static str, Option<&'static str>) {
+    match (s.state(), s.driver_run()) {
+        (SlotState::Serving | SlotState::Starting, Some(DriverRun::Restarting)) => {
+            ("restarting", None)
+        }
+        (state, _) => state_words(state),
+    }
+}
+
+/// How many instruments are attached: all but the detached.
+fn active_count(host: &Host) -> usize {
+    host.slots().iter().filter(|s| !s.is_detached()).count()
+}
+
+/// A driver's name or version, from the owner's signed configuration, as a
+/// result word: it is checked against its pattern and only then made.
+fn driver_word(text: &str, valid: bool) -> Sterile {
+    if !valid {
+        return Sterile::null();
+    }
+    let mut one = Vocabulary::new();
+    one.add_operator_name(text);
+    Sterile::member(&one, text).unwrap_or_else(Sterile::null)
+}
+
+/// `{name, version}` of the driver an instrument runs as, if it does.
+fn driver_typed(s: &Slot) -> Option<Sterile> {
+    let d = s.driver_entry()?;
+    Some(obj(vec![
+        (
+            "name",
+            driver_word(&d.name, sawbones_driver_protocol::valid_name(&d.name)),
+        ),
+        (
+            "version",
+            driver_word(
+                &d.version,
+                sawbones_driver_protocol::valid_version(&d.version),
+            ),
+        ),
+    ]))
 }
 
 /// What the version of `inventory` covers: what the host knows and the
@@ -3680,19 +3826,38 @@ fn state_words(state: SlotState) -> (&'static str, Option<&'static str>) {
 /// counter that moves with every poll. `opens` is in it, so a reopen moves
 /// the version (#380).
 fn inventory_content(host: &Host) -> Value {
-    json!({
+    let mut content = json!({
         "instruments": host.slots().iter().map(|s| {
-            let (state, why) = state_words(s.state());
-            json!({
+            let (state, why) = row_state_words(s);
+            let mut row = json!({
                 "id": s.config().id.as_str(),
                 "kind": s.config().kind.as_str(),
                 "state": state,
                 "why": why,
                 "opens": s.opens(),
                 "reidentified": s.reidentified(),
-            })
+            });
+            // A driver's version and hashes move the version of the
+            // inventory, so a swap is a change even when nothing else is.
+            if let (Some(d), Some(r)) = (s.driver_entry(), row.as_object_mut()) {
+                r.insert("driver".to_owned(), json!({
+                    "name": d.name,
+                    "version": d.version,
+                    "exe_sha256": d.exe_sha256,
+                    "manifest_sha256": d.manifest_sha256,
+                }));
+            }
+            row
         }).collect::<Vec<_>>(),
-    })
+    });
+    // Only once the inventory has changed since start, so a bench that never
+    // reloads has the content (and the version tokens) it always had.
+    if host.inventory_epoch() > 1 {
+        if let Some(c) = content.as_object_mut() {
+            c.insert("inventory_epoch".to_owned(), json!(host.inventory_epoch()));
+        }
+    }
+    content
 }
 
 /// What the version of the `usb` rows covers: the ports and ids, never a
@@ -3845,17 +4010,28 @@ fn instrument_rows(host: &Host, vocab: &Vocab) -> Vec<Row> {
         .map(|s| {
             let c = s.config();
             let h = s.health();
-            let (state, why) = state_words(s.state());
+            let (state, why) = row_state_words(s);
             let has_words = !identity_words(s).is_empty();
             let mut lines = Vec::new();
+            let shown = if state == "restarting" {
+                "restarting: its driver program is down and is started again after a back-off".to_owned()
+            } else {
+                s.state().describe()
+            };
             lines.push(format!(
                 "instrument {} ({}), label {}, polled every {} ms: {}",
                 c.id,
                 c.kind.as_str(),
                 c.label,
                 c.poll_ms,
-                s.state().describe(),
+                shown,
             ));
+            if let Some(d) = s.driver_entry() {
+                lines.push(format!(
+                    "  driver {} version {}, executable sha256 {}, manifest sha256 {}",
+                    d.name, d.version, d.exe_sha256, d.manifest_sha256
+                ));
+            }
             lines.push(format!(
                 "  describe instrument/{}: latch {}",
                 c.id,
@@ -3903,7 +4079,7 @@ fn instrument_rows(host: &Host, vocab: &Vocab) -> Vec<Row> {
                     s.foreign()
                 ));
             }
-            let typed = obj(vec![
+            let mut fields = vec![
                 (
                     "item_id",
                     Sterile::member(&vocab.names, &format!("instrument/{}", c.id))
@@ -3929,7 +4105,11 @@ fn instrument_rows(host: &Host, vocab: &Vocab) -> Vec<Row> {
                 ("opens", n(s.opens())),
                 ("reidentified", n(s.reidentified())),
                 ("latch", w(latch_word(has_words))),
-            ]);
+            ];
+            if let Some(d) = driver_typed(s) {
+                fields.push(("driver", d));
+            }
+            let typed = obj(fields);
             Row { lines, typed }
         })
         .collect()
@@ -4104,6 +4284,12 @@ fn inventory(bench: &mut Bench, arguments: Value) -> Envelope {
         end,
     ));
     env.host(version_line(&token, kind_subject(kind), true));
+    if host.inventory_epoch() > 1 {
+        env.host(format!(
+            "inventory epoch {}: instruments have been attached, detached or swapped since the host started; a picture of the inventory from an earlier epoch is out of date",
+            host.inventory_epoch()
+        ));
+    }
     let page: Vec<Row> = rows.into_iter().skip(offset).take(end - offset).collect();
     let mut typed_rows = Vec::with_capacity(page.len());
     for row in page {
@@ -4118,8 +4304,10 @@ fn inventory(bench: &mut Bench, arguments: Value) -> Envelope {
             kind.word()
         ));
     }
+    let epoch = host.inventory_epoch();
     env.structured_host(obj(vec![
         ("kind", w(kind.word())),
+        ("inventory_epoch", n(epoch)),
         (kind.word(), Sterile::list(typed_rows)),
         ("total", count(total)),
         (
@@ -4338,6 +4526,13 @@ fn read(bench: &mut Bench, arguments: Value) -> Envelope {
             "no instrument has that id; call inventory",
         );
     };
+    if slot.is_detached() {
+        return failure(
+            "read",
+            "instrument_detached",
+            "the instrument was detached by a reload; inventory shows its last values as stale",
+        );
+    }
     let id = slot.id().clone();
     let stale = !slot.is_serving();
     let (state, why) = state_words(slot.state());

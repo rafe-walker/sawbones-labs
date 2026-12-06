@@ -74,13 +74,14 @@ const MIN_CHECK_MS: u64 = 200;
 const MAX_CHECK_MS: u64 = 1_000;
 
 /// The codes a refusal carries in `error.code`.
-pub const ERROR_CODES: [&str; 6] = [
+pub const ERROR_CODES: [&str; 7] = [
     "invalid_arguments",
     "timeout_out_of_range",
     "bad_decimal",
     "unknown_source",
     "not_in_this_phase",
     "cursor_not_built",
+    "instrument_detached",
 ];
 
 /// A refusal: a code and a host-written reason. Never the client's text.
@@ -224,6 +225,10 @@ pub struct Spec {
     pub timeout_ms: u64,
     /// `response_format: "detailed"`.
     pub detailed: bool,
+    /// `inventory_epoch_changed_from`: also end the wait when the inventory
+    /// epoch is not this one (an instrument was attached, detached or had
+    /// its driver swapped).
+    pub epoch_from: Option<u64>,
 }
 
 impl Spec {
@@ -353,15 +358,26 @@ pub fn parse(arguments: &Value) -> Result<Spec, Refusal> {
     let Value::Object(m) = arguments else {
         return Err(invalid());
     };
-    if m.keys()
-        .any(|k| !matches!(k.as_str(), "any" | "timeout_s" | "response_format"))
-    {
+    if m.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "any" | "timeout_s" | "response_format" | "inventory_epoch_changed_from"
+        )
+    }) {
         return Err(invalid());
     }
-    let Some(Value::Array(any)) = m.get("any") else {
-        return Err(invalid());
+    let epoch_from = match m.get("inventory_epoch_changed_from") {
+        None => None,
+        Some(v) => Some(v.as_u64().filter(|n| *n >= 1).ok_or_else(invalid)?),
     };
-    if any.is_empty() || any.len() > MAX_CONDITIONS {
+    let empty = Vec::new();
+    let any = match m.get("any") {
+        Some(Value::Array(a)) => a,
+        None if epoch_from.is_some() => &empty,
+        _ => return Err(invalid()),
+    };
+    // Conditions are optional only when the call waits for an epoch change.
+    if (any.is_empty() && epoch_from.is_none()) || any.len() > MAX_CONDITIONS {
         return Err(invalid());
     }
     let timeout_s = match m.get("timeout_s") {
@@ -399,6 +415,7 @@ pub fn parse(arguments: &Value) -> Result<Spec, Refusal> {
         conds,
         timeout_ms: timeout_s * 1000,
         detailed,
+        epoch_from,
     })
 }
 
@@ -444,6 +461,9 @@ pub struct Sample {
     pub state: Freshness,
     /// The instrument's poll period, for pacing the checks.
     pub poll_ms: u64,
+    /// The instrument was detached by a reload (its last values are kept,
+    /// stale).
+    pub detached: bool,
     /// The newest reading.
     pub latest: Option<Latest>,
     /// How old the newest reading is.
@@ -473,6 +493,7 @@ fn sample(host: &Host, source: &str, since: Option<i64>) -> Option<Sample> {
         return slot.channels().is_empty().then_some(Sample {
             state: Freshness::Absent,
             poll_ms,
+            detached: slot.is_detached(),
             latest: None,
             age_ms: None,
             new: Vec::new(),
@@ -482,6 +503,7 @@ fn sample(host: &Host, source: &str, since: Option<i64>) -> Option<Sample> {
         return Some(Sample {
             state: Freshness::Absent,
             poll_ms,
+            detached: slot.is_detached(),
             latest: None,
             age_ms: None,
             new: Vec::new(),
@@ -509,6 +531,7 @@ fn sample(host: &Host, source: &str, since: Option<i64>) -> Option<Sample> {
             Freshness::Stale
         },
         poll_ms,
+        detached: slot.is_detached(),
         latest: Some(Latest {
             value: r.value().text().to_owned(),
             unit: r.unit().cloned(),
@@ -564,6 +587,9 @@ struct CondState {
 #[derive(Debug, Clone, Default)]
 pub struct Waiter {
     conds: Vec<CondState>,
+    /// The inventory epoch a check saw, when it is not the one the call
+    /// waits on.
+    epoch_changed: bool,
 }
 
 /// Where a wait ended, and each condition's state at that moment.
@@ -571,6 +597,8 @@ pub struct Waiter {
 pub struct Report {
     /// The index of the condition that held, if one did.
     pub met: Option<usize>,
+    /// The inventory epoch changed from the one the call named.
+    pub epoch_changed: bool,
     /// How long the wait took, in milliseconds (at most the limit).
     pub waited_ms: u64,
     /// Each condition's last sample, whether it holds and how long it has
@@ -595,7 +623,17 @@ impl Waiter {
     pub fn new(n: usize) -> Waiter {
         Waiter {
             conds: vec![CondState::default(); n],
+            epoch_changed: false,
         }
+    }
+
+    /// Takes the inventory epoch a check saw. True once it is not the epoch
+    /// the call waits on.
+    pub fn note_epoch(&mut self, spec: &Spec, epoch: u64) -> bool {
+        if spec.epoch_from.is_some_and(|from| from != epoch) {
+            self.epoch_changed = true;
+        }
+        self.epoch_changed
     }
 
     /// Per condition, the receive time of the last reading judged: what the
@@ -646,6 +684,7 @@ impl Waiter {
     pub fn report(&self, met: Option<usize>, waited_ms: u64) -> Report {
         Report {
             met,
+            epoch_changed: self.epoch_changed,
             waited_ms,
             conds: self
                 .conds
@@ -731,6 +770,7 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
             bench.safe_lane().jobs().label(&n.source, value, now)
         })
         .collect();
+    let epoch_now = bench.host().inventory_epoch();
     let asked: Vec<Option<crate::operator::Asked>> = spec
         .conds
         .iter()
@@ -762,6 +802,12 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
         &mut env,
         match report.met {
             Some(i) => format!("met: {i}, waited {} ms", report.waited_ms),
+            None if report.epoch_changed => format!(
+                "epoch_changed: the inventory epoch is {}, not {}; waited {} ms; call inventory",
+                epoch_now,
+                spec.epoch_from.unwrap_or(0),
+                report.waited_ms
+            ),
             None => format!(
                 "timed_out, waited {} ms of {} ms; no condition held",
                 report.waited_ms, spec.timeout_ms
@@ -850,11 +896,13 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
         }
         typed.push(Sterile::object(fields));
     }
-    let data = Sterile::object(vec![
+    let mut fields = vec![
         (
             "outcome",
             Sterile::word(if report.met.is_some() {
                 "met"
+            } else if report.epoch_changed {
+                "epoch_changed"
             } else {
                 "timed_out"
             }),
@@ -869,7 +917,11 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
         ("timeout_ms", Sterile::uint(spec.timeout_ms)),
         ("conditions", Sterile::list(typed)),
         ("version", version),
-    ]);
+    ];
+    if spec.epoch_from.is_some() {
+        fields.push(("inventory_epoch", Sterile::uint(epoch_now)));
+    }
+    let data = Sterile::object(fields);
     if claimed {
         env.structured_claim(latch, Origin::Device, data);
     } else {
@@ -934,9 +986,17 @@ pub(crate) fn run(
             Ok(s) => s,
             Err(_) => return refused(&unknown_source()),
         };
+        if samples.iter().any(|s| s.detached) {
+            return refused(&detached_source());
+        }
         let period = check_period_ms(&samples);
         let met = waiter.step(&spec, samples);
-        if met.is_some() || waited >= spec.timeout_ms || bench.wait_clock() == WaitClock::Served {
+        let changed = waiter.note_epoch(&spec, bench.host().inventory_epoch());
+        if met.is_some()
+            || changed
+            || waited >= spec.timeout_ms
+            || bench.wait_clock() == WaitClock::Served
+        {
             return render(bench, &spec, &waiter.report(met, waited));
         }
         if let Some(p) = progress.as_mut() {
@@ -958,6 +1018,13 @@ pub(crate) fn run(
     }
 }
 
+const fn detached_source() -> Refusal {
+    refuse(
+        "instrument_detached",
+        "a source of this wait names an instrument that a reload detached; its last values are in inventory, stale",
+    )
+}
+
 const fn unknown_source() -> Refusal {
     refuse(
         "unknown_source",
@@ -974,7 +1041,7 @@ pub(crate) trait WaitPort {
         &mut self,
         sources: &[String],
         since: &[Option<i64>],
-    ) -> Result<Result<Vec<Sample>, usize>, ToolResult>;
+    ) -> Result<Result<(Vec<Sample>, u64), usize>, ToolResult>;
 
     /// Builds the final result on the bench thread, under the principal's
     /// latch.
@@ -1004,14 +1071,18 @@ pub(crate) fn drive(
         let waited = u64::try_from(began.elapsed().as_millis())
             .unwrap_or(u64::MAX)
             .min(spec.timeout_ms);
-        let samples = match port.check(&sources, &waiter.since()) {
+        let (samples, epoch) = match port.check(&sources, &waiter.since()) {
             Ok(Ok(s)) => s,
             Ok(Err(_)) => return port.finish(Err(unknown_source())),
             Err(result) => return result,
         };
+        if samples.iter().any(|s| s.detached) {
+            return port.finish(Err(detached_source()));
+        }
         let period = check_period_ms(&samples);
         let met = waiter.step(&spec, samples);
-        if met.is_some() || waited >= spec.timeout_ms {
+        let changed = waiter.note_epoch(&spec, epoch);
+        if met.is_some() || changed || waited >= spec.timeout_ms {
             return port.finish(Ok((spec, waiter.report(met, waited))));
         }
         if let Some(p) = progress.as_mut() {
@@ -1044,9 +1115,9 @@ pub(crate) fn input_schema() -> Value {
         "properties": {
             "any": {
                 "type": "array",
-                "minItems": 1,
+                "minItems": 0,
                 "maxItems": 4,
-                "description": "One to four conditions; the call returns when the first holds.",
+                "description": "One to four conditions; the call returns when the first holds. May be left out only with inventory_epoch_changed_from.",
                 "items": {
                     "type": "object",
                     "properties": {
@@ -1061,10 +1132,11 @@ pub(crate) fn input_schema() -> Value {
                     "additionalProperties": false,
                 },
             },
+            "inventory_epoch_changed_from": { "type": "integer", "minimum": 1, "description": "An inventory_epoch from orient or inventory: the call also returns, with outcome epoch_changed, as soon as the epoch is another number (an instrument was attached, detached or had its driver swapped)." },
             "timeout_s": { "type": "integer", "minimum": 1, "maximum": 110, "default": 30, "description": "Seconds to wait, 1 to 110." },
             "response_format": { "type": "string", "enum": ["concise", "detailed"], "description": "detailed adds when each last reading was received and the poll period." },
         },
-        "required": ["any"],
+        "required": [],
         "additionalProperties": false,
     })
 }
@@ -1075,7 +1147,8 @@ pub(crate) fn output_data() -> Value {
     json!({
         "tool": s_word(&["wait_for"]),
         "error": s_object(json!({ "code": s_word(&ERROR_CODES) }), &["code"]),
-        "outcome": s_word(&["met", "timed_out"]),
+        "outcome": s_word(&["met", "timed_out", "epoch_changed"]),
+        "inventory_epoch": s_uint(),
         "met": s_uint_or_null(),
         "waited_ms": s_uint(),
         "timeout_ms": s_uint(),

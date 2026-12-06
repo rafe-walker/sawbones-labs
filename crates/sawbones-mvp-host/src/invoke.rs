@@ -218,6 +218,10 @@ pub trait UnitFacts {
     fn latch_stamp(&self) -> LatchStamp;
     /// Whether an instrument with this id is enrolled.
     fn instrument_enrolled(&self, id: &str) -> bool;
+    /// Whether the instrument is detached (see `UnitView`).
+    fn instrument_detached(&self, _id: &str) -> bool {
+        false
+    }
     /// The content version of a stored set of readings the caller may see.
     fn handle_version(&self, handle: &str) -> Option<String>;
     /// The node `name`, for `operator.request`: the owner's signed statement
@@ -290,6 +294,10 @@ impl UnitView for View<'_> {
 
     fn instrument_enrolled(&self, id: &str) -> bool {
         self.facts.instrument_enrolled(id)
+    }
+
+    fn instrument_detached(&self, id: &str) -> bool {
+        self.facts.instrument_detached(id)
     }
 
     fn handle_version(&self, _: &Principal, handle: &str) -> Option<String> {
