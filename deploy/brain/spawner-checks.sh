@@ -103,14 +103,17 @@ fi
 # 5. The spawner's capabilities: exactly the four, and no new privileges.
 if [ -n "$pid" ] && [ "$pid" != 0 ] && [ -r "$PROC/$pid/status" ]; then
     bnd=$(status_field "$pid" CapBnd)
+    eff=$(status_field "$pid" CapEff)
     nnp=$(status_field "$pid" NoNewPrivs)
-    if [ "$bnd" = "$WANT_CAPS" ] && [ "$nnp" = 1 ]; then
-        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" pass "CapBnd $bnd, NoNewPrivs $nnp"
+    # CapEff too (#629): with the right bounding set but no setuid in the
+    # effective set the launcher cannot drop to saw-driver (it exits 78).
+    if [ "$bnd" = "$WANT_CAPS" ] && [ "$eff" = "$WANT_CAPS" ] && [ "$nnp" = 1 ]; then
+        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid (bounding and effective); no new privileges" pass "CapBnd $bnd, CapEff $eff, NoNewPrivs $nnp"
     else
-        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" fail "CapBnd ${bnd:-?} (want $WANT_CAPS; capsh --decode=$bnd), NoNewPrivs ${nnp:-?}"
+        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid (bounding and effective); no new privileges" fail "CapBnd ${bnd:-?}, CapEff ${eff:-?} (want $WANT_CAPS for both; capsh --decode=VALUE), NoNewPrivs ${nnp:-?}"
     fi
 else
-    row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" "not present" "no main process to read (run with sudo, service active?)"
+    row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid (bounding and effective); no new privileges" "not present" "no main process to read (run with sudo, service active?)"
 fi
 
 # 6. The socket: root's 0711 folder, a 0600 socket owned by the daemon's user.
