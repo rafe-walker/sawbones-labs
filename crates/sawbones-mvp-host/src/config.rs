@@ -1185,7 +1185,10 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         let sysfs = match raw.sysfs.as_deref() {
             Some(dir) => {
                 let dir = path(dir, &what("sysfs"))?;
-                if !dir.starts_with("/sys/") {
+                if !dir
+                    .to_str()
+                    .is_some_and(|d| d.len() > 5 && d.starts_with("/sys/"))
+                {
                     return Err(invalid(format!(
                         "instrument {id}: 'sysfs' of a third-party family must be under /sys/"
                     )));

@@ -57,6 +57,10 @@ brain-tests = ["sim-driver", "dep:saw-driver-brain"]
 net-tests = ["sim-driver", "dep:saw-driver-netcheck"]
 
 [[bin]]
+name = "saw-driver-conformance"
+path = "src/bin/saw-driver-conformance.rs"
+
+[[bin]]
 name = "saw-driver-launch"
 path = "src/bin/saw-driver-launch.rs"
 
@@ -103,6 +107,11 @@ required-features = ["brain-tests"]
 name = "netcheck-under-test"
 path = "src/bin/netcheck-under-test.rs"
 required-features = ["net-tests"]
+
+[[test]]
+name = "conformance"
+path = "tests/conformance.rs"
+required-features = ["sim-driver", "owon-tests", "sensors-tests", "radar-tests", "tap-tests", "iron-tests", "brain-tests", "net-tests"]
 
 [[test]]
 name = "brain"

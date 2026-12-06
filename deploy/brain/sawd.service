@@ -71,6 +71,9 @@ Type=simple
 ExecStart=/usr/local/bin/sawd daemon --config /etc/sawbones/saw.toml --state-dir /var/lib/sawbones --unit-id bench-1 --config-allowed-signers /etc/sawbones/config_allowed_signers
 Restart=on-failure
 RestartSec=5s
+# 78 (EX_CONFIG) is "the configuration cannot be loaded": retrying cannot fix
+# it, so the unit stops in `failed` with the reason in the journal (#344).
+RestartPreventExitStatus=78
 
 User=sawbones
 # The primary group is the socket's group, so the socket the daemon makes is

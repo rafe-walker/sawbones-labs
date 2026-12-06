@@ -1,5 +1,5 @@
-//! The Linux implementation: rustix system calls, no `unsafe`, no libc
-//! calls of ours.
+//! The Linux implementation: rustix system calls, plus one `unsafe` libc
+//! ioctl (`TIOCMBIC`, #349).
 
 use std::fmt;
 use std::fs;
@@ -152,6 +152,12 @@ fn io_open_error(err: io::Error) -> OpenError {
 thread_local! {
     /// How many times this thread cleared an exclusive mark on drop.
     pub(crate) static MARKS_CLEARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread asked for RTS and DTR to be lowered.
+    pub(crate) static MODEM_LINES_LOWERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn hang_up() -> io::Error {
@@ -411,13 +417,52 @@ impl Tty {
         // to the terminal, not to this descriptor, so closing alone does not
         // always clear it.
         tty.owns_exclusive_mark = true;
+        // A listen-only port: put RTS and DTR low at once, so an RS485
+        // adapter whose transmit enable follows RTS stops driving the bus
+        // for the rest of the open (#349). The instant between the kernel's
+        // open and this call stays; see the crate docs.
+        if !write {
+            tty.lower_modem_lines()?;
+        }
         let wanted = raw_termios(current, settings)?;
         tcsetattr(&tty.fd, OptionalActions::Now, &wanted).map_err(open_errno)?;
         let kept = tcgetattr(&tty.fd).map_err(open_errno)?;
         tty.applied_baud = check_applied(&kept, settings)?;
         // Drop whatever arrived before the settings were in place.
         tcflush(&tty.fd, QueueSelector::IFlush).map_err(open_errno)?;
+        // Again: some drivers raise the lines when the settings are applied.
+        if !write {
+            tty.lower_modem_lines()?;
+        }
         Ok(tty)
+    }
+
+    /// Clears RTS and DTR. A port with no modem lines (a pseudo-terminal) is
+    /// fine; any other failure refuses the port, because a listen-only port
+    /// must not be left with its lines in an unknown state.
+    fn lower_modem_lines(&self) -> Result<(), OpenError> {
+        #[cfg(test)]
+        MODEM_LINES_LOWERED.with(|n| n.set(n.get() + 1));
+        let bits: libc::c_int = libc::TIOCM_RTS | libc::TIOCM_DTR;
+        // SAFETY: `self.fd` is a valid open descriptor for the whole call,
+        // and TIOCMBIC reads one `int` through the pointer, which is to
+        // `bits`, alive and aligned until the call returns.
+        let rc = unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::TIOCMBIC, &raw const bits) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        match err.raw_os_error() {
+            // A pseudo-terminal has no modem lines: nothing to lower. On any
+            // other device the same errors mean the driver cannot lower
+            // them, which on a bus is not safe to go on with: refuse.
+            Some(libc::ENOTTY | libc::EINVAL | libc::EOPNOTSUPP)
+                if self.device.starts_with("/dev/pts/") =>
+            {
+                Ok(())
+            }
+            _ => Err(io_open_error(err)),
+        }
     }
 
     pub(crate) fn set_label(&mut self, label: &Ident) {

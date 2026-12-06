@@ -22,7 +22,9 @@ use rustix::termios::{
 use sawbones_instrument::{Link, ListenLink};
 use sawbones_reading::{Ident, WorldText};
 
-use crate::sys::{proc_holder, same_node, Probe, Tty, MARKS_CLEARED, OPENED_AS_MAX_BYTES};
+use crate::sys::{
+    proc_holder, same_node, Probe, Tty, MARKS_CLEARED, MODEM_LINES_LOWERED, OPENED_AS_MAX_BYTES,
+};
 
 use crate::{
     ListenPort, OpenError, Port, SerialSettings, DEFAULT_WRITE_TIMEOUT, HANG_UP_KIND,
@@ -955,4 +957,22 @@ fn a_baud_rate_off_by_more_than_two_per_cent_is_refused() {
     // An input speed of zero means "same as output".
     t.set_input_speed(0).unwrap();
     assert_eq!(check(&t, "256000-8N1").unwrap(), 256_000);
+}
+
+/// #349: a listen-only open lowers RTS and DTR (after the exclusive mark and
+/// again once the settings are in), and an open that may send does not touch
+/// them. A pseudo-terminal has no modem lines, which is not an error. A
+/// simulator cannot prove the hardware part: that is the adapter-kind arrival
+/// check in the bring-up runbook.
+#[test]
+fn regression_349_a_listen_only_open_lowers_the_modem_lines_and_a_writable_one_does_not() {
+    let pty = pty();
+    MODEM_LINES_LOWERED.with(|n| n.set(0));
+    let listen = Tty::open_with(&pty.path, &settings("9600-8N1"), false, &mut |_| false).unwrap();
+    assert_eq!(MODEM_LINES_LOWERED.with(|n| n.get()), 2);
+    drop(listen);
+    MODEM_LINES_LOWERED.with(|n| n.set(0));
+    let write = Tty::open_with(&pty.path, &settings("9600-8N1"), true, &mut |_| false).unwrap();
+    assert_eq!(MODEM_LINES_LOWERED.with(|n| n.get()), 0);
+    drop(write);
 }

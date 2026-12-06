@@ -30,8 +30,8 @@
 #   - `systemctl restart` and a SIGKILL: the unit comes back, and the outbox
 #     continues with no duplicate and no gap;
 #   - negative checks: a missing binary (the unit is skipped), a missing, an
-#     unreadable and an invalid configuration (the process exits 1 with its
-#     message and systemd retries);
+#     unreadable and an invalid configuration (the process exits 78 with its
+#     message and the unit stays failed, #344);
 #   - cleanup of everything installed, then a check that it is gone.
 #
 # It installs into /etc, /usr/local/bin and /var/lib with sudo, so it refuses to
@@ -770,11 +770,14 @@ row "crash" "pass" "restarted by systemd (NRestarts $(prop NRestarts)); outbox c
 
 # ---- 7. negative checks -----------------------------------------------------
 
-# fails_to_start NAME EXPECTED_JOURNAL_TEXT: the unit was started (or restarted)
-# with something broken. The process must exit 1 with the text on stderr and
-# systemd must schedule a restart (Restart=on-failure, RestartSec=5s).
+# fails_to_start NAME EXPECTED_JOURNAL_TEXT [STATUS]: the unit was started (or
+# restarted) with something broken. The process must exit with STATUS (default
+# 1) and the text on stderr. With the default, systemd must schedule a restart
+# (Restart=on-failure, RestartSec=5s). With 78 (the configuration cannot be
+# loaded, #344) the unit must stop in `failed` and never be retried
+# (RestartPreventExitStatus=78).
 fails_to_start() {
-    local name=$1 want=$2 mark
+    local name=$1 want=$2 status=${3:-1} mark
     mark=$(date '+%Y-%m-%d %H:%M:%S')
     sudo systemctl reset-failed sawd 2>/dev/null || true
     sudo systemctl restart sawd
@@ -783,23 +786,29 @@ fails_to_start() {
     log=$(sudo journalctl -u sawd --since "$mark" --no-pager -o cat 2>&1 || true)
     printf '%s\n' "$log" | tail -n 8
     grep -qF -- "$want" <<<"$log" || die "$name: the journal lacks \"$want\""
-    [ "$(prop ExecMainStatus)" = 1 ] || die "$name: ExecMainStatus is $(prop ExecMainStatus), expected 1"
-    [ "$(prop NRestarts)" -ge 1 ] || die "$name: systemd did not retry (NRestarts $(prop NRestarts))"
-    row "negative: $name" "pass" "exit 1 with \"$want\"; systemd retries (NRestarts $(prop NRestarts)); it never stays up"
+    [ "$(prop ExecMainStatus)" = "$status" ] || die "$name: ExecMainStatus is $(prop ExecMainStatus), expected $status"
+    if [ "$status" = 78 ]; then
+        [ "$(prop ActiveState)" = failed ] || die "$name: the unit is $(prop ActiveState), expected failed (no retry)"
+        [ "$(prop NRestarts)" = 0 ] || die "$name: systemd retried (NRestarts $(prop NRestarts))"
+        row "negative: $name" "pass" "exit 78 with \"$want\"; the unit stays failed and is not retried"
+    else
+        [ "$(prop NRestarts)" -ge 1 ] || die "$name: systemd did not retry (NRestarts $(prop NRestarts))"
+        row "negative: $name" "pass" "exit 1 with \"$want\"; systemd retries (NRestarts $(prop NRestarts)); it never stays up"
+    fi
 }
 
 say "7a. configuration missing"
 sudo mv "$CONFIG" "$CONFIG.away"
-fails_to_start "configuration missing" "cannot read the configuration file"
+fails_to_start "configuration missing" "cannot read the configuration file" 78
 say "7b. configuration unreadable"
 sudo mv "$CONFIG.away" "$CONFIG"
 sudo chmod 0000 "$CONFIG"
-fails_to_start "configuration unreadable" "cannot read the configuration file: permission denied"
+fails_to_start "configuration unreadable" "cannot read the configuration file: permission denied" 78
 say "7c. configuration invalid"
 sudo chmod 0644 "$CONFIG"
 sudo cp "$CONFIG" "$WORK/good.toml"
 printf 'this is [not toml\n' | sudo tee "$CONFIG" >/dev/null
-fails_to_start "configuration invalid" "the configuration is not valid TOML"
+fails_to_start "configuration invalid" "the configuration is not valid TOML" 78
 sudo cp "$WORK/good.toml" "$CONFIG"
 sudo chmod 0644 "$CONFIG"
 
@@ -807,7 +816,7 @@ say "7c2. no [[principal]]: the daemon will not start with nobody to map"
 sudo cp "$CONFIG" "$WORK/good.toml"
 sudo awk '/^\[\[principal\]\]/ { skip = 1; next } /^\[/ { skip = 0 } !skip' "$WORK/good.toml" | sudo tee "$CONFIG" >/dev/null
 if sudo grep -q '^\[\[principal\]\]' "$CONFIG"; then die "the test configuration still has a [[principal]]"; fi
-fails_to_start "no principal" "no [[principal]]"
+fails_to_start "no principal" "no [[principal]]" 78
 sudo cp "$WORK/good.toml" "$CONFIG"
 sudo chmod 0644 "$CONFIG"
 

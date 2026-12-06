@@ -101,6 +101,24 @@ fn copy_dir(from: &Path, to: &Path) {
 /// text, 4 length bytes, 51 fixed) plus the two-byte length.
 const RECORD: u64 = 81;
 
+/// #343: the outbox directory, the state directory and every segment are
+/// owner-only whatever the process umask (the unit sets 0077, but a run by
+/// hand, under another unit or in a test must not rely on that). The test
+/// runner's umask is normally 022, under which the old code made 0755/0644.
+#[test]
+fn regression_343_outbox_directories_and_segments_are_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let env = Env::new("private_modes");
+    let (mut o, _) = env.open(big());
+    append(&mut o, T0);
+    assert_eq!(mode(&env.dir), 0o700, "outbox directory");
+    assert_eq!(mode(&env.state), 0o700, "state directory");
+    let names = segment_files(&env.dir);
+    assert_eq!(names.len(), 1);
+    assert_eq!(mode(&env.dir.join(&names[0])), 0o600, "segment");
+}
+
 #[test]
 fn a_fresh_outbox_starts_at_zero_and_appends_in_order() {
     let env = Env::new("fresh");

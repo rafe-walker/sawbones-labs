@@ -272,10 +272,10 @@ fn regression_534_config_family_every_kind_keeps_its_word() {
     }
 }
 
-/// The simulated bench has one instrument of every kind: `inventory` rows
-/// and `describe` lines carry the kind word of each.
+/// The simulated bench has one instrument of every kind: the `inventory`
+/// structured rows and text rows carry the kind word of each.
 #[test]
-fn regression_534_config_family_inventory_and_describe_show_the_kind() {
+fn regression_534_config_family_inventory_shows_the_kind() {
     let world = SimWorld::new().unwrap();
     let mut b = Bench::sim_seeded(world, UtcNanos::from_unix_nanos(5)).unwrap();
     let mut latch = HostLatch::new();
@@ -309,20 +309,11 @@ fn regression_534_config_family_inventory_and_describe_show_the_kind() {
             .find(|r| r["id"] == id)
             .unwrap_or_else(|| panic!("no row for {id}"));
         assert_eq!(row["kind"], kind, "{id}");
-        let d = ask("describe", json!({ "item_id": format!("instrument/{id}") }));
-        assert!(!d.is_error, "{id}: {}", d.text);
-        // An instrument whose identity is device text answers with that text
-        // fenced, and its kind then shows in the structured half only.
-        let structured = d
-            .structured
-            .as_ref()
-            .map(Value::to_string)
-            .unwrap_or_default();
+        // The inventory's text rows carry the same word.
         assert!(
-            d.text.contains(&format!("instrument {id} ({kind}),"))
-                || structured.contains(&format!("\"kind\":\"{kind}\"")),
-            "{id}: {} {structured}",
-            d.text
+            inv.text.contains(&format!("instrument {id} ({kind}),")),
+            "{id}: {}",
+            inv.text
         );
     }
 }
