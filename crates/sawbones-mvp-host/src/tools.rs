@@ -382,6 +382,7 @@ impl Bench {
             self.vocab
                 .names
                 .add_operator_name(&format!("instrument/{}", s.config().id));
+            self.vocab.families.add_operator_name(&s.config().family);
         }
         self.config_signed = signed;
         self.record_driver_events();
@@ -2116,6 +2117,12 @@ pub(crate) fn name_of(v: &Vocab, s: &str) -> Sterile {
     Sterile::member(&v.names, s).unwrap_or_else(Sterile::null)
 }
 
+/// An instrument's family name (its `kind` in the file): a member of the
+/// families vocabulary, `null` otherwise.
+pub(crate) fn family_of(v: &Vocab, s: &str) -> Sterile {
+    Sterile::member(&v.families, s).unwrap_or_else(Sterile::null)
+}
+
 /// The typed form of a hand-held reading's label.
 pub(crate) fn asked_of(v: &Vocab, a: &crate::operator::Asked) -> Sterile {
     obj(vec![
@@ -3836,7 +3843,7 @@ fn inventory_content(host: &Host) -> Value {
             let (state, why) = row_state_words(s);
             let mut row = json!({
                 "id": s.config().id.as_str(),
-                "kind": s.config().kind.as_str(),
+                "kind": s.config().family.as_str(),
                 "state": state,
                 "why": why,
                 "opens": s.opens(),
@@ -4024,7 +4031,7 @@ fn instrument_rows(host: &Host, vocab: &Vocab) -> Vec<Row> {
             lines.push(format!(
                 "instrument {} ({}), label {}, polled every {} ms: {}",
                 c.id,
-                c.kind.as_str(),
+                c.family.as_str(),
                 c.label,
                 c.poll_ms,
                 shown,
@@ -4089,7 +4096,7 @@ fn instrument_rows(host: &Host, vocab: &Vocab) -> Vec<Row> {
                         .unwrap_or_else(Sterile::null),
                 ),
                 ("id", name_of(vocab, c.id.as_str())),
-                ("kind", w(c.kind.as_str())),
+                ("kind", family_of(vocab, &c.family)),
                 ("state", w(state)),
                 ("why", why.map_or_else(Sterile::null, w)),
                 ("poll_ms", n(c.poll_ms)),

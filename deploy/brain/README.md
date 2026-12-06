@@ -124,7 +124,7 @@ The daemon refuses to start if the socket's directory, the state directory or an
 ## Notes
 
 - If the hub and other USB devices do not appear after first boot, use USB Plan B: put the card back in the Mac and run `prepare-sd.sh --usb-dwc2 ...` (see the runbook). Running it later without `--usb-dwc2` undoes Plan B.
-- If `/etc/sawbones/saw.toml` is missing, unreadable or invalid (a missing `[[principal]]` included), `sawd daemon` exits with status 1 and prints `sawd: cannot read the configuration file: ...` (or the validation message) on stderr; the unit has `Restart=on-failure` and `RestartSec=5s`, so systemd retries every five seconds until the file is fixed. Read the reason with `journalctl -u sawd`.
+- If `/etc/sawbones/saw.toml` is missing, unreadable or invalid (a missing `[[principal]]` included), `sawd daemon` exits with status 78 and prints `sawd: cannot read the configuration file: ...` (or the validation message) on stderr; the unit lists 78 in `RestartPreventExitStatus=`, so it stops in `failed` and is not retried (#344). Read the reason with `journalctl -u sawd`, fix the file, then `sudo systemctl reset-failed sawd && sudo systemctl start sawd`. Other start failures (for example a state directory that fails its check) still exit 1 and are retried every five seconds.
 - Nothing in this folder holds a key, a password, a Wi-Fi name or an address. Keep it that way.
 - `prepare-sd.sh` keeps the first original of each file it changes as `<name>.sawbones-orig` on the card. It copies through a temporary file and refuses to run if a backup name is a symbolic link or not a plain file.
 

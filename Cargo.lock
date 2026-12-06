@@ -1758,6 +1758,7 @@ dependencies = [
 name = "sawbones-serial"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "rustix",
  "sawbones-instrument",
  "sawbones-reading",

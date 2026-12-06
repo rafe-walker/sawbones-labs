@@ -407,8 +407,8 @@ impl<C: Clock> Outbox<C> {
         if config.max_segment_bytes < (LEN_PREFIX + MAX_ENTRY_BYTES) as u64 {
             return Err(OutboxError::Config);
         }
-        fs::create_dir_all(dir).map_err(io_err("create the outbox directory"))?;
-        fs::create_dir_all(state_dir).map_err(io_err("create the state directory"))?;
+        fsutil::create_private_dir_all(dir).map_err(io_err("create the outbox directory"))?;
+        fsutil::create_private_dir_all(state_dir).map_err(io_err("create the state directory"))?;
         remove_stale_temporaries(dir)?;
         let checkpoint = Checkpoint::load(state_dir)?;
         let segments = list_segments(dir)?;
@@ -584,11 +584,7 @@ impl<C: Clock> Outbox<C> {
         }
         if self.active.is_none() {
             let path = self.dir.join(segment_name(seq));
-            let file = OpenOptions::new()
-                .create_new(true)
-                .append(true)
-                .open(&path)
-                .map_err(io_err("create a segment"))?;
+            let file = fsutil::create_private_segment(&path).map_err(io_err("create a segment"))?;
             fsutil::sync_dir(&self.dir).map_err(io_err("sync the outbox directory"))?;
             self.active = Some(Active {
                 file,

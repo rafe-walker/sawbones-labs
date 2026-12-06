@@ -22,6 +22,32 @@ pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+/// Creates `dir` and any missing parents with mode 0700 whatever the
+/// process umask (#343). A directory that already exists keeps its mode.
+pub(crate) fn create_private_dir_all(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+/// Creates a new segment file for appending, mode 0600 whatever the umask
+/// (#343). Fails if it already exists.
+pub(crate) fn create_private_segment(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// Replaces `dir/name` with `bytes` so that a power cut leaves either the old
 /// file or the new one, never a mix: write `name.tmp`, `sync_all`, rename over
 /// the target, sync the directory.

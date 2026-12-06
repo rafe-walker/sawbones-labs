@@ -25,7 +25,8 @@ const FAIL: u8 = 70;
 // status, not stderr) says where a start failed.
 const FAIL_OPEN: u8 = 71;
 const FAIL_CGROUP: u8 = 72;
-// 73 (the check after the drop) and 76 to 78 (one per call) come from
+// 73 (the check after the drop), 76 to 78 (one per call) and 79 (clearing
+// the inherited capabilities) come from
 // `launch::DropError::exit_code`.
 const FAIL_SANDBOX: u8 = 74;
 const FAIL_EXEC: u8 = 75;
@@ -106,7 +107,7 @@ fn main() -> ExitCode {
         };
         if let Err(e) = sawbones_driver_host::launch::drop_to(u, g) {
             eprintln!("saw-driver-launch: cannot drop privileges: {e}");
-            // 76 setgroups, 77 setgid, 78 setuid, 73 the check after.
+            // 79 capabilities, 76 setgroups, 77 setgid, 78 setuid, 73 the check after.
             let code = e.exit_code();
             return ExitCode::from(code);
         }
