@@ -96,7 +96,7 @@ A minimal complete manifest for a hypothetical listen-only serial temperature se
 
 What `sawd` does with it: it derives setting classes from the manifest, not from your replies. Each observation is checked against it: the channel must be declared, the quantity and unit must be the declared ones (or one of the channel's `alternatives`), and the value must be within `min` and `max`. An observation that fails is dropped and counted. A channel with no `unit` takes only observations with no unit. Observation names reach the agent as `<instrument id>/<channel>`.
 
-`describe` must return the manifest text byte for byte as admitted. The SDK does this if you give it the same string you hashed. Both first-party drivers use `include_str!("../manifest.json")` and a `--print-manifest` flag so an install can hash exactly what the driver will say.
+`describe` must return the manifest text byte for byte as admitted. The SDK does this if you give it the same string you hashed. The first-party drivers use `include_str!("../manifest.json")` and a `--print-manifest` flag so an install can hash exactly what the driver will say.
 
 ## 4. Capabilities
 
@@ -117,7 +117,7 @@ A third-party family is configured with a free `kind` name in `saw.toml` (sectio
 | Manifest link | Config key | Link name your driver sees | Rules |
 | --- | --- | --- | --- |
 | `serial_listen` | `port` (absolute path), optional `line` such as `115200-8N1` (default `115200-8N1`) | `port` | Read-only. `sawd` opens the port, you get `link_data`. There is no way to write. |
-| `sysfs` | `sysfs` (absolute directory) | `device` | The directory must be under `/sys/` (refused at configuration parse and again at open). You may read only attributes on your manifest's `sysfs` list. |
+| `sysfs` | `sysfs` (absolute directory) | `device` | The directory must be under `/sys/` (refused at configuration parse and again at open). You may read only attributes on your manifest's `sysfs` list, and a third-party `sysfs` link takes plain attribute names only (a relative path such as `a/b` is for first-party links and is refused at run time). |
 | `command` | none | `command` | Held only if `safety` names a command table; `sawd` names no program for it, so nothing runs through it yet. |
 | `none` | none | none | A driver that only computes. |
 | `serial` | | | Refused for a third-party family (section 6). |
@@ -129,7 +129,7 @@ More rules, all in `generic_plan` and `config.rs`:
 - A third-party instrument takes no other endpoint key. `discover`, `sys_root`, `proc_root`, `address`, `adapter`, `interface`, `net_root`, `max_seconds`, `max_bytes`, `temp_unit`, `open_resets_device`, `mark`, `role`, `power`, `power_declared` and `mark_set` are all refused.
 - It gets no port mark (the canonical text says `mark none`), no settings and no dial beyond what the manifest declares, and it is never a tap.
 
-Reading a sysfs link: `ProtocolSysfs` in the SDK sends one `read_sysfs` `link_call` per attribute. `sawd` refuses a name not on your list and counts the refusal; it reads with `openat2(RESOLVE_BENEATH)` under the directory, at most 4096 bytes per file, and answers `failed` with the word `absent` when the attribute does not exist. A link cannot list a directory, so a driver that must find nodes (such as `hwmon0` to `hwmon15`) probes by name.
+Reading a sysfs link: `ProtocolSysfs` in the SDK sends one `read_sysfs` `link_call` per attribute. `sawd` refuses a name not on your list and counts the refusal; it reads with `openat2(RESOLVE_BENEATH)` under the directory, fails a file longer than 4096 bytes (never a value cut short), and answers `failed` with the word `absent` when the attribute does not exist. A link cannot list a directory, so a driver that must find nodes (such as `hwmon0` to `hwmon15`) probes by name.
 
 ## 6. Writes and safety tables
 
@@ -187,7 +187,7 @@ Per the project rule, tests run in GitHub CI, not on your machine. What exists t
 
 **Hashes.** `driver_exe_sha256` and `driver_manifest_sha256` are the SHA-256 of the installed files, as 64 lowercase hex digits (`sha256sum`). `sawd` hashes the same files at start and at reload and refuses a mismatch. The manifest hashed is the file; it must be the text your driver answers `describe` with.
 
-**The installer.** `deploy/brain/install-drivers.sh` installs the spawner, the `saw-driver` user (own group only) and each driver in this layout, and prints the six lines below with the sums. Its list of drivers is a fixed list of first-party binaries (`DRIVERS=` in the script), so it does not install a third-party driver. Until the script takes a list, a third-party driver is placed by hand in the same layout and ownership, and the sums are made with `sha256sum`. The script never edits `saw.toml`, never signs and starts nothing.
+**The installer.** `deploy/brain/install-drivers.sh` installs the spawner, the `saw-driver` user (own group only) and each driver in this layout, and prints the six lines below with the sums. Its list of drivers is a fixed list of first-party binaries (`DRIVERS=` in the script), so it does not install a third-party driver. Until the script takes a list, a third-party driver is placed by hand in the same layout and ownership, and the sums are made with `sha256sum`. The script never edits `saw.toml`, never signs, and starts no driver (it does enable and restart the `saw-driver-spawn` service).
 
 **The `saw.toml` entry.** A third-party instrument is an `[[instrument]]` with a free `kind` (`[a-z0-9_.]{1,32}`, not one of the built-in names `xdm1241`, `km003c`, `sht45`, `ds18b20`, `dht22`, `accel`, `ld2410`, `brain`, `pinecil`, `serial_tap`, `netcheck`) and **all six** `driver_*` keys. A kind that is not built in and lacks them is refused.
 
@@ -241,7 +241,7 @@ Version your driver per `[0-9a-z.+-]{1,32}`; any change to the executable change
 | the manifest's driver name or version is not the admitted one | The manifest file does not match the `driver` and `driver_version` in the entry. |
 | the manifest is not valid | A manifest rule of section 3 broke: unknown field, bad name, an over-long text, a capability that names an undeclared channel. The message names the rule. |
 | `a third-party family may only listen on a serial port (serial_listen) until owner port marks cover it` | The manifest declares a `serial` link. |
-| `a third-party family may not use the serial safety table <x>` | `safety` names a table for a serial link. |
+| `driver not admitted: safety table <x> is for a Serial link, which the manifest does not declare` | `safety` names a table for a serial link. A manifest that does declare a `serial` link is refused earlier, because a third-party family may only listen. |
 | `the driver declares a serial link and the instrument has no 'port'` | A `serial_listen` link and no `port` key. |
 | `the instrument has a 'port' and the driver declares no serial link` | A `port` that nothing uses; likewise for `sysfs`. |
 | `the 'sysfs' directory must be under /sys/` | A `sysfs` outside `/sys/`. |
