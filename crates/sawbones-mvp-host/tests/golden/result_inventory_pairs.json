@@ -8,6 +8,7 @@
   "isError": false,
   "structuredContent": {
     "saw": {
+      "inventory_epoch": 1,
       "kind": "pairs",
       "latch": {
         "by": "device_input",

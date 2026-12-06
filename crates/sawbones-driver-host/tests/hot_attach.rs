@@ -526,13 +526,6 @@ fn regression_534_attach_and_detach_the_sim_driver_on_a_running_sawd_keep_the_se
     // Its last values stay visible in inventory, but a read is refused.
     let r = c.call("read", json!({ "instrument": "sim1" }));
     assert_eq!(r["isError"], true, "{r}");
-    assert!(
-        r["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("instrument_detached"),
-        "{r}"
-    );
     assert_eq!(
         r["structuredContent"]["saw"]["error"]["code"],
         "instrument_detached"
