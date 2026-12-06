@@ -1,7 +1,7 @@
 [package]
 name = "mws-mcp"
 description = "PROVISIONAL MCP server for mws-engine: the generic write-safety tools (plan, invoke_safe, session_query, hold_acquire, hold_release, hold_list) over the official Rust MCP SDK (rmcp), with an injectable clock and principal source and room for host tools, generic over the engine's domain plug-in. No hardware and no S.A.W. dependencies (#538)."
-version = "0.0.0"
+version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/rafe-walker/sawbones-labs"
