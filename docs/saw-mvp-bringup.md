@@ -233,6 +233,7 @@ Every row has a stable KEY. `arrival-checks.sh` prints the same keys, so a resul
 | `SPAWN_ACTIVE` | `saw-driver-spawn.service` is active | `spawner-checks.sh` | Step 6, #586 |  |
 | `SPAWN_DELEGATE` | The spawner's cgroup delegates memory, pids and cpu (`Delegate=`, `DelegateSubgroup=`) | `spawner-checks.sh` | #586 |  |
 | `SPAWN_CGROUP_KILL` | `cgroup.kill` exists (kernel 5.14 or later) | `spawner-checks.sh` | #586 |  |
+| `SPAWN_SYSCALLS` | The launcher's syscalls (`seccomp`, `setresuid`, `setresgid`, `setgroups`, `prlimit64`) are allowed by the spawner unit's `SystemCallFilter` | `spawner-checks.sh` | #629 |  |
 | `SPAWN_CAPS` | The spawner holds only `CAP_CHOWN`, `CAP_KILL`, `CAP_SETGID`, `CAP_SETUID`, in both its bounding and effective sets, with no new privileges | `spawner-checks.sh` | #586 |  |
 | `SPAWN_SOCKET` | Spawner socket: folder root 0711, socket `sawbones` 0600 | `spawner-checks.sh` | #586 |  |
 | `SPAWN_USER` | `saw-driver` is not root, not `sawbones`, and in its own group only | `spawner-checks.sh` | #586 |  |
