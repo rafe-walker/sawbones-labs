@@ -443,12 +443,12 @@ pub struct FailureMode {
 pub enum Capability {
     /// A listen-only counter or capture tap: kept out of conditions, pairs
     /// and waits.
-    Capture,
+    Capture {},
     /// A presence-radar style instrument whose silence and noise are
     /// reported as such, not as a driver fault.
-    ListenQuiet,
+    ListenQuiet {},
     /// The instrument reports a function dial (a meter's measuring function).
-    Dial,
+    Dial {},
     /// Energy can be integrated from a voltage and a current channel.
     Energy {
         /// The declared channel holding the bus voltage.
@@ -471,9 +471,9 @@ impl Capability {
     /// The capability's name as written in a manifest.
     pub const fn name(&self) -> &'static str {
         match self {
-            Capability::Capture => "capture",
-            Capability::ListenQuiet => "listen_quiet",
-            Capability::Dial => "dial",
+            Capability::Capture {} => "capture",
+            Capability::ListenQuiet {} => "listen_quiet",
+            Capability::Dial {} => "dial",
             Capability::Energy { .. } => "energy",
             Capability::Joint { .. } => "joint",
         }
@@ -482,7 +482,7 @@ impl Capability {
     /// The channel names this capability points at.
     fn channels(&self) -> Vec<&str> {
         match self {
-            Capability::Capture | Capability::ListenQuiet | Capability::Dial => Vec::new(),
+            Capability::Capture {} | Capability::ListenQuiet {} | Capability::Dial {} => Vec::new(),
             Capability::Energy {
                 voltage_channel,
                 current_channel,
@@ -1045,6 +1045,9 @@ mod tests {
         for bad in [
             r#"[{"kind":"teleport"}]"#,
             r#"[{"kind":"capture","extra":1}]"#,
+            r#"[{"kind":"dial","extra":1}]"#,
+            r#"[{"kind":"listen_quiet","extra":1}]"#,
+            r#"[{"kind":"energy","voltage_channel":"primary","current_channel":"secondary","extra":1}]"#,
             r#"["capture"]"#,
             r#"[{"kind":"energy","voltage_channel":"primary"}]"#,
         ] {
