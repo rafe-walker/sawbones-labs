@@ -53,7 +53,7 @@
 //! `after_step` runs for each, `before_step` does not, so a gate cannot block
 //! a put-back). All put back is `rolled_back` (the landed items are
 //! `not_applied` with code `rolled_back`, the key stays bound); a missing
-//! or failing inverse is honestly `unknown`, and `engine.put_back` names the
+//! or failing inverse is honestly `unknown`, and `engine.refusal.put_back` names the
 //! step that could not be put back. In an
 //! **atomic** journal the engine prepares every step in order (no-ops
 //! included), builds one [`AtomicBatch`] and hands it over. An

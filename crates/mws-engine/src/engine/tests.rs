@@ -712,8 +712,11 @@ fn putback_all_or_nothing_rolls_back_landed_steps() {
     assert!(m["items"][2].get("code").is_none_or(Value::is_null));
     assert_eq!(m["items"][3]["outcome"], "not_attempted");
     assert_eq!(m["changed"], json!([]));
-    assert_eq!(r.to_json()["engine"]["refusal"], Value::Null);
-    assert_eq!(r.to_json()["engine"]["put_back"]["steps"], json!([1, 0]));
+    // The failed step's refusal is kept, with the put-back beside it.
+    let refusal = &r.to_json()["engine"]["refusal"];
+    assert_eq!(refusal["step"], 2, "{refusal}");
+    assert_eq!(refusal["put_back"]["result"], "rolled_back");
+    assert_eq!(refusal["put_back"]["steps"], json!([1, 0]));
     assert_eq!(toy.title("T-1"), "item T-1");
     assert_eq!(toy.title("T-2"), "item T-2");
     assert_eq!(e.journal().unsettled().unwrap().len(), 0);
@@ -744,7 +747,7 @@ fn putback_missing_inverse_is_unknown_and_names_the_step() {
     assert_eq!(m["outcome"], "unknown", "{m}");
     assert_eq!(m["items"][0]["outcome"], "unknown");
     assert_eq!(m["items"][1]["outcome"], "unknown");
-    let pb = &r.to_json()["engine"]["put_back"];
+    let pb = &r.to_json()["engine"]["refusal"]["put_back"];
     assert_eq!(pb["step"], 1);
     assert_eq!(pb["reason"], "no_inverse");
     // Nothing was put back, since one landed step could not be.
@@ -766,7 +769,7 @@ fn putback_failing_inverse_is_unknown_and_names_the_step() {
     // T-2 was put back; T-1's inverse failed, so it is the unknown one.
     assert_eq!(m["items"][1]["code"], "rolled_back");
     assert_eq!(m["items"][0]["outcome"], "unknown");
-    let pb = &r.to_json()["engine"]["put_back"];
+    let pb = &r.to_json()["engine"]["refusal"]["put_back"];
     assert_eq!(pb["step"], 0);
     assert_eq!(pb["reason"], "inverse_failed");
     assert_eq!(pb["code"], "store_full");
