@@ -762,7 +762,7 @@ pub const TOOLS: [HostTool; 12] = [
         class: ToolClass::Read,
         read_only: true,
         title: "A chart drawn by the S.A.W.",
-        description: "A chart of stored readings, drawn by the host, one series per channel of each handle in from_handles (1 to 4 handles from read, 4 series at most), over readings from..to as in session_query, or over a time window {last_s: N}: the readings received in the N seconds up to the newest reading of the handles named, with the x axis in time and 64 buckets of equal width. kind band (the default) shows, per bucket (at most 64: of consecutive readings, or of time over a window), the minimum, mean and maximum; bars shows a bar from zero (or the axis end nearer to it) to each bucket's mean; histogram shows how many readings fall in each of up to 64 equal-width value bins. Returns one PNG image and a text legend with the axes and each series' count, minimum, maximum, mean and slope (per reading position, or per second over a window) (and, for a histogram, its count per bin). No structuredContent; a refusal is coded in its text. Reported to the taint latch, as session_query is for the same handle. Budgeted: each bucket or bin of each series is one bucketed value, and a principal has 512 per source per rolling hour; a chart that would go past it is refused whole (bucket_budget_spent, with the refill time) and charges nothing; session_query is never budgeted.",
+        description: "A chart of stored readings, drawn by the host, one series per channel of each handle in from_handles (1 to 4 handles: rd-N from read, or job-N of your own capture, which charts the readings it kept; 4 series at most). marks true lists the time marks of the job-N handles named, by name and time, in the text, over readings from..to as in session_query, or over a time window {last_s: N}: the readings received in the N seconds up to the newest reading of the handles named, with the x axis in time and 64 buckets of equal width. kind band (the default) shows, per bucket (at most 64: of consecutive readings, or of time over a window), the minimum, mean and maximum; bars shows a bar from zero (or the axis end nearer to it) to each bucket's mean; histogram shows how many readings fall in each of up to 64 equal-width value bins. Returns one PNG image and a text legend with the axes and each series' count, minimum, maximum, mean and slope (per reading position, or per second over a window) (and, for a histogram, its count per bin). No structuredContent; a refusal is coded in its text. Reported to the taint latch, as session_query is for the same handle. Budgeted: each bucket or bin of each series is one bucketed value, and a principal has 512 per source per rolling hour; a chart that would go past it is refused whole (bucket_budget_spent, with the refill time) and charges nothing; session_query is never budgeted.",
         schema: render_schema,
         output: None,
         run: render,
@@ -1047,14 +1047,15 @@ fn render_schema() -> Value {
         "properties": {
             "from_handles": {
                 "type": "array",
-                "items": { "type": "string", "pattern": "^rd-[1-9][0-9]{0,8}$" },
+                "items": { "type": "string", "pattern": "^(rd|job)-[1-9][0-9]{0,17}$" },
                 "minItems": 1,
                 "maxItems": 4,
-                "description": "One to four handles from read; each channel of each is a series (4 series at most).",
+                "description": "One to four handles: rd-N from read, or job-N of your own capture (the readings it kept); each channel of each is a series (4 series at most).",
             },
             "from": { "type": "integer", "minimum": 0, "description": "First reading, per channel." },
             "to": { "type": "integer", "minimum": 0, "description": "One past the last reading, per channel." },
             "kind": { "type": "string", "enum": ["band", "bars", "histogram"], "description": "The chart kind: band (the default), bars or histogram." },
+            "marks": { "type": "boolean", "description": "true: list the time marks of the job-N handles named, by name and time, in the text." },
             "window": {
                 "type": "object",
                 "properties": {
@@ -4991,10 +4992,35 @@ fn render(bench: &mut Bench, arguments: Value) -> Envelope {
         principal,
         vocab,
         budgets,
+        safe,
         ..
     } = bench;
     let now = host.now();
     let budget = budgets.entry(principal.clone()).or_default();
+    let who = principal
+        .clone()
+        .unwrap_or_else(|| crate::plan_tool::LOCAL_PRINCIPAL.to_owned());
+    let mut job = |text: &str| -> Result<crate::render::JobView, &'static str> {
+        let j = safe
+            .captures()
+            .jobs()
+            .get(text)
+            .filter(|j| j.owner == who)
+            .ok_or(WHY_UNKNOWN)?;
+        Ok(crate::render::JobView {
+            channels: j.kept().into_iter().map(<[Fact]>::to_vec).collect(),
+            marks: j
+                .marks
+                .iter()
+                .map(|m| crate::render::JobMark {
+                    name: m.name.clone(),
+                    at_ns: m.at_ns,
+                    value: m.value.clone(),
+                })
+                .collect(),
+            marks_dropped: j.marks_dropped,
+        })
+    };
     let mut resolve = |h: Handle| -> Result<Vec<Vec<Fact>>, &'static str> {
         if let Some((_, s)) = store.get(h) {
             return Ok(s
@@ -5009,7 +5035,7 @@ fn render(bench: &mut Bench, arguments: Value) -> Envelope {
             Resolved::Unknown => Err(WHY_UNKNOWN),
         }
     };
-    crate::render::run(&mut resolve, vocab, latch, budget, now, arguments)
+    crate::render::run(&mut resolve, &mut job, vocab, latch, budget, now, arguments)
 }
 
 /// `explain`: the logic is in [`crate::explain`]. It reads the host, the

@@ -91,6 +91,8 @@ struct Args {
     kind: Option<String>,
     #[serde(default)]
     window: Option<Window>,
+    #[serde(default)]
+    marks: Option<bool>,
 }
 
 /// Design 7.3's window form. Only `last_s` is served.
@@ -204,7 +206,7 @@ fn fail(code: &str, reason: &str) -> Envelope {
 
 /// One series: a channel of one handle, over the window.
 struct Series {
-    handle: Handle,
+    handle: String,
     source: String,
     quantity: String,
     unit: Option<Unit>,
@@ -242,7 +244,7 @@ fn cmp_text(a: &str, b: &str) -> Ordering {
 
 /// The series from one channel's readings in `from..to`, or `None` when the
 /// window holds none.
-fn series_of(handle: Handle, readings: &[Fact], from: usize, to: usize) -> Option<Series> {
+fn series_of(handle: &str, readings: &[Fact], from: usize, to: usize) -> Option<Series> {
     let to = to.min(readings.len());
     if from >= to {
         return None;
@@ -256,7 +258,7 @@ fn series_of(handle: Handle, readings: &[Fact], from: usize, to: usize) -> Optio
 
 /// The series from one channel's readings received inside `w`, bucketed by
 /// time, or `None` when it has none there (#434).
-fn series_in(handle: Handle, readings: &[Fact], w: &TimeWindow) -> Option<Series> {
+fn series_in(handle: &str, readings: &[Fact], w: &TimeWindow) -> Option<Series> {
     let first = readings
         .iter()
         .position(|r| w.holds(r.received_at.as_unix_nanos()))?;
@@ -277,7 +279,7 @@ fn series_in(handle: Handle, readings: &[Fact], w: &TimeWindow) -> Option<Series
 /// What every series has, from the readings drawn (`window`, the first at
 /// position `from`): source, count, exact min and max, mean. The slope and
 /// buckets are the caller's.
-fn series_from(handle: Handle, window: &[&Fact], from: usize) -> Option<Series> {
+fn series_from(handle: &str, window: &[&Fact], from: usize) -> Option<Series> {
     let last = window.last()?;
     let values: Vec<f64> = window.iter().map(|r| r.value.as_f64()).collect();
     let mut lo = *window.first()?;
@@ -298,7 +300,7 @@ fn series_from(handle: Handle, window: &[&Fact], from: usize) -> Option<Series> 
         mean += v / n - mean / n;
     }
     Some(Series {
-        handle,
+        handle: handle.to_owned(),
         source: last.source.clone(),
         quantity: last.quantity.clone(),
         unit: last.unit.clone(),
@@ -412,11 +414,38 @@ fn chart_failure(e: ChartError) -> Envelope {
 /// principal kept across a restart, as `session_query` does (#407, #417).
 pub type Resolve<'a> = dyn FnMut(Handle) -> Result<Vec<Vec<Fact>>, &'static str> + 'a;
 
+/// A time mark a capture added, as `render` shows it.
+#[derive(Debug, Clone)]
+pub struct JobMark {
+    /// The mark's name, from the bench's closed grammar.
+    pub name: String,
+    /// The receive time of the reading that completed its hold.
+    pub at_ns: i64,
+    /// That reading's text.
+    pub value: String,
+}
+
+/// A capture job as `render` charts it (#406): the readings it kept, one
+/// list per recorded source, and its marks (#469).
+#[derive(Debug, Clone, Default)]
+pub struct JobView {
+    /// The kept readings, one list per source.
+    pub channels: Vec<Vec<Fact>>,
+    /// The marks, oldest first.
+    pub marks: Vec<JobMark>,
+    /// Marks left out because the job held its most.
+    pub marks_dropped: u64,
+}
+
+/// Where a `job-N` handle is looked up: the caller's own jobs only.
+pub type ResolveJob<'a> = dyn FnMut(&str) -> Result<JobView, &'static str> + 'a;
+
 /// Runs the tool on the readings `resolve` finds and `vocab`. A chart that
 /// is drawn is charged to `budget` at `now` (#418) and reports to `latch`
 /// (#411); a refusal does neither.
 pub fn run<L: Latch + ?Sized>(
     resolve: &mut Resolve<'_>,
+    jobs: &mut ResolveJob<'_>,
     vocab: &Vocab,
     latch: &mut L,
     budget: &mut BucketBudget,
@@ -428,7 +457,7 @@ pub fn run<L: Latch + ?Sized>(
         Err(_) => {
             return fail(
                 "invalid_arguments",
-                "it takes from_handles (1 to 4 handles, rd-N), from and to (optional integers) or window ({\"last_s\": N}, optional), and kind (optional), and no other field",
+                "it takes from_handles (1 to 4 handles, rd-N or job-N), from and to (optional integers) or window ({\"last_s\": N}, optional), kind (optional) and marks (optional, true), and no other field",
             );
         }
     };
@@ -462,22 +491,37 @@ pub fn run<L: Latch + ?Sized>(
         }
         Some(w) => Some(w.last_s),
     };
-    let mut handles: Vec<Handle> = Vec::new();
+    // Each handle is an `rd-N` from `read` or a `job-N` of the caller's own.
+    let mut named: Vec<(String, Option<Handle>)> = Vec::new();
     for text in &a.from_handles {
-        let Some(h) = Handle::parse(text).filter(|h| h.kind() == HandleKind::Read) else {
-            return fail("bad_handle", "not a handle: expected rd-N");
+        let entry = if let Some(h) = Handle::parse(text).filter(|h| h.kind() == HandleKind::Read) {
+            (h.to_string(), Some(h))
+        } else if crate::jobs::job_number(text).is_some() {
+            (text.clone(), None)
+        } else {
+            return fail("bad_handle", "not a handle: expected rd-N or job-N");
         };
-        if handles.contains(&h) {
+        if named.iter().any(|(t, _)| *t == entry.0) {
             return fail("invalid_arguments", "a handle is named twice");
         }
-        handles.push(h);
+        named.push(entry);
     }
     let from = a.from.map_or(0, |f| f as usize);
-    let mut resolved: Vec<(Handle, Vec<Vec<Fact>>)> = Vec::new();
-    for h in handles {
-        match resolve(h) {
-            Ok(c) => resolved.push((h, c)),
-            Err(why) => return fail("no_such_handle", why),
+    let mut resolved: Vec<(String, Vec<Vec<Fact>>)> = Vec::new();
+    let mut job_marks: Vec<(String, JobView)> = Vec::new();
+    for (label, h) in named {
+        match h {
+            Some(h) => match resolve(h) {
+                Ok(c) => resolved.push((label, c)),
+                Err(why) => return fail("no_such_handle", why),
+            },
+            None => match jobs(&label) {
+                Ok(v) => {
+                    resolved.push((label.clone(), v.channels.clone()));
+                    job_marks.push((label, v));
+                }
+                Err(why) => return fail("no_such_handle", why),
+            },
         }
     }
     // A time window ends at the newest reading of the handles named.
@@ -495,7 +539,6 @@ pub fn run<L: Latch + ?Sized>(
     // say how many there were.
     let mut found = 0usize;
     for (h, channels) in &resolved {
-        let h = *h;
         for readings in channels {
             let picked = match &tw {
                 Some(w) => series_in(h, readings, w),
@@ -791,6 +834,45 @@ pub fn run<L: Latch + ?Sized>(
         }
         env.claim(&mut *latch, Origin::Device, line);
     }
+    if a.marks == Some(true) {
+        if job_marks.is_empty() {
+            env.host(
+                "marks: none of the handles is a job; the marks of a capture are shown for job-N handles"
+                    .to_owned(),
+            );
+        }
+        for (label, v) in &job_marks {
+            if v.marks.is_empty() {
+                env.host(format!("marks of {label}: none"));
+                continue;
+            }
+            let list: Vec<String> = v
+                .marks
+                .iter()
+                .map(|m| {
+                    format!(
+                        "{} at {} (reading {})",
+                        m.name,
+                        UtcNanos::from_unix_nanos(m.at_ns).to_rfc3339(),
+                        dec_text(&m.value)
+                    )
+                })
+                .collect();
+            let dropped = if v.marks_dropped > 0 {
+                format!(
+                    "; {} more were left out (the job holds its most)",
+                    v.marks_dropped
+                )
+            } else {
+                String::new()
+            };
+            env.claim(
+                &mut *latch,
+                Origin::Device,
+                format!("marks of {label}: {}{dropped}", list.join("; ")),
+            );
+        }
+    }
     env.host(
         "values are what the instruments reported; their tier (measured or not) is in read, not in the picture; the picture holds digits, words from the host's tables and host-made ids only".to_owned(),
     );
@@ -879,14 +961,95 @@ mod tests {
 
     /// Runs the tool on `channels` served as one handle, rd-1.
     fn chart(channels: &[Vec<Fact>], args: Value) -> (String, bool, bool) {
+        chart_job(channels, JobView::default(), args)
+    }
+
+    /// As [`chart`], with `job` served as job-1.
+    fn chart_job(channels: &[Vec<Fact>], job: JobView, args: Value) -> (String, bool, bool) {
         let mut resolve =
             |_h: Handle| -> Result<Vec<Vec<Fact>>, &'static str> { Ok(channels.to_vec()) };
+        let mut jobs = |t: &str| -> Result<JobView, &'static str> {
+            if t == "job-1" {
+                Ok(job.clone())
+            } else {
+                Err("no such job")
+            }
+        };
         let mut latch = crate::latch::HostLatch::default();
         let mut budget = crate::budget::BucketBudget::new();
         let now = sawbones_reading::UtcNanos::from_unix_nanos(0);
-        let r = run(&mut resolve, &vocab(), &mut latch, &mut budget, now, args)
-            .render_result(&latch, "render");
+        let r = run(
+            &mut resolve,
+            &mut jobs,
+            &vocab(),
+            &mut latch,
+            &mut budget,
+            now,
+            args,
+        )
+        .render_result(&latch, "render");
         (r.text, r.is_error, r.image.is_some())
+    }
+
+    fn a_job() -> JobView {
+        JobView {
+            channels: vec![vec![fact(1, "1.0"), fact(2, "2.0"), fact(3, "3.0")]],
+            marks: vec![JobMark {
+                name: "c1.1".into(),
+                at_ns: 2_000_000_000,
+                value: "2.0".into(),
+            }],
+            marks_dropped: 0,
+        }
+    }
+
+    #[test]
+    fn regression_406_a_job_handle_is_charted_like_a_stored_set() {
+        let (text, err, image) = chart_job(&[], a_job(), json!({ "from_handles": ["job-1"] }));
+        assert!(!err && image, "{text}");
+        assert!(text.contains("job-1"), "{text}");
+        // A job that is not the caller's, or unknown, is the same refusal.
+        let (text, err, _) = chart_job(&[], a_job(), json!({ "from_handles": ["job-2"] }));
+        assert!(err && text.contains("no_such_handle"), "{text}");
+        // A job and a stored set side by side keep their own labels.
+        let (text, err, _) = chart_job(
+            &[vec![fact(1, "5.0")]],
+            a_job(),
+            json!({ "from_handles": ["rd-1", "job-1"] }),
+        );
+        assert!(
+            !err && text.contains("rd-1") && text.contains("job-1"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn regression_469_marks_are_listed_by_name_and_time_when_asked() {
+        let (text, err, _) = chart_job(
+            &[],
+            a_job(),
+            json!({ "from_handles": ["job-1"], "marks": true }),
+        );
+        assert!(!err, "{text}");
+        assert!(
+            text.contains("marks of job-1: c1.1 at 1970-01-01T00:00:02"),
+            "{text}"
+        );
+        assert!(text.contains("(reading 2.0)"), "{text}");
+        let (text, _, _) = chart_job(&[], a_job(), json!({ "from_handles": ["job-1"] }));
+        assert!(
+            !text.contains("marks of"),
+            "marks are shown only when asked: {text}"
+        );
+        let (text, err, _) = chart_job(
+            &[vec![fact(1, "5.0")]],
+            a_job(),
+            json!({ "from_handles": ["rd-1"], "marks": true }),
+        );
+        assert!(
+            !err && text.contains("none of the handles is a job"),
+            "{text}"
+        );
     }
 
     #[test]
