@@ -1,0 +1,19 @@
+[package]
+name = "sawbones-modem-lines"
+description = "The one place in the workspace that lowers a serial port's RTS and DTR lines (TIOCMBIC). One audited unsafe call, kept out of sawbones-serial so that crate stays under the workspace's forbid(unsafe_code) (#349)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Deliberately not `[lints] workspace = true`: the workspace forbids unsafe
+# code, and this crate exists to hold the single exception, decided by the
+# owner on 6 December 2026 (#349). Everything else of the workspace's lints
+# is repeated here.
+[lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

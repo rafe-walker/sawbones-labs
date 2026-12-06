@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+sawbones-modem-lines = { path = "../sawbones-modem-lines" }
 sawbones-instrument = { path = "../sawbones-instrument" }
 sawbones-reading = { path = "../sawbones-reading" }
 serde.workspace = true

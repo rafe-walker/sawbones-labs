@@ -4,7 +4,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -152,6 +152,12 @@ fn io_open_error(err: io::Error) -> OpenError {
 thread_local! {
     /// How many times this thread cleared an exclusive mark on drop.
     pub(crate) static MARKS_CLEARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread asked for RTS and DTR to be lowered.
+    pub(crate) static MODEM_LINES_LOWERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn hang_up() -> io::Error {
@@ -411,13 +417,35 @@ impl Tty {
         // to the terminal, not to this descriptor, so closing alone does not
         // always clear it.
         tty.owns_exclusive_mark = true;
+        // A listen-only port: put RTS and DTR low at once, so an RS485
+        // adapter whose transmit enable follows RTS stops driving the bus
+        // for the rest of the open (#349). The instant between the kernel's
+        // open and this call stays; see the crate docs.
+        if !write {
+            tty.lower_modem_lines()?;
+        }
         let wanted = raw_termios(current, settings)?;
         tcsetattr(&tty.fd, OptionalActions::Now, &wanted).map_err(open_errno)?;
         let kept = tcgetattr(&tty.fd).map_err(open_errno)?;
         tty.applied_baud = check_applied(&kept, settings)?;
         // Drop whatever arrived before the settings were in place.
         tcflush(&tty.fd, QueueSelector::IFlush).map_err(open_errno)?;
+        // Again: some drivers raise the lines when the settings are applied.
+        if !write {
+            tty.lower_modem_lines()?;
+        }
         Ok(tty)
+    }
+
+    /// Clears RTS and DTR. A port with no modem lines (a pseudo-terminal) is
+    /// fine; any other failure refuses the port, because a listen-only port
+    /// must not be left with its lines in an unknown state.
+    fn lower_modem_lines(&self) -> Result<(), OpenError> {
+        #[cfg(test)]
+        MODEM_LINES_LOWERED.with(|n| n.set(n.get() + 1));
+        sawbones_modem_lines::lower_rts_dtr(self.fd.as_fd())
+            .map(|_| ())
+            .map_err(io_open_error)
     }
 
     pub(crate) fn set_label(&mut self, label: &Ident) {
