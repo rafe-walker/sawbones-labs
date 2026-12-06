@@ -1557,7 +1557,7 @@ fn the_daemon_binary_refuses_a_configuration_with_no_principal_and_says_why() {
         .arg(&w.state)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(78));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("no [[principal]]"), "{err}");
     assert!(!w.socket().exists());
