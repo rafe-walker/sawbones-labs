@@ -60,6 +60,33 @@ id = "system-preset"
 first_word_starts_with = ["SYST"]
 any_word_starts_with = ["PRES"]
 
+# The allow-list (#586). The deny-list above is not enough on its own: a
+# partial abbreviation (`CONF:RE`), or a command nobody thought of (`TRIG`,
+# `INIT`, `*SAV`, `MEM`), is not on it. So a frame is written only if it
+# passes the deny-list AND, upper-cased, is EXACTLY one of the frames below or
+# one of the pure queries. No prefix matching, no long forms, no extra spaces,
+# no arguments that are not listed: the OWON driver's manifest uses these
+# spellings and no others. A new meter command is a reviewed change here.
+[allow]
+frames = [
+    "CONF:VOLT:DC",
+    "CONF:VOLT:AC",
+    "CONF:FREQ",
+    "CONF:PER",
+    "CONF:TEMP:RTD",
+    "AUTO",
+    "RANGE 1",
+    "RANGE 2",
+    "RANGE 3",
+    "RANGE 4",
+    "RANGE 5",
+    "RANGE 6",
+    "RANGE 7",
+    "RATE S",
+    "RATE M",
+    "RATE F",
+]
+
 # Pure queries: frames, written exactly as here (the frame is upper-cased
 # before the comparison), that only ask and change nothing. These alone may
 # be written outside a running invoke. Every other allowed frame is a state

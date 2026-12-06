@@ -233,7 +233,7 @@ fn invoke_is_classed_by_the_manifest_and_binds_its_write() {
 }
 
 #[test]
-fn an_unsolicited_write_is_refused_and_three_withhold_the_instrument() {
+fn regression_534_an_unsolicited_write_is_refused_and_three_withhold_the_instrument() {
     let fx = fixture();
     let link = SharedLink::new([]);
     // The table allows the frame: it is the binding to an invoke that refuses.
