@@ -190,7 +190,12 @@ impl StartError {
         let refused = |why: &str| InstrumentError::Rejected(WorldText::new(why, 160));
         match self {
             StartError::Spawn(e) => {
-                InstrumentError::Io(format!("cannot start the driver: {}", e.kind()))
+                // The error is ours or the spawner's fixed refusal text,
+                // never the driver's; still bounded.
+                InstrumentError::Io(format!(
+                    "cannot start the driver: {}",
+                    bounded(&e.to_string(), 160)
+                ))
             }
             StartError::Call(c) => call_error(&c),
             StartError::Probe(ProbeResult::Absent, reason) => InstrumentError::Absent(bounded(

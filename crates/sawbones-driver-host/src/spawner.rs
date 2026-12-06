@@ -383,6 +383,9 @@ fn kill_and_reap(child: &mut std::process::Child, cgroup: Option<&Cgroup>) {
 }
 
 fn refuse(stream: &UnixStream, reason: &str) {
+    // The reasons are our own fixed text; the journal is where the operator
+    // looks when a driver does not start.
+    eprintln!("saw-driver-spawn: refused: {reason}");
     let _ = send_msg(
         stream,
         &ServerMsg::Refused {
