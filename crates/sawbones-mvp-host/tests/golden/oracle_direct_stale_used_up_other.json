@@ -1,0 +1,147 @@
+[
+  {
+    "call": "direct_note",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Applied: 1 step landed and were shown.",
+    "outcome": "applied",
+    "repeat": "no",
+    "applied_count": 1,
+    "items": [
+      {
+        "step": "note.add",
+        "outcome": "applied"
+      }
+    ],
+    "guarantee": "all_or_nothing",
+    "lane": "safe",
+    "journal_entry": "<jr#1>",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "call": "stale_if_version",
+    "principal": "agent-1",
+    "error": true,
+    "outcome": "not_applied",
+    "repeat": "read_first",
+    "code": "version_conflict",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "call": "stale_key_is_unbound",
+    "principal": "agent-1",
+    "error": false,
+    "view": "key",
+    "bound": false
+  },
+  {
+    "call": "plan_before_taint",
+    "principal": "agent-1",
+    "error": false,
+    "line": "plan <pl#1> | 1 step | lane: safe | guarantee: all_or_nothing | valid 600 s",
+    "view": "plan",
+    "lane": "safe",
+    "guarantee": "all_or_nothing",
+    "valid_s": 600,
+    "after": [
+      "records_added",
+      "settings_unchanged"
+    ],
+    "plan_id": "<pl#1>",
+    "steps": [
+      {
+        "index": 0,
+        "op": "note.add",
+        "verdict": "would_apply"
+      }
+    ],
+    "next_call_tool": "invoke_safe"
+  },
+  {
+    "call": "commit_after_taint",
+    "principal": "agent-1",
+    "error": true,
+    "outcome": "not_applied",
+    "repeat": "read_first",
+    "code": "version_conflict",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "call": "commit_used_up_plan",
+    "principal": "agent-1",
+    "error": true,
+    "outcome": "not_applied",
+    "repeat": "yes",
+    "code": "no_such_plan",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "call": "plan_for_agent_1",
+    "principal": "agent-1",
+    "error": false,
+    "line": "plan <pl#2> | 1 step | lane: safe | guarantee: all_or_nothing | valid 600 s",
+    "view": "plan",
+    "lane": "safe",
+    "guarantee": "all_or_nothing",
+    "valid_s": 600,
+    "after": [
+      "records_added",
+      "settings_unchanged"
+    ],
+    "plan_id": "<pl#2>",
+    "steps": [
+      {
+        "index": 0,
+        "op": "note.add",
+        "verdict": "would_apply"
+      }
+    ],
+    "next_call_tool": "invoke_safe"
+  },
+  {
+    "call": "other_principal_commit",
+    "principal": "agent-2",
+    "error": true,
+    "outcome": "not_applied",
+    "repeat": "yes",
+    "code": "no_such_plan",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "call": "owner_commit",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Applied: 1 step landed and were shown.",
+    "outcome": "applied",
+    "repeat": "no",
+    "applied_count": 1,
+    "items": [
+      {
+        "step": "note.add",
+        "outcome": "applied"
+      }
+    ],
+    "guarantee": "all_or_nothing",
+    "lane": "safe",
+    "journal_entry": "<jr#2>",
+    "world": {
+      "holds": 0,
+      "notes": 2
+    }
+  }
+]

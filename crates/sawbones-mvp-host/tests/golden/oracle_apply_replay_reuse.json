@@ -1,0 +1,112 @@
+[
+  {
+    "call": "plan_note",
+    "principal": "agent-1",
+    "error": false,
+    "line": "plan <pl#1> | 1 step | lane: safe | guarantee: all_or_nothing | valid 600 s",
+    "view": "plan",
+    "lane": "safe",
+    "guarantee": "all_or_nothing",
+    "valid_s": 600,
+    "after": [
+      "records_added",
+      "settings_unchanged"
+    ],
+    "plan_id": "<pl#1>",
+    "steps": [
+      {
+        "index": 0,
+        "op": "note.add",
+        "verdict": "would_apply"
+      }
+    ],
+    "next_call_tool": "invoke_safe"
+  },
+  {
+    "call": "commit_plan",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Applied: 1 step landed and were shown.",
+    "outcome": "applied",
+    "repeat": "no",
+    "applied_count": 1,
+    "items": [
+      {
+        "step": "note.add",
+        "outcome": "applied"
+      }
+    ],
+    "guarantee": "all_or_nothing",
+    "lane": "safe",
+    "journal_entry": "<jr#1>",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "call": "replay_same_key",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Same key, same request: the original call ran at <time>; no new effect",
+    "outcome": "applied",
+    "repeat": "no",
+    "replayed": true,
+    "applied_count": 1,
+    "world": {
+      "holds": 0,
+      "notes": 1
+    },
+    "items": [
+      {
+        "step": "note.add",
+        "outcome": "applied"
+      }
+    ],
+    "guarantee": "all_or_nothing",
+    "lane": "safe",
+    "journal_entry": "<jr#1>"
+  },
+  {
+    "call": "same_key_other_request",
+    "principal": "agent-1",
+    "error": true,
+    "outcome": "not_applied",
+    "repeat": "yes",
+    "code": "idempotency_key_reused",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "call": "query_bound",
+    "principal": "agent-1",
+    "error": false,
+    "view": "key",
+    "bound": true,
+    "intent": "<jr#1>",
+    "settled": true,
+    "outcome": {
+      "handle": "<jr#2>",
+      "word": "applied",
+      "code": null,
+      "settlement": "live"
+    },
+    "key_released": false
+  },
+  {
+    "call": "query_unbound",
+    "principal": "agent-1",
+    "error": false,
+    "view": "key",
+    "bound": false
+  },
+  {
+    "call": "query_other_principal",
+    "principal": "agent-2",
+    "error": false,
+    "view": "key",
+    "bound": false
+  }
+]

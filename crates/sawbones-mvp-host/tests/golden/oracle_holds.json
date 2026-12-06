@@ -1,0 +1,79 @@
+[
+  {
+    "call": "agent_1_acquires",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Applied: 1 step landed and were shown.",
+    "outcome": "applied",
+    "repeat": "no",
+    "applied_count": 1,
+    "world": {
+      "holds": 1,
+      "notes": 0
+    }
+  },
+  {
+    "call": "agent_2_acquires_held",
+    "principal": "agent-2",
+    "error": true,
+    "outcome": "not_applied",
+    "repeat": "yes",
+    "code": "held",
+    "world": {
+      "holds": 1,
+      "notes": 0
+    }
+  },
+  {
+    "call": "agent_2_plans_held",
+    "principal": "agent-2",
+    "error": true,
+    "code": "held",
+    "steps": [
+      {
+        "index": 0,
+        "verdict": "refused",
+        "code": "held"
+      }
+    ]
+  },
+  {
+    "call": "plan_release_of_no_hold",
+    "principal": "agent-1",
+    "error": true,
+    "code": "no_such_hold",
+    "steps": [
+      {
+        "index": 0,
+        "verdict": "refused",
+        "code": "no_such_hold"
+      }
+    ]
+  },
+  {
+    "call": "agent_1_releases",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Applied: 1 step landed and were shown.",
+    "outcome": "applied",
+    "repeat": "no",
+    "applied_count": 1,
+    "world": {
+      "holds": 0,
+      "notes": 0
+    }
+  },
+  {
+    "call": "agent_2_acquires_free",
+    "principal": "agent-2",
+    "error": false,
+    "line": "Applied: 1 step landed and were shown.",
+    "outcome": "applied",
+    "repeat": "no",
+    "applied_count": 1,
+    "world": {
+      "holds": 1,
+      "notes": 0
+    }
+  }
+]

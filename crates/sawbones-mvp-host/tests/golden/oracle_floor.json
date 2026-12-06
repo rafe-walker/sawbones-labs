@@ -1,0 +1,15 @@
+[
+  {
+    "call": "plan_compensated",
+    "principal": "agent-1",
+    "error": true,
+    "code": "guarantee_unavailable",
+    "steps": [
+      {
+        "index": 0,
+        "verdict": "would_apply",
+        "code": null
+      }
+    ]
+  }
+]
