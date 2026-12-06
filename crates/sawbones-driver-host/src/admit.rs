@@ -23,12 +23,9 @@ pub const MAX_EXECUTABLE_BYTES: u64 = 256 * 1024 * 1024;
 pub enum StaticCheck {
     /// Refuse an executable that is not a static ELF for this host.
     Require,
-    /// Do not check.
-    // TODO(#534): the first-party drivers and the `*-under-test` binaries are
-    // built as dynamically linked glibc binaries today, so `load` passes this.
-    // Once the brain build links them static (for example
-    // `RUSTFLAGS='-C target-feature=+crt-static'` for the `*-linux-gnu`
-    // release build, or a musl target), make `Require` the default.
+    /// Do not check. For tests only: the test drivers are dynamically linked
+    /// glibc binaries. The real daemon passes `Require` (#534); the brain's
+    /// drivers are built static.
     Skip,
 }
 

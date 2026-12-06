@@ -183,5 +183,6 @@ seccompiler = { version = "0.5", default-features = false }
 # the daemon in-process with a test attacher that runs the sim driver as a
 # plain child. They live here because cargo gives a test the binaries of its
 # own package only (the sim driver and the launcher).
-sawbones-mvp-host = { path = "../sawbones-mvp-host" }
+# `dynamic-drivers`: the test drivers are dynamically linked (test builds only).
+sawbones-mvp-host = { path = "../sawbones-mvp-host", features = ["dynamic-drivers"] }
 sawbones-capture = { path = "../sawbones-capture" }

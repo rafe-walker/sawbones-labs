@@ -129,6 +129,22 @@ class Plan(unittest.TestCase):
         self.assertEqual(skipped, [("outside", "not in the workspace yet")])
 
 
+class StaticDrivers(unittest.TestCase):
+    def test_regression_534_driver_packages_are_built_static_and_the_rest_are_not(self):
+        self.assertTrue(bmb.is_driver("saw-driver-owon-xdm"))
+        self.assertFalse(bmb.is_driver("sawbones-driver-host"))
+        self.assertFalse(bmb.is_driver("sawbones-mvp-host"))
+
+    def test_regression_534_a_driver_build_has_crt_static_and_an_explicit_target(self):
+        env = bmb.driver_env({"RUSTFLAGS": "-D warnings", "CARGO_ENCODED_RUSTFLAGS": "x"})
+        self.assertEqual(env["RUSTFLAGS"], "-D warnings -C target-feature=+crt-static")
+        self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", env)
+        self.assertEqual(bmb.driver_env({})["RUSTFLAGS"], "-C target-feature=+crt-static")
+        command = bmb.build_command("saw-driver-brain", ["saw-driver-brain"], "aarch64-unknown-linux-gnu")
+        self.assertIn("--target", command)
+        self.assertNotIn("--target", bmb.build_command("sawbones-mvp-host", ["sawd"]))
+
+
 class Summary(unittest.TestCase):
     def test_rows_for_built_and_skipped(self):
         text = bmb.summary(
