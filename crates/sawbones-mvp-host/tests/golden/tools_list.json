@@ -8,7 +8,7 @@
         "readOnlyHint": true,
         "title": "Where things stand"
       },
-      "description": "orient, status, overview, where things stand, start here: instrument counts and the ones withheld, what you may do, every principal's taint latch (you are marked), the configuration digest (signed or unsigned, and why), each serial port's mark, role and power flag, listen-only ports, what changed since your cursor, the holds and notes on the S.A.W. (ids, writers and sizes, never a note's words), unfinished intents (every principal's, by handle only) and your last receipts (handle and outcome), blind spots (withheld instruments, stale channels, pairs waiting, not comparable or disagreeing), the sources, readings made, the export outbox, stored handles, the version and a cursor for the next call. Optional cursor (from an earlier orient) and response_format concise (default) or detailed. Written by the host: it never returns outside text and never trips the latch. Call it first. Returns text and structuredContent.saw.",
+      "description": "orient, status, overview, where things stand, start here: instrument counts and the ones withheld, what you may do, every principal's taint latch (you are marked), the configuration digest (signed or unsigned, and why), each serial port's mark (ask: each exact message needs the owner's approval; free: sent without approval, not yet available; never: nothing may be sent, a listen-only port), role and power flag, listen-only ports, stimulus (refused: the bench refuses meter changes that apply a stimulus, decision #311; allowed_by_file: the operator's file allows them), the clock source (time_source unknown means no clock source has been confirmed, so received_at and age_ms are by the host's own clock, unverified), what changed since your cursor, the holds and notes on the S.A.W. (ids, writers and sizes, never a note's words), unfinished intents (every principal's, by handle only) and your last receipts (handle and outcome), blind spots (withheld instruments, stale channels, pairs waiting, not comparable or disagreeing), the sources, readings made, the export outbox, stored handles, the version and a cursor for the next call. Optional cursor (from an earlier orient) and response_format concise (default) or detailed. Written by the host: it never returns outside text and never trips the latch. Call it first. Returns text and structuredContent.saw.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -837,11 +837,16 @@
                   "measured": {
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "measured_unsigned": {
+                    "minimum": 0,
+                    "type": "integer"
                   }
                 },
                 "required": [
                   "made",
                   "measured",
+                  "measured_unsigned",
                   "held"
                 ],
                 "type": "object"
@@ -1018,6 +1023,7 @@
                           "enum": [
                             null,
                             "measured",
+                            "measured_unsigned",
                             "operator_attested",
                             "documented",
                             "agent_inferred",
@@ -1761,7 +1767,7 @@
         "readOnlyHint": true,
         "title": "Read an instrument"
       },
-      "description": "The latest reading of every channel of one instrument: value as a decimal string, unit, tier (measured only when a configured pair agreed and none disagreed), corroboration status, age, time source and receive time, the version of what was read, and a handle to the readings kept with its content hash. For a withheld instrument the values are its last ones, marked stale, with the reason. Values are what the instrument reported. Reported to the taint latch. Returns text and structuredContent.saw.",
+      "description": "The latest reading of every channel of one instrument: value as a decimal string, unit, tier (measured only when a pair from signed configuration agreed and none disagreed; measured_unsigned when the agreeing pair comes from unsigned configuration), corroboration status (agree, disagree, not_comparable, waiting, not_checked or no_pair), age, time source and receive time, the version of what was read, and a handle to the readings kept with its content hash and how many readings and channels it covers (covers: positions 0 to last in each channel's own history). time_source unknown means no clock source has been confirmed, so received_at and age_ms are by the host's own clock, unverified. For a withheld instrument the values are its last ones, marked stale, with the reason. Values are what the instrument reported. Reported to the taint latch. Returns text and structuredContent.saw.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1786,6 +1792,37 @@
               "at": {
                 "format": "date-time",
                 "type": "string"
+              },
+              "covers": {
+                "additionalProperties": false,
+                "properties": {
+                  "channels": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "first": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "last": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "readings": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "channels",
+                  "readings",
+                  "first",
+                  "last"
+                ],
+                "type": "object"
               },
               "error": {
                 "additionalProperties": false,
@@ -1967,8 +2004,8 @@
                         },
                         "status": {
                           "enum": [
-                            "agreed",
-                            "disagreed",
+                            "agree",
+                            "disagree",
                             "not_comparable",
                             "waiting",
                             "not_checked",
@@ -2036,6 +2073,7 @@
                     "tier": {
                       "enum": [
                         "measured",
+                        "measured_unsigned",
                         "operator_attested",
                         "documented",
                         "agent_inferred",
@@ -2345,10 +2383,6 @@
                       ],
                       "type": "object"
                     },
-                    "age_ms": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
                     "b": {
                       "additionalProperties": false,
                       "properties": {
@@ -2408,6 +2442,14 @@
                         "null"
                       ]
                     },
+                    "max_age_ms": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "max_skew_ms": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "name": {
                       "pattern": "^[A-Za-z0-9_./-]{1,128}$",
                       "type": "string"
@@ -2429,10 +2471,6 @@
                         "string",
                         "null"
                       ]
-                    },
-                    "skew_ms": {
-                      "minimum": 0,
-                      "type": "integer"
                     },
                     "status": {
                       "enum": [
@@ -2670,8 +2708,8 @@
                     "a",
                     "b",
                     "tolerance",
-                    "skew_ms",
-                    "age_ms",
+                    "max_skew_ms",
+                    "max_age_ms",
                     "checks",
                     "status",
                     "reason",
@@ -3461,6 +3499,10 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "measured_unsigned": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "min": {
                       "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
                       "type": [
@@ -3553,7 +3595,8 @@
                     "min_rounded",
                     "max",
                     "max_rounded",
-                    "measured"
+                    "measured",
+                    "measured_unsigned"
                   ],
                   "type": "object"
                 },
@@ -4003,6 +4046,10 @@
                           "minimum": 0,
                           "type": "integer"
                         },
+                        "measured_unsigned": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
                         "operator_attested": {
                           "minimum": 0,
                           "type": "integer"
@@ -4014,6 +4061,7 @@
                       },
                       "required": [
                         "measured",
+                        "measured_unsigned",
                         "operator_attested",
                         "documented",
                         "agent_inferred",
@@ -4269,10 +4317,6 @@
                       ],
                       "type": "object"
                     },
-                    "age_ms": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
                     "b": {
                       "additionalProperties": false,
                       "properties": {
@@ -4319,6 +4363,14 @@
                         "null"
                       ]
                     },
+                    "max_age_ms": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "max_skew_ms": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "name": {
                       "pattern": "^[A-Za-z0-9_./-]{1,128}$",
                       "type": [
@@ -4343,10 +4395,6 @@
                         "string",
                         "null"
                       ]
-                    },
-                    "skew_ms": {
-                      "minimum": 0,
-                      "type": "integer"
                     },
                     "status": {
                       "enum": [
@@ -4389,8 +4437,8 @@
                     "a",
                     "b",
                     "tolerance",
-                    "skew_ms",
-                    "age_ms",
+                    "max_skew_ms",
+                    "max_age_ms",
                     "status",
                     "reason"
                   ],
