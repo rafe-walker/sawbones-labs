@@ -696,7 +696,7 @@ fn fail_second() -> Vec<Step> {
 }
 
 #[test]
-fn regression_putback_all_or_nothing_rolls_back_landed_steps() {
+fn putback_all_or_nothing_rolls_back_landed_steps() {
     let (mut e, toy) = ordered();
     let p = who("a", "s1");
     let plan = e
@@ -725,7 +725,7 @@ fn regression_putback_all_or_nothing_rolls_back_landed_steps() {
 }
 
 #[test]
-fn regression_putback_missing_inverse_is_unknown_and_names_the_step() {
+fn putback_missing_inverse_is_unknown_and_names_the_step() {
     let (mut e, toy) = ordered();
     let p = who("a", "s1");
     let steps = vec![
@@ -752,7 +752,7 @@ fn regression_putback_missing_inverse_is_unknown_and_names_the_step() {
 }
 
 #[test]
-fn regression_putback_failing_inverse_is_unknown_and_names_the_step() {
+fn putback_failing_inverse_is_unknown_and_names_the_step() {
     let (mut e, toy) = ordered();
     // Putting T-1 back means writing this title, which the toy refuses.
     toy.st.borrow_mut().items.get_mut("T-1").unwrap().title = "FAIL_APPLY".into();
@@ -778,7 +778,7 @@ fn regression_putback_failing_inverse_is_unknown_and_names_the_step() {
 }
 
 #[test]
-fn regression_putback_ordered_stop_and_first_step_failure_are_unchanged() {
+fn putback_ordered_stop_and_first_step_failure_are_unchanged() {
     let (mut e, toy) = ordered();
     let p = who("a", "s1");
     let plan = e
