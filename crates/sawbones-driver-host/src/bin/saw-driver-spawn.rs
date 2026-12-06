@@ -115,6 +115,16 @@ fn main() -> ExitCode {
     if let Err(why) = sawbones_driver_host::spawner::check_work_dir(&config.work_dir) {
         return fail(why);
     }
+    // A spawner that crashed left its driver groups behind: kill and remove
+    // them now, before the first connection (#586).
+    if let Some(root) = &config.cgroup_root {
+        let n = sawbones_driver_host::spawner::clean_stale_groups(root);
+        if n > 0 {
+            eprintln!(
+                "saw-driver-spawn: removed {n} stale driver cgroup(s) left by an earlier run"
+            );
+        }
+    }
     // Our own supplementary groups go before any thread starts: every
     // thread, and the launcher it starts, begins with none.
     if is_root && rustix::thread::set_thread_groups(&[]).is_err() {
