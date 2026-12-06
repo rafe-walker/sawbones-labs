@@ -29,6 +29,7 @@ mod domain;
 mod facts;
 mod hook;
 mod principal;
+pub mod startup;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
