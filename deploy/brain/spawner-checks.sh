@@ -212,12 +212,14 @@ elif [ -z "$filters" ]; then
 elif ! { SEEN_SETS=' '; expand @known; } | grep -qx 'seccomp'; then
     row SPAWN_SYSCALLS "$SC_ROW" fail "systemd $sdver: syscall-filter @known does not list seccomp, so its sets cannot be trusted"
 else
-    # shellcheck disable=SC2046 # word splitting of the tokens is intended
+    allow_tokens=$(printf '%s\n' "$filters" | grep -v '^~' | tr ' ' '\n')
+    deny_tokens=$(printf '%s\n' "$filters" | sed -n 's/^~//p' | tr ' ' '\n')
     SEEN_SETS=' '
-    allow=$(expand $(printf '%s\n' "$filters" | grep -v '^~' | tr ' ' '\n') | sort -u)
-    # shellcheck disable=SC2046
+    # shellcheck disable=SC2086 # one token per word is intended
+    allow=$(expand $allow_tokens | sort -u)
     SEEN_SETS=' '
-    deny=$(expand $(printf '%s\n' "$filters" | sed -n 's/^~//p' | tr ' ' '\n') | sort -u)
+    # shellcheck disable=SC2086
+    deny=$(expand $deny_tokens | sort -u)
     missing=''
     denied2=''
     for c in $need; do
