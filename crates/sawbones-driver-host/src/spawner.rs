@@ -317,19 +317,7 @@ impl Cgroup {
         write_existing(&root.join("cgroup.subtree_control"), "+memory +pids +cpu")
             .map_err(|e| cgroup_step("cgroup.subtree_control", &e))?;
         let dir = root.join(&leaf);
-        std::fs::create_dir(&dir).map_err(|e| cgroup_step("mkdir", &e))?;
-        // The spawner's umask (0177, for its socket) leaves a new folder at
-        // 0600, and root without CAP_DAC_OVERRIDE cannot enter that: its
-        // limit files then refuse with EACCES. chmod ignores the umask.
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(
-                |e| {
-                    let _ = std::fs::remove_dir(&dir);
-                    cgroup_step("chmod", &e)
-                },
-            )?;
-        }
+        make_group_dir(&dir)?;
         let made = Cgroup {
             dir,
             leaf,
@@ -710,6 +698,39 @@ fn ownership(dir: &Path, file: &str) -> String {
         field("Uid:"),
         field("CapEff:")
     )
+}
+
+/// Makes the folder for a driver's cgroup and sets it to 0700. The spawner's
+/// umask (0177, for its socket) leaves a new folder at 0600, and root without
+/// CAP_DAC_OVERRIDE cannot enter that: its limit files then refuse with
+/// EACCES. chmod ignores the umask. A folder that cannot be set is removed.
+/// Takes any path, so a test can use a temporary folder (#634).
+///
+/// # Errors
+///
+/// Our own fixed text naming the step and the OS error.
+pub fn make_group_dir(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir(dir).map_err(|e| cgroup_step("mkdir", &e))?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| {
+        let _ = std::fs::remove_dir(dir);
+        cgroup_step("chmod", &e)
+    })
+}
+
+/// Every driver starts in the work folder: one that is missing makes every
+/// start fail (Debian and Ubuntu have no /var/empty), so the spawner checks
+/// it when it starts.
+///
+/// # Errors
+///
+/// Our own fixed text, when `dir` is not a folder.
+pub fn check_work_dir(dir: &Path) -> Result<(), &'static str> {
+    if dir.is_dir() {
+        Ok(())
+    } else {
+        Err("the work folder (--work-dir) is not a folder")
+    }
 }
 
 /// Writes to a file that must already exist (cgroup files cannot be made:

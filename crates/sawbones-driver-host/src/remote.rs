@@ -219,13 +219,28 @@ impl From<CallError> for StartError {
 
 /// `text` cut to at most `max` bytes at a character boundary. Outside text:
 /// it stays data, and is only ever put in an error message.
+///
+/// Control and non-printable characters become `?`, as in the daemon's
+/// `bounded_line` (#634).
 fn bounded(text: &str, max: usize) -> String {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    text[..end].to_owned()
+    text[..end]
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
 }
+
+/// The most the host tick waits for a dead driver's last stderr line.
+const EXIT_DETAIL_WAIT_MS: u64 = 50;
 
 fn call_error(e: &CallError) -> InstrumentError {
     match e {
@@ -803,6 +818,7 @@ impl RemoteInstrument {
     /// restart. A driver that earned three refusals stays withheld.
     fn fail(&mut self, e: CallError) -> InstrumentError {
         Stats::bump(&self.stats.crashes);
+        let generation = self.proc.as_ref().map(DriverProcess::log_generation);
         if let Some(mut proc) = self.proc.take() {
             proc.kill();
         }
@@ -815,7 +831,7 @@ impl RemoteInstrument {
         }
         let err = match &e {
             // Say what the driver last wrote to stderr: outside text, bounded.
-            CallError::Exited => InstrumentError::Io(self.exit_detail()),
+            CallError::Exited => InstrumentError::Io(self.exit_detail(generation)),
             // For a streaming driver a timeout means silence on the line (the
             // host holds the radar as silent, and keeps its reader). A driver
             // that missed its deadline is something else: a fault.
@@ -828,18 +844,16 @@ impl RemoteInstrument {
         err
     }
 
-    /// "the driver exited", with the last line it wrote to stderr if one
-    /// arrives within a moment.
-    fn exit_detail(&self) -> String {
-        // Up to half a second: the launcher's last word (a sandbox or exec
-        // failure) is the operator's only clue, and it races the exit.
-        for _ in 0..50 {
-            if let Some(line) = self.log.lines().last() {
-                return format!("the driver exited: {}", bounded(line, 120));
-            }
-            std::thread::sleep(Duration::from_millis(10));
+    /// "the driver exited", with the last line that process wrote to stderr.
+    /// This runs inside the host tick, which serves every instrument on one
+    /// thread, so it waits at most 50 ms, and only until that process's
+    /// stderr reaches end of file. A line of an earlier process never counts.
+    fn exit_detail(&self, generation: Option<u64>) -> String {
+        let wait = Duration::from_millis(EXIT_DETAIL_WAIT_MS);
+        match generation.and_then(|g| self.log.last_line_of(g, wait)) {
+            Some(line) => format!("the driver exited: {}", bounded(&line, 120)),
+            None => "the driver exited".to_owned(),
         }
-        "the driver exited".to_owned()
     }
 
     /// A refusal that no retry will fix: kill the process and keep the
@@ -1232,4 +1246,22 @@ impl Drop for RemoteInstrument {
 /// Whether a function name of the manifest is a current function.
 fn is_current_function(name: &str) -> bool {
     matches!(name, "curr_dc" | "curr_ac")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bounded;
+
+    #[test]
+    fn regression_634_bounded_maps_control_and_non_printable_characters_to_a_question_mark() {
+        assert_eq!(bounded("ok line", 120), "ok line");
+        assert_eq!(
+            bounded("a\u{1b}[31mb\nc\td\u{7}e\u{0}f", 120),
+            "a?[31mb?c?d?e?f"
+        );
+        assert_eq!(bounded("caf\u{e9} \u{202e}x", 120), "caf? ?x");
+        assert_eq!(bounded("abcdef", 3), "abc");
+        // Cut at a character boundary, then mapped.
+        assert_eq!(bounded("ab\u{e9}", 3), "ab");
+    }
 }

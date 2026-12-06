@@ -111,10 +111,9 @@ fn main() -> ExitCode {
     if let Err(why) = config.validate() {
         return fail(&why);
     }
-    // Every driver starts in this folder: one that is missing makes every
-    // start fail (Debian and Ubuntu have no /var/empty), so say so now.
-    if !config.work_dir.is_dir() {
-        return fail("the work folder (--work-dir) is not a folder");
+    // Every driver starts in this folder: say now if it is missing.
+    if let Err(why) = sawbones_driver_host::spawner::check_work_dir(&config.work_dir) {
+        return fail(why);
     }
     // Our own supplementary groups go before any thread starts: every
     // thread, and the launcher it starts, begins with none.
@@ -148,7 +147,12 @@ fn main() -> ExitCode {
     let me = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let caps: Vec<String> = me
         .lines()
-        .filter(|l| l.starts_with("Uid:") || l.starts_with("Cap") || l.starts_with("NoNewPrivs:"))
+        .filter(|l| {
+            l.starts_with("Uid:")
+                || l.starts_with("Cap")
+                || l.starts_with("NoNewPrivs:")
+                || l.starts_with("SecBits:")
+        })
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
     eprintln!("saw-driver-spawn: ready; {}", caps.join("; "));

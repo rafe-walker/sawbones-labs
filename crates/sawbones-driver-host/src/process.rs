@@ -232,34 +232,84 @@ impl Bucket {
     }
 }
 
-/// The driver's stderr, kept as outside text in a bounded ring.
+/// The driver's stderr, kept as outside text in a bounded ring. Each line
+/// carries the generation of the process that wrote it (one per start), so a
+/// later start never reports an earlier process's line (#634).
 #[derive(Debug, Default)]
 pub struct LogRing {
-    lines: Mutex<VecDeque<String>>,
+    inner: Mutex<RingInner>,
+    eof: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct RingInner {
+    lines: VecDeque<(u64, String)>,
+    /// The generation of the newest process.
+    generation: u64,
+    /// The newest generation whose stderr reached end of file.
+    eof: u64,
 }
 
 impl LogRing {
-    fn push(&self, line: &str, limits: &Limits, stats: &Stats) {
+    fn lock(&self) -> std::sync::MutexGuard<'_, RingInner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Starts a new generation, for a process that has just been started.
+    pub(crate) fn begin(&self) -> u64 {
+        let mut inner = self.lock();
+        inner.generation += 1;
+        inner.generation
+    }
+
+    /// The process of `generation` closed its stderr.
+    pub(crate) fn finish(&self, generation: u64) {
+        let mut inner = self.lock();
+        inner.eof = inner.eof.max(generation);
+        self.eof.notify_all();
+    }
+
+    fn push(&self, generation: u64, line: &str, limits: &Limits, stats: &Stats) {
         let mut end = line.len().min(limits.log_line_bytes);
         while !line.is_char_boundary(end) {
             end -= 1;
         }
-        let mut lines = self.lines.lock().unwrap_or_else(|p| p.into_inner());
-        if lines.len() >= limits.log_lines {
-            lines.pop_front();
+        let mut inner = self.lock();
+        if inner.lines.len() >= limits.log_lines {
+            inner.lines.pop_front();
         }
-        lines.push_back(line[..end].to_owned());
+        inner.lines.push_back((generation, line[..end].to_owned()));
         Stats::bump(&stats.log_lines);
     }
 
     /// The kept lines, oldest first. Outside text: data, never instructions.
     pub fn lines(&self) -> Vec<String> {
-        self.lines
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        self.lock().lines.iter().map(|(_, l)| l.clone()).collect()
+    }
+
+    /// The last line the process of `generation` wrote, after waiting at
+    /// most `wait` for its stderr to reach end of file (so a last word that
+    /// races the exit is not missed). Lines of other processes never count.
+    pub fn last_line_of(&self, generation: u64, wait: Duration) -> Option<String> {
+        let deadline = std::time::Instant::now() + wait;
+        let mut inner = self.lock();
+        while inner.eof < generation {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            inner = self
+                .eof
+                .wait_timeout(inner, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        inner
+            .lines
             .iter()
-            .cloned()
-            .collect()
+            .rev()
+            .find(|(g, _)| *g == generation)
+            .map(|(_, l)| l.clone())
     }
 }
 
@@ -269,6 +319,7 @@ fn reader_thread<R: Read>(
     stats: Arc<Stats>,
     limits: Limits,
     log: Arc<LogRing>,
+    generation: u64,
 ) {
     let mut bucket = Bucket::new(limits.rate_per_sec, limits.rate_burst);
     let mut link_bucket = Bucket::new(limits.link_calls_per_sec, limits.link_calls_burst);
@@ -308,7 +359,7 @@ fn reader_thread<R: Read>(
                     Ok(frame) => {
                         if bucket.allow() {
                             if let DriverFrame::Log { text } = &frame {
-                                log.push(text, &limits, &stats);
+                                log.push(generation, text, &limits, &stats);
                             }
                             inbox.push_event(frame, &stats);
                         } else {
@@ -351,7 +402,13 @@ fn writer_thread<W: Write>(mut stdin: W, rx: mpsc::Receiver<Vec<u8>>) {
     }
 }
 
-fn stderr_thread<E: Read>(mut err: E, log: Arc<LogRing>, stats: Arc<Stats>, limits: Limits) {
+fn stderr_thread<E: Read>(
+    mut err: E,
+    log: Arc<LogRing>,
+    generation: u64,
+    stats: Arc<Stats>,
+    limits: Limits,
+) {
     let mut line: Vec<u8> = Vec::new();
     let mut buf = [0u8; 1024];
     loop {
@@ -360,7 +417,7 @@ fn stderr_thread<E: Read>(mut err: E, log: Arc<LogRing>, stats: Arc<Stats>, limi
             Ok(n) => {
                 for &b in &buf[..n] {
                     if b == b'\n' {
-                        log.push(&String::from_utf8_lossy(&line), &limits, &stats);
+                        log.push(generation, &String::from_utf8_lossy(&line), &limits, &stats);
                         line.clear();
                     } else if line.len() < limits.log_line_bytes {
                         line.push(b);
@@ -370,8 +427,9 @@ fn stderr_thread<E: Read>(mut err: E, log: Arc<LogRing>, stats: Arc<Stats>, limi
         }
     }
     if !line.is_empty() {
-        log.push(&String::from_utf8_lossy(&line), &limits, &stats);
+        log.push(generation, &String::from_utf8_lossy(&line), &limits, &stats);
     }
+    log.finish(generation);
 }
 
 /// The process itself: a child of the daemon (same user: CI and tests), or
@@ -443,6 +501,7 @@ pub struct DriverProcess {
     inbox: Arc<Inbox>,
     stats: Arc<Stats>,
     log: Arc<LogRing>,
+    log_generation: u64,
     next_id: u64,
 }
 
@@ -524,6 +583,7 @@ impl DriverProcess {
             }
         };
         Stats::bump(&stats.starts);
+        let generation = log.begin();
         let inbox = Arc::new(Inbox {
             queue: Mutex::new(VecDeque::new()),
             ready: Condvar::new(),
@@ -543,13 +603,13 @@ impl DriverProcess {
             );
             std::thread::Builder::new()
                 .name("saw-driver-reader".into())
-                .spawn(move || reader_thread(stdout, inbox, stats, limits, log))?;
+                .spawn(move || reader_thread(stdout, inbox, stats, limits, log, generation))?;
         }
         {
             let (stats, limits, log) = (Arc::clone(&stats), limits.clone(), Arc::clone(&log));
             std::thread::Builder::new()
                 .name("saw-driver-stderr".into())
-                .spawn(move || stderr_thread(stderr, log, stats, limits))?;
+                .spawn(move || stderr_thread(stderr, log, generation, stats, limits))?;
         }
         Ok(Self {
             child,
@@ -557,6 +617,7 @@ impl DriverProcess {
             inbox,
             stats,
             log,
+            log_generation: generation,
             next_id: 1,
         })
     }
@@ -564,6 +625,11 @@ impl DriverProcess {
     /// The process id.
     pub fn pid(&self) -> u32 {
         self.child.pid()
+    }
+
+    /// The generation this process's lines carry in the log ring.
+    pub fn log_generation(&self) -> u64 {
+        self.log_generation
     }
 
     /// The driver's stderr and log lines.
@@ -634,5 +700,37 @@ impl DriverProcess {
 impl Drop for DriverProcess {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regression_634_the_last_line_is_the_current_processs_and_waits_only_for_its_eof() {
+        let (ring, stats, limits) = (LogRing::default(), Stats::default(), Limits::default());
+        let first = ring.begin();
+        ring.push(first, "old process last word", &limits, &stats);
+        ring.finish(first);
+        let second = ring.begin();
+        // The new process has written nothing and has not reached end of
+        // file: no line, and the wait is bounded, not the old line.
+        let t = Instant::now();
+        assert_eq!(ring.last_line_of(second, Duration::from_millis(30)), None);
+        assert!(t.elapsed() < Duration::from_secs(2));
+        ring.push(second, "new process last word", &limits, &stats);
+        ring.finish(second);
+        assert_eq!(
+            ring.last_line_of(second, Duration::from_millis(50))
+                .as_deref(),
+            Some("new process last word")
+        );
+        // A late line from the old process does not displace it either.
+        ring.push(first, "late old line", &limits, &stats);
+        assert_eq!(
+            ring.last_line_of(second, Duration::ZERO).as_deref(),
+            Some("new process last word")
+        );
     }
 }
