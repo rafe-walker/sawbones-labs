@@ -109,6 +109,7 @@ JSON, admitted with the driver, hashed with it, and shown to the agent through `
 
 Names (driver, channels, settings) follow `[a-z0-9_.]{1,32}`, versions `[0-9a-z.+-]{1,32}`; everything else in the manifest is outside text.
 - `failure_modes`: symptom, likely cause and check, written for an agent.
+- `capabilities` (optional, default none): a closed list of what kind of instrument this is, so `sawd` can key a behaviour on the manifest instead of a configured kind: `capture` (listen-only counter or capture tap), `listen_quiet` (silence and noise are reported as such, not as a fault), `dial` (reports a function dial), `energy` (`voltage_channel`, `current_channel`) and `joint` (`tip`, `setpoint`, `heater`), the last two naming channels the manifest declares. Each appears at most once; an unknown capability, an undeclared or badly named channel, or a duplicate refuses the manifest. A capability carries no write permission: it never adds or widens a frame, command, setting or effect class. A manifest without the field parses as before and keeps its bytes and hash. `sawd` does not read the field yet (#534).
 
 `sawd` derives the setting classes from the manifest, not by asking the driver, so `effect_of` is no longer driver code.
 

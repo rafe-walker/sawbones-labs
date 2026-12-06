@@ -44,6 +44,11 @@
  "writes": [],
  "sysfs": [],
  "commands": [],
+ "capabilities": [
+  {
+   "kind": "capture"
+  }
+ ],
  "failure_modes": [
   {
    "symptom": "frames_crc_ok stays at 0 while the capture grows",

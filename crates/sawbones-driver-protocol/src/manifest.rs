@@ -429,6 +429,73 @@ pub struct FailureMode {
     pub check: String,
 }
 
+/// A closed statement of what kind of instrument a driver serves, so the
+/// daemon can key a behaviour on the manifest instead of a configured kind.
+///
+/// A capability is a label and, for two of them, the names of channels the
+/// manifest already declares. It carries no write permission: it never adds
+/// a frame, a command, a setting or an effect class, and never widens what
+/// the family's safety table allows. Only a name from this list parses; an
+/// unknown capability or field is a parse error, so a manifest that asks for
+/// something this daemon does not know is refused, not ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Capability {
+    /// A listen-only counter or capture tap: kept out of conditions, pairs
+    /// and waits.
+    Capture,
+    /// A presence-radar style instrument whose silence and noise are
+    /// reported as such, not as a driver fault.
+    ListenQuiet,
+    /// The instrument reports a function dial (a meter's measuring function).
+    Dial,
+    /// Energy can be integrated from a voltage and a current channel.
+    Energy {
+        /// The declared channel holding the bus voltage.
+        voltage_channel: String,
+        /// The declared channel holding the bus current.
+        current_channel: String,
+    },
+    /// A soldering-iron joint can be watched from three declared channels.
+    Joint {
+        /// The tip temperature channel.
+        tip: String,
+        /// The setpoint temperature channel.
+        setpoint: String,
+        /// The heater power channel.
+        heater: String,
+    },
+}
+
+impl Capability {
+    /// The capability's name as written in a manifest.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Capability::Capture => "capture",
+            Capability::ListenQuiet => "listen_quiet",
+            Capability::Dial => "dial",
+            Capability::Energy { .. } => "energy",
+            Capability::Joint { .. } => "joint",
+        }
+    }
+
+    /// The channel names this capability points at.
+    fn channels(&self) -> Vec<&str> {
+        match self {
+            Capability::Capture | Capability::ListenQuiet | Capability::Dial => Vec::new(),
+            Capability::Energy {
+                voltage_channel,
+                current_channel,
+            } => vec![voltage_channel, current_channel],
+            Capability::Joint {
+                tip,
+                setpoint,
+                heater,
+            } => vec![tip, setpoint, heater],
+        }
+    }
+}
+
 /// The manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -457,6 +524,11 @@ pub struct Manifest {
     /// Symptoms and checks, for an agent.
     #[serde(default)]
     pub failure_modes: Vec<FailureMode>,
+    /// What kind of instrument this is, from the closed [`Capability`] list.
+    /// Absent in a manifest written before the field existed, and then left
+    /// out again on serialising, so such a manifest keeps its bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<Capability>,
 }
 
 /// A piece of a write template.
@@ -826,6 +898,19 @@ impl Manifest {
         {
             return rule("failure modes are too many or too long");
         }
+        unique(self.capabilities.iter().map(Capability::name), "capability")?;
+        for cap in &self.capabilities {
+            let chans = cap.channels();
+            unique(chans.iter().copied(), "capability channel")?;
+            for name in chans {
+                if !valid_name(name) {
+                    return rule("capability channel name is not [a-z0-9_.]{1,32}");
+                }
+                if self.channel(name).is_none() {
+                    return rule("capability names a channel that is not declared");
+                }
+            }
+        }
         Ok(())
     }
 
@@ -910,6 +995,99 @@ mod tests {
 
     fn sample() -> Manifest {
         Manifest::parse(SAMPLE.as_bytes()).unwrap()
+    }
+
+    fn with_caps(list: &str) -> String {
+        SAMPLE.replacen(
+            "\"links\"",
+            &format!("\"capabilities\": {list}, \"links\""),
+            1,
+        )
+    }
+
+    #[test]
+    fn regression_534_manifest_capabilities_absent_parses_and_keeps_its_bytes() {
+        let m = sample();
+        assert!(m.capabilities.is_empty());
+        assert!(!serde_json::to_string(&m).unwrap().contains("capabilities"));
+    }
+
+    #[test]
+    fn regression_534_manifest_capabilities_each_round_trips() {
+        let list = r#"[{"kind":"capture"},{"kind":"listen_quiet"},{"kind":"dial"},
+            {"kind":"energy","voltage_channel":"primary","current_channel":"primary2"}]"#
+            .replace("primary2", "secondary");
+        let with_sec = with_caps(&list).replacen(
+            "\"channels\": [",
+            "\"channels\": [{\"name\":\"secondary\",\"quantity\":\"curr_dc\",\"unit\":\"A\"},",
+            1,
+        );
+        let m = Manifest::parse(with_sec.as_bytes()).unwrap();
+        assert_eq!(m.capabilities.len(), 4);
+        let again: Manifest = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(again, m);
+        let joint = with_caps(
+            r#"[{"kind":"joint","tip":"primary","setpoint":"secondary","heater":"heat"}]"#,
+        )
+        .replacen(
+            "\"channels\": [",
+            "\"channels\": [{\"name\":\"secondary\",\"quantity\":\"temp\",\"unit\":\"°C\"},{\"name\":\"heat\",\"quantity\":\"power\",\"unit\":\"W\"},",
+            1,
+        );
+        let m = Manifest::parse(joint.as_bytes()).unwrap();
+        assert!(matches!(m.capabilities[0], Capability::Joint { .. }));
+        let again: Manifest = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(again, m);
+    }
+
+    #[test]
+    fn regression_534_manifest_capabilities_unknown_is_refused() {
+        for bad in [
+            r#"[{"kind":"teleport"}]"#,
+            r#"[{"kind":"capture","extra":1}]"#,
+            r#"["capture"]"#,
+            r#"[{"kind":"energy","voltage_channel":"primary"}]"#,
+        ] {
+            assert!(
+                matches!(
+                    Manifest::parse(with_caps(bad).as_bytes()),
+                    Err(ManifestError::Json(_))
+                ),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_534_manifest_capabilities_duplicate_is_refused() {
+        for bad in [
+            r#"[{"kind":"dial"},{"kind":"dial"}]"#,
+            r#"[{"kind":"energy","voltage_channel":"primary","current_channel":"primary"}]"#,
+        ] {
+            assert!(
+                matches!(
+                    Manifest::parse(with_caps(bad).as_bytes()),
+                    Err(ManifestError::Rule(_))
+                ),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_534_manifest_capabilities_bad_channel_name_is_refused() {
+        for bad in ["Primary", "a/b", "", "missing"] {
+            let list = format!(
+                r#"[{{"kind":"energy","voltage_channel":"{bad}","current_channel":"primary"}}]"#
+            );
+            assert!(
+                matches!(
+                    Manifest::parse(with_caps(&list).as_bytes()),
+                    Err(ManifestError::Rule(_))
+                ),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
