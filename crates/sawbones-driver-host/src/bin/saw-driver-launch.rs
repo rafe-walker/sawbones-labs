@@ -21,6 +21,13 @@ use std::process::ExitCode;
 
 /// Exit code for a launcher failure (EX_SOFTWARE).
 const FAIL: u8 = 70;
+// One code per step, so the spawner's journal (which sees only the exit
+// status, not stderr) says where a start failed.
+const FAIL_OPEN: u8 = 71;
+const FAIL_CGROUP: u8 = 72;
+const FAIL_DROP: u8 = 73;
+const FAIL_SANDBOX: u8 = 74;
+const FAIL_EXEC: u8 = 75;
 
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
@@ -77,18 +84,18 @@ fn main() -> ExitCode {
             Ok(fd) => fd,
             Err(e) => {
                 eprintln!("saw-driver-launch: cannot open the executable: {e}");
-                return ExitCode::from(FAIL);
+                return ExitCode::from(FAIL_OPEN);
             }
         };
         if let Some(leaf) = &leaf {
             if !sawbones_driver_host::launch::wait_for_cgroup(leaf) {
                 eprintln!("saw-driver-launch: not in the cgroup in time");
-                return ExitCode::from(FAIL);
+                return ExitCode::from(FAIL_CGROUP);
             }
         }
         if let Err(e) = sawbones_driver_host::launch::drop_to(u, g) {
             eprintln!("saw-driver-launch: cannot drop privileges: {e}");
-            return ExitCode::from(FAIL);
+            return ExitCode::from(FAIL_DROP);
         }
         Some(fd)
     } else {
@@ -107,7 +114,7 @@ fn main() -> ExitCode {
         }
         Err(e) => {
             eprintln!("saw-driver-launch: sandbox: {e}");
-            return ExitCode::from(FAIL);
+            return ExitCode::from(FAIL_SANDBOX);
         }
     }
     let fd = match fd {
@@ -116,7 +123,7 @@ fn main() -> ExitCode {
             Ok(fd) => fd,
             Err(e) => {
                 eprintln!("saw-driver-launch: cannot open the executable: {e}");
-                return ExitCode::from(FAIL);
+                return ExitCode::from(FAIL_OPEN);
             }
         },
     };
@@ -126,7 +133,7 @@ fn main() -> ExitCode {
         .args(rest)
         .exec();
     eprintln!("saw-driver-launch: exec failed: {error}");
-    ExitCode::from(FAIL)
+    ExitCode::from(FAIL_EXEC)
 }
 
 #[cfg(not(target_os = "linux"))]
