@@ -1,0 +1,17 @@
+[package]
+name = "sawbones-capture"
+description = "PROVISIONAL serial capture file format and its bounded writer: plain, append-only JSON Lines of timed byte chunks, read back with strict checks and caps, and the line settings a capture records. No decoder, no frame scanner and no link: it is all the daemon links to write a listen-only tap's capture (#534, step 6), while the Modbus and JBD decoding lives in sawbones-serial-tap and the tap driver. Not yet run against real hardware."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sawbones-reading = { path = "../sawbones-reading" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1055,9 +1055,10 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         forbid(raw.temp_unit.is_some(), "temp_unit", id, kind)?;
     }
     // The meter, the hwmon and IIO sensors and the radar run as driver
-    // programs (#534, steps 2, 4 and 5); every other kind is built in the
-    // daemon.
-    if kind != Kind::Xdm1241 && kind != Kind::Ld2410 && !kind.is_sysfs() {
+    // programs (#534, steps 2, 4 and 5), and so do the serial taps (step 6);
+    // every other kind is built in the daemon.
+    if kind != Kind::Xdm1241 && kind != Kind::Ld2410 && kind != Kind::SerialTap && !kind.is_sysfs()
+    {
         for (present, key) in [
             (raw.driver.is_some(), "driver"),
             (raw.driver_version.is_some(), "driver_version"),
@@ -1938,7 +1939,7 @@ max_skew_ms = 2000
             all_six()
         );
         assert!(message(&text).contains("does not apply"));
-        for kind in ["pinecil", "serial_tap", "netcheck"] {
+        for kind in ["pinecil", "netcheck"] {
             let text = format!(
                 "[[instrument]]\nid = \"b\"\nkind = \"{kind}\"\nport = \"/dev/x\"\n{}",
                 all_six()
@@ -2036,7 +2037,8 @@ max_skew_ms = 2000
             [
                 "dep:sawbones-xdm1241",
                 "in-process-sensors",
-                "in-process-radar"
+                "in-process-radar",
+                "in-process-taps"
             ]
         );
     }
@@ -2068,6 +2070,53 @@ max_skew_ms = 2000
                 .any(|v| v.as_str() == Some("in-process-radar"));
             assert_eq!(reaches, name == "in-process-meter", "{name}");
         }
+    }
+
+    /// #534 step 6: nor does it link the tap decoder. `sawbones-serial-tap`
+    /// is an optional dependency behind `in-process-taps`, and nothing but
+    /// the simulated bench's feature turns that on. (The daemon still links
+    /// `sawbones-capture`, which writes the capture file and decodes
+    /// nothing.)
+    #[test]
+    fn regression_534_the_daemon_does_not_link_the_tap_decoder_by_default() {
+        let manifest = include_str!("../Cargo.toml");
+        let table: toml::Table = manifest.parse().unwrap();
+        let dep = &table["dependencies"]["sawbones-serial-tap"];
+        assert_eq!(dep["optional"].as_bool(), Some(true), "{dep:?}");
+        let default = table["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        let feature: Vec<&str> = table["features"]["in-process-taps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(feature, ["dep:sawbones-serial-tap"]);
+        for (name, value) in table["features"].as_table().unwrap() {
+            let reaches = value
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some("in-process-taps"));
+            assert_eq!(reaches, name == "in-process-meter", "{name}");
+        }
+        assert!(table["dependencies"].get("sawbones-capture").is_some());
+    }
+
+    /// #534 step 6: a serial tap entry takes the six driver keys and keeps
+    /// its port, its line settings and its capture keys.
+    #[test]
+    fn a_serial_tap_may_name_a_driver_and_still_needs_its_port() {
+        let six = all_six().replace("owon.xdm", "serial.tap");
+        let text =
+            format!("[[instrument]]\nid = \"t\"\nkind = \"serial_tap\"\nport = \"/dev/x\"\nmark_set = \"2026-12-08\"\n{six}");
+        let c = parse(&text).unwrap();
+        let d = c.instruments[0].driver.clone().unwrap();
+        assert_eq!((d.name.as_str(), d.exe_sha256.as_str()), ("serial.tap", H1));
+        let text = format!(
+            "[[instrument]]\nid = \"t\"\nkind = \"serial_tap\"\nmark_set = \"2026-12-08\"\n{six}"
+        );
+        assert!(message(&text).contains("port"));
     }
 
     /// #534 step 4: nor does it link the POWER-Z reader or the header

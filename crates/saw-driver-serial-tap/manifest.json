@@ -1,0 +1,59 @@
+{
+ "schema": 1,
+ "driver": {
+  "name": "serial.tap",
+  "version": "0.1.0",
+  "protocol_min": {
+   "major": 1,
+   "minor": 0
+  },
+  "protocol_max": {
+   "major": 1,
+   "minor": 0
+  },
+  "license": "Apache-2.0",
+  "source_repository": "https://github.com/rafe-walker/sawbones-labs",
+  "source_commit": "see the release attestation"
+ },
+ "families": [
+  {
+   "model": "Listen-only serial tap (Modbus RTU and JBD framing)",
+   "probe": "none: the driver only counts the frames in the bytes the daemon read from the line, and cannot ask the line who is on it"
+  }
+ ],
+ "links": [
+  "serial_listen"
+ ],
+ "channels": [
+  {
+   "name": "frames_crc_ok",
+   "quantity": "count",
+   "min": "0",
+   "resolution": "whole frames whose CRC-16 checked, by Modbus RTU or JBD shape",
+   "accuracy": "a frame that completes after the capture stops is not counted"
+  },
+  {
+   "name": "unframed_runs",
+   "quantity": "count",
+   "min": "0",
+   "resolution": "stretches of bytes that matched no CRC-valid frame, counted once the next good frame ends them",
+   "accuracy": "a frame with a bad checksum is one, and so is a run of line noise: the two cannot be told apart"
+  }
+ ],
+ "settings": [],
+ "writes": [],
+ "sysfs": [],
+ "commands": [],
+ "failure_modes": [
+  {
+   "symptom": "frames_crc_ok stays at 0 while the capture grows",
+   "cause": "The line settings are wrong for the traffic, the line carries a protocol that is neither Modbus RTU nor JBD, or the tap is on the wrong port",
+   "check": "Compare the configured line settings with the device's; the capture file the daemon keeps can be scored offline at other settings."
+  },
+  {
+   "symptom": "The capture is withheld or stopped",
+   "cause": "The daemon, not this driver, stops a capture at its byte or time cap, or when the capture file cannot be written",
+   "check": "Read the capture state in inventory and orient, which the daemon writes in its own words."
+  }
+ ]
+}

@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sawbones_brain::{BrainHealth, BrainRoots};
+use sawbones_capture::LineSettings;
 use sawbones_instrument::sysfs::{find_by_name, SysfsDir};
 use sawbones_instrument::{vocab, Clock, ConfigEffect, InstrumentError, Link, ListenLink};
 #[cfg(feature = "in-process-radar")]
@@ -32,7 +33,6 @@ use sawbones_pinecil::{BulkData, BusctlGatt, GattSource, Pinecil, ProcessRunner}
 use sawbones_powerz::Km003c;
 use sawbones_reading::Observation;
 use sawbones_serial::{ListenPort, Port, SerialSettings};
-use sawbones_serial_tap::LineSettings;
 #[cfg(feature = "in-process-sensors")]
 use sawbones_sysfs_sensors::{Dht22, Ds18b20, KionixAccel, Sht45};
 #[cfg(feature = "in-process-meter")]
@@ -51,7 +51,7 @@ use crate::config::{DriverEntry, Endpoint, InstrumentConfig, Kind};
 use crate::host::{
     Attacher, Driver, DriverRun, IronReader, MeterReader, Opener, SensorReader, SwapFailure,
 };
-use crate::taps::{self, HostTap, TapSettings};
+use crate::taps::{self, driver::DriverTap, driver::TapCapture, TapSettings};
 
 /// The power meter's bus voltage channel (`<id>/vbus`). The host's energy
 /// totals read this and [`CHANNEL_IBUS`] from observations, whichever program
@@ -68,6 +68,8 @@ pub const HWMON_NAME_SHT4X: &str = "sht4x";
 pub const SENSORS_LINK: &str = "device";
 /// The name of the listen-only serial link the radar driver is given.
 pub const RADAR_LINK: &str = "port";
+/// The name of the listen-only serial link the tap driver is given.
+pub const TAP_LINK: &str = "port";
 /// The unit of volts.
 pub const UNIT_VOLT: &str = vocab::unit::VOLT;
 /// The unit of amps.
@@ -162,13 +164,7 @@ impl MeterReader for RemoteInstrument {
     }
 
     fn driver_run(&self) -> Option<DriverRun> {
-        Some(match self.state() {
-            RemoteState::Starting => DriverRun::Starting,
-            RemoteState::Serving => DriverRun::Serving,
-            RemoteState::Restarting => DriverRun::Restarting,
-            RemoteState::Withheld(_) => DriverRun::Withheld,
-            RemoteState::Closed => DriverRun::Closed,
-        })
+        Some(driver_run_of(self))
     }
 
     fn driver_crashes(&self) -> u64 {
@@ -180,12 +176,28 @@ impl MeterReader for RemoteInstrument {
     }
 
     fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure> {
-        self.swap(to).map_err(|e| match e {
-            SwapError::Closed => SwapFailure::Closed,
-            SwapError::OtherDriver => SwapFailure::OtherDriver,
-            SwapError::Start(why) => SwapFailure::StartFailed(why),
-            SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
-        })
+        self.swap(to).map_err(swap_failure_of)
+    }
+}
+
+/// Where a driver program is in its life, as the inventory shows it.
+pub(crate) fn driver_run_of(remote: &RemoteInstrument) -> DriverRun {
+    match remote.state() {
+        RemoteState::Starting => DriverRun::Starting,
+        RemoteState::Serving => DriverRun::Serving,
+        RemoteState::Restarting => DriverRun::Restarting,
+        RemoteState::Withheld(_) => DriverRun::Withheld,
+        RemoteState::Closed => DriverRun::Closed,
+    }
+}
+
+/// Why a version swap did not happen, in the host's words.
+pub(crate) fn swap_failure_of(e: SwapError) -> SwapFailure {
+    match e {
+        SwapError::Closed => SwapFailure::Closed,
+        SwapError::OtherDriver => SwapFailure::OtherDriver,
+        SwapError::Start(why) => SwapFailure::StartFailed(why),
+        SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
     }
 }
 
@@ -193,13 +205,7 @@ impl MeterReader for RemoteInstrument {
 /// settings or dial.
 impl SensorReader for RemoteInstrument {
     fn driver_run(&self) -> DriverRun {
-        match self.state() {
-            RemoteState::Starting => DriverRun::Starting,
-            RemoteState::Serving => DriverRun::Serving,
-            RemoteState::Restarting => DriverRun::Restarting,
-            RemoteState::Withheld(_) => DriverRun::Withheld,
-            RemoteState::Closed => DriverRun::Closed,
-        }
+        driver_run_of(self)
     }
 
     fn driver_crashes(&self) -> u64 {
@@ -211,12 +217,7 @@ impl SensorReader for RemoteInstrument {
     }
 
     fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure> {
-        self.swap(to).map_err(|e| match e {
-            SwapError::Closed => SwapFailure::Closed,
-            SwapError::OtherDriver => SwapFailure::OtherDriver,
-            SwapError::Start(why) => SwapFailure::StartFailed(why),
-            SwapError::IdentityDiffers => SwapFailure::IdentityDiffers,
-        })
+        self.swap(to).map_err(swap_failure_of)
     }
 }
 
@@ -510,13 +511,60 @@ fn tap_settings(endpoint: &Endpoint) -> Result<TapSettings, InstrumentError> {
     }
 }
 
-/// A listen-only tap's reader over a receive-only `link`, recording to
-/// `out`. It serves counters only; see [`crate::taps`].
+/// A listen-only tap as a driver program: the daemon holds the read-only
+/// serial port, records what it reads to the capture file `out` with its own
+/// bounded writer (the byte and time caps and the capture state are the
+/// daemon's), and passes the same bytes to the driver, which counts frames.
+/// The program is admitted by hash and started by the spawner as its own user;
+/// it has no file access, no safety table (so no writes) and a link with no
+/// write at all. It serves counters only; see [`crate::taps`].
+///
+/// # Errors
+///
+/// The driver is not admitted (a file is missing or does not hash to the
+/// signed value), the id or the endpoint is refused, or the capture header
+/// cannot be written.
+pub fn driver_tap<L: ListenLink + Send + 'static, W: std::io::Write + Send + 'static>(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    endpoint: &str,
+    link: L,
+    out: W,
+    clock: &Arc<dyn Clock>,
+) -> Result<Driver, InstrumentError> {
+    let settings = tap_settings(&config.endpoint)?;
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let (capturing, capture) = TapCapture::new(&config.label, &settings, link, out, clock)?;
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::SerialTap,
+        to.driver,
+        to.spawn,
+        LinkSet::new().with(TAP_LINK, HostLink::Listen(Box::new(capturing))),
+    );
+    remote.limits.startup_deadline = Duration::from_secs(15);
+    remote.limits.request_deadline = Duration::from_secs(10);
+    remote.write_check = to.write_check;
+    remote.clock = Arc::clone(clock);
+    remote
+        .settings
+        .insert("endpoint".to_owned(), endpoint.to_owned());
+    let remote = RemoteInstrument::new(remote)?;
+    Ok(Driver::Tap(Box::new(DriverTap::new(
+        remote, capture, endpoint, clock,
+    ))))
+}
+
+/// A listen-only tap's in-process reader over a receive-only `link`,
+/// recording to `out`. It serves counters only; see [`crate::taps`]. Built
+/// only with the `in-process-taps` feature (the simulated world and the
+/// tests); the Pi build runs taps as a driver program.
 ///
 /// # Errors
 ///
 /// The reader's refusal of the id, a refused endpoint, or a capture
 /// header that cannot be written.
+#[cfg(feature = "in-process-taps")]
 pub fn serial_tap<L: ListenLink + 'static, W: std::io::Write + 'static>(
     config: &InstrumentConfig,
     endpoint: &str,
@@ -525,7 +573,7 @@ pub fn serial_tap<L: ListenLink + 'static, W: std::io::Write + 'static>(
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
     let settings = tap_settings(&config.endpoint)?;
-    Ok(Driver::Tap(Box::new(HostTap::new(
+    Ok(Driver::Tap(Box::new(crate::taps::HostTap::new(
         config.id.clone(),
         &config.label,
         endpoint,
@@ -803,7 +851,19 @@ fn open(
             let at = listen.endpoint().to_owned();
             let (file, _path) = taps::create_capture_file_in(&capture_dir, &config.id)?;
             state.files += 1;
-            serial_tap(config, &at, listen, file, clock)
+            if let Some(entry) = &config.driver {
+                return driver_tap(config, entry, &at, listen, file, clock);
+            }
+            #[cfg(feature = "in-process-taps")]
+            {
+                serial_tap(config, &at, listen, file, clock)
+            }
+            #[cfg(not(feature = "in-process-taps"))]
+            {
+                Err(InstrumentError::Unsupported(
+                    "the tap runs as a driver: add the driver_* keys to the instrument",
+                ))
+            }
         }
         (
             Kind::Netcheck,

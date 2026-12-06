@@ -275,6 +275,35 @@ pub enum DriverRun {
 pub trait TapReader: Instrument {
     /// Where the capture is now. Never derived from what the line said.
     fn capture_state(&self) -> CaptureState;
+
+    /// Where the driver program behind this tap is in its life; `None` for a
+    /// tap that is not a driver program (#534, step 6).
+    fn driver_run(&self) -> Option<DriverRun> {
+        None
+    }
+
+    /// How many times the driver process crashed since this tap was built; 0
+    /// for a tap that is not a driver program.
+    fn driver_crashes(&self) -> u64 {
+        0
+    }
+
+    /// What a swap to `to` would ask for beyond the running version; empty
+    /// for a tap that is not a driver program.
+    fn swap_widening(&self, _to: &SwapTo) -> Widening {
+        Widening::default()
+    }
+
+    /// Swaps in a new version of the same driver program, as
+    /// [`MeterReader::swap_driver`] does. A tap that is not a driver program
+    /// refuses.
+    ///
+    /// # Errors
+    ///
+    /// [`SwapFailure`].
+    fn swap_driver(&mut self, _to: SwapTo) -> Result<(), SwapFailure> {
+        Err(SwapFailure::NotADriver)
+    }
 }
 
 /// A reader the host owns. The meter is the one reader whose own settings
@@ -320,6 +349,7 @@ impl Driver {
         match self {
             Driver::Configurable(m) => m.driver_run(),
             Driver::Sensor(s) => Some(s.driver_run()),
+            Driver::Tap(t) => t.driver_run(),
             _ => None,
         }
     }
@@ -1685,6 +1715,7 @@ impl Host {
         let crashes = match &slot.driver {
             Some(Driver::Configurable(m)) => Some(m.driver_crashes()),
             Some(Driver::Sensor(s)) => Some(s.driver_crashes()),
+            Some(Driver::Tap(t)) => Some(t.driver_crashes()),
             _ => None,
         };
         if let Some(crashes) = crashes {

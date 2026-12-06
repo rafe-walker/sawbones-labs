@@ -27,7 +27,7 @@ use crate::line::LineSettings;
 /// files recorded now may need converting once the design settles.
 pub const CAPTURE_SCHEMA: &str = "sawbones.serial-capture/0-provisional";
 
-/// The bytes one [`crate::ListenLink`] read returned, stamped when the read
+/// The bytes one `ListenLink` read returned, stamped when the read
 /// returned.
 ///
 /// `received_at` is when this host had the bytes, from the injected clock.

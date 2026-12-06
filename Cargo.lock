@@ -1339,6 +1339,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "saw-driver-serial-tap"
+version = "0.0.0"
+dependencies = [
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-reading",
+ "sawbones-serial-tap",
+]
+
+[[package]]
 name = "saw-driver-sysfs-sensors"
 version = "0.0.0"
 dependencies = [
@@ -1388,6 +1398,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sawbones-capture"
+version = "0.0.0"
+dependencies = [
+ "sawbones-reading",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "sawbones-driver-host"
 version = "0.0.0"
 dependencies = [
@@ -1395,7 +1415,9 @@ dependencies = [
  "rustix",
  "saw-driver-ld2410",
  "saw-driver-owon-xdm",
+ "saw-driver-serial-tap",
  "saw-driver-sysfs-sensors",
+ "sawbones-capture",
  "sawbones-driver-protocol",
  "sawbones-driver-sdk",
  "sawbones-instrument",
@@ -1536,6 +1558,7 @@ dependencies = [
  "mws-engine",
  "rustix",
  "sawbones-brain",
+ "sawbones-capture",
  "sawbones-driver-host",
  "sawbones-driver-protocol",
  "sawbones-export",
@@ -1705,6 +1728,7 @@ dependencies = [
 name = "sawbones-serial-tap"
 version = "0.0.0"
 dependencies = [
+ "sawbones-capture",
  "sawbones-instrument",
  "sawbones-modbus-encode",
  "sawbones-reading",
