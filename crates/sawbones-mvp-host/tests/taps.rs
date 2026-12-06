@@ -1357,3 +1357,25 @@ fn an_unlisted_refusal_keeps_the_general_text_and_no_other_text_leaks_in() {
     assert!(inv.contains(GENERIC_REFUSAL), "{inv}");
     assert!(!inv.contains("anything else"), "{inv}");
 }
+
+/// #351: what the captures directory already holds counts at every open, so a
+/// restart loop cannot grow it without bound. At the limit the tap is refused
+/// (reported as the file-cap refusal) and nothing is deleted.
+#[test]
+fn regression_351_a_full_captures_directory_refuses_a_new_capture_and_deletes_nothing() {
+    let state = scratch("dir-full");
+    let dir = taps::prepare_capture_dir(&state, 0).unwrap();
+    std::fs::write(dir.join("a-1.jsonl"), vec![b'x'; 600]).unwrap();
+    // Under both limits: allowed.
+    assert!(taps::check_capture_dir_not_full(&dir, 1000, 10).is_ok());
+    // Over the byte limit.
+    let err = taps::check_capture_dir_not_full(&dir, 500, 10).unwrap_err();
+    assert_eq!(taps::RefusalReason::of(&err), taps::RefusalReason::FileCap);
+    // Over the file limit.
+    std::fs::write(dir.join("a-2.jsonl"), b"y").unwrap();
+    let err = taps::check_capture_dir_not_full(&dir, 1 << 30, 2).unwrap_err();
+    assert_eq!(taps::RefusalReason::of(&err), taps::RefusalReason::FileCap);
+    // Nothing was removed.
+    assert!(dir.join("a-1.jsonl").exists() && dir.join("a-2.jsonl").exists());
+    std::fs::remove_dir_all(state).unwrap();
+}
