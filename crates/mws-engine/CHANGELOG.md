@@ -4,6 +4,7 @@ The API is **provisional**. Breaking changes are listed here, and announced in a
 
 ## Unreleased
 
+- A refusal from the re-check at commit (version conflict, lock) says the plan is used up and a new plan is needed, as S.A.W.'s invoke_safe does since #519 (#538).
 - **Breaking (provisional API), for the MCP server in mws-mcp:** `Engine::with_hook` takes a `HostHook + Send`, so an `Engine` over `Send` parts is `Send` and can sit behind a lock. Additive: `HoldStore::list` (default: refuses with `Unavailable`; `MemoryHolds` implements it) (#538).
 - **Breaking (provisional API):** `FenceExpect` gains `tightens`. A target the batch only tightens is now listed in `Expect.fences`, so an atomic journal mints its version; the journal skips the hold check for it (#538).
 - Added `engine::Engine` (`plan`, `commit`, `session_query`): the generic plan-then-commit engine over `Domain`, `Journal` and `HoldStore`, in ordered and atomic journal modes, always answering a commit with a write-result/0.1 receipt (an `engine` section beside `mws` carries the typed refusal code, `at_ms` and `plan_id`). `EngineConfig` gains `max_live_plans`, `max_lapsed_ids` and `commit_tool`, and `max_plans_per_principal` now defaults to 32 as in S.A.W.; `IdempotencyIndex::lookup_bound` answers a key without a digest (#538).

@@ -72,6 +72,19 @@ allow-build-scripts = [
     { name = "wasmtime-internal-cranelift" },
     { name = "wasmtime-internal-unwinder" },
     { name = "zmij" },
+    # mws-mcp on rmcp 3.12.1 (#538), reviewed: rmcp's build.rs only sets git
+    # core.hooksPath when .git and .githooks sit two folders above its manifest
+    # (never true from the registry; never vendor rmcp). The others print cfg
+    # flags, write a generated table or module into OUT_DIR, or run
+    # `rustc --version` / `git rev-parse` for a version string.
+    { name = "getrandom" },
+    { name = "portable-atomic" },
+    { name = "portable-atomic-util" },
+    { name = "ref-cast" },
+    { name = "rmcp" },
+    { name = "unicode-general-category" },
+    { name = "wasm-bindgen" },
+    { name = "wasm-bindgen-shared" },
 ]
 executables = "deny"
 include-dependencies = true

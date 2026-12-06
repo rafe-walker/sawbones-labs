@@ -251,6 +251,13 @@ impl Refusal {
         r
     }
 
+    /// A refusal from the re-check at commit: the plan was taken, so it
+    /// cannot be committed again (as S.A.W.'s invoke_safe says, #519).
+    fn used_up(mut self) -> Self {
+        self.fix.push_str(" (the plan is used up: make a new plan)");
+        self
+    }
+
     fn journal_unavailable() -> Self {
         Self::new(
             "journal_unavailable",
@@ -871,7 +878,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             }
         };
         if let Err(r) = self.precheck(ctx, &plan) {
-            return self.refused(ctx, plan_id, Some(&plan), r);
+            return self.refused(ctx, plan_id, Some(&plan), r.used_up());
         }
         match self.journal.mode() {
             Mode::Ordered => self.commit_ordered(ctx, &plan, key),
@@ -1522,11 +1529,12 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                     current,
                     changed_by,
                 }) => {
-                    let r = Refusal::conflict(&target, current.as_ref(), changed_by.as_deref());
+                    let r = Refusal::conflict(&target, current.as_ref(), changed_by.as_deref())
+                        .used_up();
                     return self.refused(ctx, &pid, Some(plan), r);
                 }
                 Err(JournalError::Fenced { target, held_by }) => {
-                    let r = Refusal::locked(&target, held_by.as_deref());
+                    let r = Refusal::locked(&target, held_by.as_deref()).used_up();
                     return self.refused(ctx, &pid, Some(plan), r);
                 }
                 Err(JournalError::Refused {
