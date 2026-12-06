@@ -831,7 +831,9 @@ impl RemoteInstrument {
     /// "the driver exited", with the last line it wrote to stderr if one
     /// arrives within a moment.
     fn exit_detail(&self) -> String {
-        for _ in 0..5 {
+        // Up to half a second: the launcher's last word (a sandbox or exec
+        // failure) is the operator's only clue, and it races the exit.
+        for _ in 0..50 {
             if let Some(line) = self.log.lines().last() {
                 return format!("the driver exited: {}", bounded(line, 120));
             }

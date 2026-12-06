@@ -428,6 +428,12 @@ fn refuse(stream: &UnixStream, reason: &str) {
 
 fn exit_info(status: std::process::ExitStatus) -> ServerMsg {
     use std::os::unix::process::ExitStatusExt;
+    // Numbers only: the operator's journal says how each driver ended.
+    eprintln!(
+        "saw-driver-spawn: a driver ended: code {:?}, signal {:?}",
+        status.code(),
+        status.signal()
+    );
     ServerMsg::Exited {
         code: status.code(),
         signal: status.signal(),
