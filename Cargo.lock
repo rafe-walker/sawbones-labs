@@ -1592,13 +1592,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sawbones-modem-lines"
-version = "0.0.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "sawbones-module-protocol"
 version = "0.0.0"
 dependencies = [
@@ -1765,9 +1758,9 @@ dependencies = [
 name = "sawbones-serial"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "rustix",
  "sawbones-instrument",
- "sawbones-modem-lines",
  "sawbones-reading",
  "serde",
  "serde_json",

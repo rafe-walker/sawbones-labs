@@ -31,7 +31,6 @@ core=(
   sawbones-mcp
   sawbones-modbus-encode
   sawbones-module-protocol
-  sawbones-modem-lines
   sawbones-mvp-host
   sawbones-policy
   sawbones-reading

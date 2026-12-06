@@ -102,10 +102,8 @@
 //!   both, also with `O_NONBLOCK`: `tty_port_block_til_ready` in
 //!   <https://github.com/torvalds/linux/blob/master/drivers/tty/tty_port.c>.
 //!   Nothing this crate does can prevent it. A listen-only open lowers both
-//!   straight afterwards (`sawbones-modem-lines`, the one crate allowed an
-//!   `unsafe` call, for `TIOCMBIC`; #349), which ends the pulse but cannot
-//!   remove the instant before it. This crate itself still makes no libc
-//!   calls and forbids `unsafe`.
+//!   straight afterwards (`TIOCMBIC`, the one `unsafe` call in this crate;
+//!   #349), which ends the pulse but cannot remove the instant before it.
 //! - **Closing does not lower them.** `HUPCL` is cleared, so our close makes
 //!   no line transition (`tty_port_shutdown` lowers DTR and RTS only with
 //!   `HUPCL`, same file). The setting stays on the port after close, as all
@@ -147,8 +145,6 @@
 //! host do that), no modem-line control beyond lowering RTS and DTR on a listen-only open, no hardware flow control, no 5, 6
 //! or 7 data bits, no mark or space parity. Off Linux every open fails with
 //! [`OpenError::Unsupported`].
-
-#![forbid(unsafe_code)]
 
 #[cfg(unix)]
 pub mod discover;

@@ -1,10 +1,10 @@
-//! The Linux implementation: rustix system calls, no `unsafe`, no libc
-//! calls of ours.
+//! The Linux implementation: rustix system calls, plus one `unsafe` libc
+//! ioctl (`TIOCMBIC`, #349).
 
 use std::fmt;
 use std::fs;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -443,9 +443,20 @@ impl Tty {
     fn lower_modem_lines(&self) -> Result<(), OpenError> {
         #[cfg(test)]
         MODEM_LINES_LOWERED.with(|n| n.set(n.get() + 1));
-        sawbones_modem_lines::lower_rts_dtr(self.fd.as_fd())
-            .map(|_| ())
-            .map_err(io_open_error)
+        let bits: libc::c_int = libc::TIOCM_RTS | libc::TIOCM_DTR;
+        // SAFETY: `self.fd` is a valid open descriptor for the whole call,
+        // and TIOCMBIC reads one `int` through the pointer, which is to
+        // `bits`, alive and aligned until the call returns.
+        let rc = unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::TIOCMBIC, &raw const bits) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        match err.raw_os_error() {
+            // No modem lines (a pseudo-terminal): nothing to lower.
+            Some(libc::ENOTTY | libc::EINVAL | libc::EOPNOTSUPP) => Ok(()),
+            _ => Err(io_open_error(err)),
+        }
     }
 
     pub(crate) fn set_label(&mut self, label: &Ident) {
