@@ -84,6 +84,8 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 6. Hygiene: flakes #630 and #635, main-red #640, rename leftovers #615, boundary-check split (#527).
 7. Phase C (signed serial sends), then D, E, F.
 
+Proposal awaiting the owner's approval, not scheduled: a 24x7 loop of small free models that tests the MVP on simulated hardware and proposes fixes, in [small-model-test-loop.md](small-model-test-loop.md).
+
 ## What comes next
 
 1. **Hardware bring-up** when the parts arrive, by `docs/saw-mvp-bringup.md`:
