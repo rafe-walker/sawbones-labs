@@ -23,7 +23,10 @@ use sawbones_brain::{BrainHealth, BrainRoots};
 use sawbones_capture::LineSettings;
 use sawbones_devargs::{AdapterName, BluetoothAddress, Interface};
 use sawbones_instrument::sysfs::{find_by_name, SysfsDir};
-use sawbones_instrument::{vocab, Clock, ConfigEffect, InstrumentError, Link, ListenLink};
+use sawbones_instrument::{
+    vocab, Clock, ConfigEffect, Configurable, Health, Identity, Instrument, InstrumentError, Link,
+    ListenLink,
+};
 #[cfg(feature = "in-process-radar")]
 use sawbones_ld2410::Ld2410;
 #[cfg(feature = "in-process-netcheck")]
@@ -51,7 +54,7 @@ use sawbones_instrument::InstrumentKind;
 #[cfg(feature = "in-process-meter")]
 use crate::config::TempUnit;
 use crate::config::{DriverEntry, Endpoint, InstrumentConfig, Kind};
-use crate::host::{Attacher, Driver, DriverRun, MeterReader, Opener, SensorReader, SwapFailure};
+use crate::host::{Attacher, Driver, DriverFacts, DriverRun, Opener, SwapFailure};
 use crate::taps::{self, driver::DriverTap, driver::TapCapture, TapSettings};
 
 /// The power meter's bus voltage channel (`<id>/vbus`). The host's energy
@@ -123,7 +126,11 @@ fn serial(endpoint: &Endpoint) -> Result<(PathBuf, SerialSettings), InstrumentEr
 }
 
 #[cfg(feature = "in-process-meter")]
-impl<L: Link> MeterReader for Xdm1241<L> {
+impl<L: Link> DriverFacts for Xdm1241<L> {
+    fn configurable(&mut self) -> Option<&mut dyn Configurable> {
+        Some(self)
+    }
+
     /// From the last poll's main display function. A poll in which the
     /// function changed is treated as unknown: the function it names is
     /// the one before the dial moved. So is a reader whose last poll did not
@@ -155,7 +162,11 @@ impl<L: Link> MeterReader for Xdm1241<L> {
 /// The driver-backed meter answers the dial question from the function the
 /// driver reported at its last poll, but only when the daemon's own parse of
 /// the meter's raw `FUNC?` reply agrees (#586); otherwise it is unknown.
-impl MeterReader for RemoteInstrument {
+impl DriverFacts for RemoteInstrument {
+    fn configurable(&mut self) -> Option<&mut dyn Configurable> {
+        Some(self)
+    }
+
     fn dial_effect(&self) -> Option<ConfigEffect> {
         RemoteInstrument::dial_effect(self)
     }
@@ -202,23 +213,51 @@ pub(crate) fn swap_failure_of(e: SwapError) -> SwapFailure {
     }
 }
 
-/// A driver-backed sensor: the same driver-program facts the meter has, and no
-/// settings or dial.
-impl SensorReader for RemoteInstrument {
-    fn driver_run(&self) -> DriverRun {
-        driver_run_of(self)
+/// A driver-backed sensor: the driver-program facts of the meter's
+/// [`RemoteInstrument`], and no settings or dial.
+pub struct NoSettings(pub RemoteInstrument);
+
+impl Instrument for NoSettings {
+    fn id(&self) -> &sawbones_reading::Ident {
+        self.0.id()
+    }
+
+    fn kind(&self) -> InstrumentKind {
+        self.0.kind()
+    }
+
+    fn identify(&mut self) -> Result<Identity, InstrumentError> {
+        self.0.identify()
+    }
+
+    fn poll(&mut self) -> Result<Vec<sawbones_reading::Observation>, InstrumentError> {
+        self.0.poll()
+    }
+
+    fn health(&self) -> Health {
+        self.0.health()
+    }
+
+    fn refused_identity(&self) -> Option<Identity> {
+        self.0.refused_identity()
+    }
+}
+
+impl DriverFacts for NoSettings {
+    fn driver_run(&self) -> Option<DriverRun> {
+        Some(driver_run_of(&self.0))
     }
 
     fn driver_crashes(&self) -> u64 {
-        self.stats().crashes
+        self.0.stats().crashes
     }
 
     fn swap_widening(&self, to: &SwapTo) -> Widening {
-        widening(&self.driver().manifest, &to.driver.manifest)
+        widening(&self.0.driver().manifest, &to.driver.manifest)
     }
 
     fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure> {
-        self.swap(to).map_err(swap_failure_of)
+        self.0.swap(to).map_err(swap_failure_of)
     }
 }
 
@@ -350,9 +389,7 @@ pub fn driver_meter<L: Link + Send + 'static>(
             .settings
             .insert("temp_unit".to_owned(), unit.spelling().to_owned());
     }
-    Ok(Driver::Configurable(Box::new(RemoteInstrument::new(
-        remote,
-    )?)))
+    Ok(Driver::Facts(Box::new(RemoteInstrument::new(remote)?)))
 }
 
 /// A hwmon or IIO sensor, or the POWER-Z meter, as a driver program: the
@@ -401,7 +438,9 @@ pub fn driver_sensor(
             remote.settings.insert("dir_name".to_owned(), name);
         }
     }
-    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+    Ok(Driver::Facts(Box::new(NoSettings(RemoteInstrument::new(
+        remote,
+    )?))))
 }
 
 /// The meter's in-process reader over `link`, with the operator's
@@ -424,7 +463,7 @@ pub fn meter<L: Link + 'static>(
             .map(|TempUnit::Celsius| sawbones_xdm1241::TempUnit::Celsius),
         ..Settings::default()
     };
-    Ok(Driver::Configurable(Box::new(
+    Ok(Driver::Facts(Box::new(
         Xdm1241::new(config.id.clone(), endpoint, link, Arc::clone(clock))?.with_settings(settings),
     )))
 }
@@ -476,7 +515,9 @@ pub fn driver_radar<L: ListenLink + Send + 'static>(
         channels,
         max_rate_hz,
     });
-    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+    Ok(Driver::Facts(Box::new(NoSettings(RemoteInstrument::new(
+        remote,
+    )?))))
 }
 
 /// The radar's in-process reader over a receive-only `link`. Built only with
@@ -540,7 +581,9 @@ pub fn driver_brain(
     remote
         .settings
         .insert("endpoint".to_owned(), config.label.as_str().to_owned());
-    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+    Ok(Driver::Facts(Box::new(NoSettings(RemoteInstrument::new(
+        remote,
+    )?))))
 }
 
 /// The passive network check as a driver program: the daemon holds a `sysfs`
@@ -606,7 +649,9 @@ pub fn driver_netcheck_with(
     remote
         .settings
         .insert("interface".to_owned(), interface.as_str().to_owned());
-    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+    Ok(Driver::Facts(Box::new(NoSettings(RemoteInstrument::new(
+        remote,
+    )?))))
 }
 
 /// The iron as a driver program: the daemon holds the `command` link, whose
@@ -672,7 +717,9 @@ pub fn driver_iron_with(
     remote
         .settings
         .insert("adapter".to_owned(), adapter.as_str().to_owned());
-    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+    Ok(Driver::Facts(Box::new(NoSettings(RemoteInstrument::new(
+        remote,
+    )?))))
 }
 
 /// The settings of a tap entry, or `None` for any other endpoint.
@@ -733,7 +780,7 @@ pub fn driver_tap<L: ListenLink + Send + 'static, W: std::io::Write + Send + 'st
         .settings
         .insert("endpoint".to_owned(), endpoint.to_owned());
     let remote = RemoteInstrument::new(remote)?;
-    Ok(Driver::Tap(Box::new(DriverTap::new(
+    Ok(Driver::Facts(Box::new(DriverTap::new(
         remote, capture, endpoint, clock,
     ))))
 }
@@ -756,7 +803,7 @@ pub fn serial_tap<L: ListenLink + 'static, W: std::io::Write + 'static>(
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
     let settings = tap_settings(&config.endpoint)?;
-    Ok(Driver::Tap(Box::new(crate::taps::HostTap::new(
+    Ok(Driver::Facts(Box::new(crate::taps::HostTap::new(
         config.id.clone(),
         &config.label,
         endpoint,

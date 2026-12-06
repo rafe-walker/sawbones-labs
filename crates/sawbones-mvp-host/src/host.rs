@@ -87,29 +87,46 @@ pub const MAX_HELD: usize = 4096;
 /// The most detected joints kept.
 pub const JOINTS_MAX: usize = 64;
 
-/// A reader whose own settings can be changed and whose dial (the person's
-/// physical setting) the host can ask about. The meter is the one such
-/// reader.
+/// What the host knows of a reader beyond the [`Instrument`] contract, and
+/// asks for through [`Driver::Facts`]: its settings (the meter's), the dial
+/// the person has turned, where its driver program is in its life, and how a
+/// serial tap is capturing. Every method has the answer of a plain reader, so
+/// a reader overrides only what it has. Nothing here names a kind of
+/// instrument (#534).
 ///
 /// The class of a range or rate change depends on where the person has
 /// turned the dial: on resistance or capacitance the range sets the test
 /// current, and in a current function it changes the shunt (#332). The
 /// reader's per-setting answer cannot know that, so the host asks here.
-pub trait MeterReader: Configurable {
+pub trait DriverFacts: Instrument {
+    /// The reader's settings, for a reader whose own settings can be changed;
+    /// `None` for a read-only reader (the host then refuses a configure).
+    fn configurable(&mut self) -> Option<&mut dyn Configurable> {
+        None
+    }
+
     /// The effect class of the function the meter reported at its last
     /// successful poll: [`ConfigEffect::AppliesStimulus`] when the dial is
     /// on a function that drives a test current or drops the input
     /// resistance. `None` when that is not known (no poll has succeeded
     /// yet, the last poll failed, or the dial moved during it). Unknown is
-    /// treated as the most restricted case.
-    fn dial_effect(&self) -> Option<ConfigEffect>;
+    /// treated as the most restricted case. A reader with no dial is
+    /// [`ConfigEffect::InstrumentOnly`].
+    fn dial_effect(&self) -> Option<ConfigEffect> {
+        Some(ConfigEffect::InstrumentOnly)
+    }
 
     /// Whether the function the meter reported at its last successful poll
     /// is a current function (design 9.8: the lead may still sit in a
     /// current jack afterwards). `None` when that is not known, on the same
-    /// terms as [`MeterReader::dial_effect`]. A reader that cannot say
-    /// leaves it unknown.
+    /// terms as [`DriverFacts::dial_effect`], or when the reader has no dial.
     fn on_current_function(&self) -> Option<bool> {
+        None
+    }
+
+    /// Where the capture is now, for a listen-only serial tap; `None` for a
+    /// reader that is not a tap. Never derived from what the line said.
+    fn capture_state(&self) -> Option<CaptureState> {
         None
     }
 
@@ -144,31 +161,6 @@ pub trait MeterReader: Configurable {
     fn swap_driver(&mut self, _to: SwapTo) -> Result<(), SwapFailure> {
         Err(SwapFailure::NotADriver)
     }
-}
-
-/// A read-only sensor that may run as a driver program (#534, step 4): the
-/// POWER-Z meter and the hwmon and IIO sensors. It has no settings and no
-/// dial; what it adds to [`Instrument`] is what the inventory and a reload
-/// need of a driver. The in-process readers are plain
-/// [`Driver::Plain`] instruments and have none of it.
-pub trait SensorReader: Instrument {
-    /// Where the driver program behind this reader is in its life.
-    fn driver_run(&self) -> DriverRun;
-
-    /// How many times the driver process crashed (exited, faulted or missed a
-    /// deadline) since this reader was built.
-    fn driver_crashes(&self) -> u64;
-
-    /// What a swap to `to` would ask for beyond the running version.
-    fn swap_widening(&self, to: &SwapTo) -> Widening;
-
-    /// Swaps in a new version of the same driver program, as
-    /// [`MeterReader::swap_driver`] does.
-    ///
-    /// # Errors
-    ///
-    /// [`SwapFailure`].
-    fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure>;
 }
 
 /// Why a driver version swap did not happen. The running version keeps the
@@ -259,62 +251,19 @@ pub enum DriverRun {
     Closed,
 }
 
-/// A listen-only serial tap. Besides the [`Instrument`] contract it says,
-/// in the host's own words, whether it is still capturing.
-pub trait TapReader: Instrument {
-    /// Where the capture is now. Never derived from what the line said.
-    fn capture_state(&self) -> CaptureState;
-
-    /// Where the driver program behind this tap is in its life; `None` for a
-    /// tap that is not a driver program (#534, step 6).
-    fn driver_run(&self) -> Option<DriverRun> {
-        None
-    }
-
-    /// How many times the driver process crashed since this tap was built; 0
-    /// for a tap that is not a driver program.
-    fn driver_crashes(&self) -> u64 {
-        0
-    }
-
-    /// What a swap to `to` would ask for beyond the running version; empty
-    /// for a tap that is not a driver program.
-    fn swap_widening(&self, _to: &SwapTo) -> Widening {
-        Widening::default()
-    }
-
-    /// Swaps in a new version of the same driver program, as
-    /// [`MeterReader::swap_driver`] does. A tap that is not a driver program
-    /// refuses.
-    ///
-    /// # Errors
-    ///
-    /// [`SwapFailure`].
-    fn swap_driver(&mut self, _to: SwapTo) -> Result<(), SwapFailure> {
-        Err(SwapFailure::NotADriver)
-    }
-}
-
-/// A reader the host owns. The meter is the one reader whose own settings
-/// can be changed.
+/// A reader the host owns.
 pub enum Driver {
-    /// A listen-only serial tap ([`TapReader`]).
-    Tap(Box<dyn TapReader>),
-    /// A read-only reader.
+    /// A read-only reader with no further facts.
     Plain(Box<dyn Instrument>),
-    /// A read-only sensor that runs as a driver program ([`SensorReader`]).
-    Sensor(Box<dyn SensorReader>),
-    /// A reader whose own settings can be changed ([`MeterReader`]).
-    Configurable(Box<dyn MeterReader>),
+    /// A reader that also answers [`DriverFacts`].
+    Facts(Box<dyn DriverFacts>),
 }
 
 impl std::fmt::Debug for Driver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (what, id) = match self {
             Driver::Plain(i) => ("Plain", i.id().clone()),
-            Driver::Sensor(i) => ("Sensor", i.id().clone()),
-            Driver::Configurable(i) => ("Configurable", i.id().clone()),
-            Driver::Tap(i) => ("Tap", i.id().clone()),
+            Driver::Facts(i) => ("Facts", i.id().clone()),
         };
         f.debug_tuple(what).field(&id).finish()
     }
@@ -324,27 +273,21 @@ impl Driver {
     fn instrument(&mut self) -> &mut dyn Instrument {
         match self {
             Driver::Plain(i) => i.as_mut(),
-            Driver::Sensor(i) => i.as_mut(),
-            Driver::Configurable(i) => i.as_mut(),
-            Driver::Tap(i) => i.as_mut(),
+            Driver::Facts(i) => i.as_mut(),
         }
     }
 
     fn run_state(&self) -> Option<DriverRun> {
         match self {
-            Driver::Configurable(m) => m.driver_run(),
-            Driver::Sensor(s) => Some(s.driver_run()),
-            Driver::Tap(t) => t.driver_run(),
-            _ => None,
+            Driver::Facts(f) => f.driver_run(),
+            Driver::Plain(_) => None,
         }
     }
 
     fn health(&self) -> Health {
         match self {
             Driver::Plain(i) => i.health(),
-            Driver::Sensor(i) => i.health(),
-            Driver::Configurable(i) => i.health(),
-            Driver::Tap(i) => i.health(),
+            Driver::Facts(i) => i.health(),
         }
     }
 }
@@ -719,25 +662,25 @@ impl Slot {
     }
 
     /// Whether the meter reported a current function at its last poll
-    /// ([`MeterReader::on_current_function`]); `None` when not known or the
+    /// ([`DriverFacts::on_current_function`]); `None` when not known or the
     /// reader has no dial.
     #[must_use]
     pub fn on_current_function(&self) -> Option<bool> {
         match &self.driver {
-            Some(Driver::Configurable(meter)) => meter.on_current_function(),
+            Some(Driver::Facts(f)) => f.on_current_function(),
             _ => None,
         }
     }
 
     /// What the dial of this slot's reader applies at its last poll
-    /// ([`MeterReader::dial_effect`]): `None` when a meter's function is not
+    /// ([`DriverFacts::dial_effect`]): `None` when a meter's function is not
     /// known, and [`ConfigEffect::InstrumentOnly`] for a reader that has no
     /// dial. `operator.request` is refused unless this is `InstrumentOnly`
     /// (design 9.8).
     #[must_use]
     pub fn dial_effect(&self) -> Option<ConfigEffect> {
         match &self.driver {
-            Some(Driver::Configurable(meter)) => meter.dial_effect(),
+            Some(Driver::Facts(f)) => f.dial_effect(),
             _ => Some(ConfigEffect::InstrumentOnly),
         }
     }
@@ -1659,8 +1602,10 @@ impl Host {
         if slot.driver.is_none() {
             match (slot.opener)() {
                 Ok(d) => {
-                    if let Driver::Tap(t) = &d {
-                        slot.capture = Some(t.capture_state());
+                    if let Driver::Facts(f) = &d {
+                        if let Some(state) = f.capture_state() {
+                            slot.capture = Some(state);
+                        }
                     }
                     slot.driver = Some(d);
                     slot.crashes_seen = 0;
@@ -1710,9 +1655,7 @@ impl Host {
         let polled = driver.instrument().poll();
         slot.record_call(polled.as_ref().map(|_| ()));
         let crashes = match &slot.driver {
-            Some(Driver::Configurable(m)) => Some(m.driver_crashes()),
-            Some(Driver::Sensor(s)) => Some(s.driver_crashes()),
-            Some(Driver::Tap(t)) => Some(t.driver_crashes()),
+            Some(Driver::Facts(f)) => Some(f.driver_crashes()),
             _ => None,
         };
         if let Some(crashes) = crashes {
@@ -1721,8 +1664,10 @@ impl Host {
                 slot.crashes_seen = crashes;
             }
         }
-        if let Some(Driver::Tap(t)) = &slot.driver {
-            slot.capture = Some(t.capture_state());
+        if let Some(Driver::Facts(f)) = &slot.driver {
+            if let Some(state) = f.capture_state() {
+                slot.capture = Some(state);
+            }
         }
         let identity_changed = matches!(polled, Err(InstrumentError::IdentityChanged));
         match slot.health.state {
@@ -2170,7 +2115,12 @@ impl Host {
         if !slot.is_serving() {
             return (None, Err(ConfigureRefusal::NotServing(slot.state)));
         }
-        let Some(Driver::Configurable(meter)) = slot.driver.as_mut() else {
+        let Some(Driver::Facts(facts)) = slot.driver.as_mut() else {
+            return (None, Err(ConfigureRefusal::NotConfigurable));
+        };
+        // Read before the settings are borrowed; asking changes nothing.
+        let dial = facts.dial_effect();
+        let Some(meter) = facts.configurable() else {
             return (None, Err(ConfigureRefusal::NotConfigurable));
         };
         let effect = match meter.effect_of(change) {
@@ -2187,7 +2137,7 @@ impl Host {
         // only a change of function to an instrument-only function is made
         // while the dial is on, or may be on, a stimulus function.
         if !allow_stimulus && change.setting.as_str() != "function" {
-            let raised = match meter.dial_effect() {
+            let raised = match dial {
                 Some(ConfigEffect::InstrumentOnly) => None,
                 Some(ConfigEffect::AppliesStimulus) => {
                     Some(ConfigureRefusal::DialOnStimulusFunction)

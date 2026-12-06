@@ -919,10 +919,10 @@ fn a_tap_whose_capture_cannot_be_written_reports_stopped_at_fault() {
         &clock,
     )
     .unwrap();
-    let Driver::Tap(mut tap) = driver else {
-        panic!("a tap is a Tap driver");
+    let Driver::Facts(mut tap) = driver else {
+        panic!("a tap is a Facts driver");
     };
-    assert_eq!(tap.capture_state(), CaptureState::NothingHeardYet);
+    assert_eq!(tap.capture_state(), Some(CaptureState::NothingHeardYet));
     let mut failed = false;
     for _ in 0..40 {
         if tap.poll().is_err() {
@@ -931,7 +931,7 @@ fn a_tap_whose_capture_cannot_be_written_reports_stopped_at_fault() {
         }
     }
     assert!(failed, "the write limit was reached");
-    assert_eq!(tap.capture_state(), CaptureState::StoppedAtFault);
+    assert_eq!(tap.capture_state(), Some(CaptureState::StoppedAtFault));
     assert_ne!(tap.health().state, HealthState::Ok);
 }
 

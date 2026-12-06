@@ -450,23 +450,9 @@ impl Host {
         let outcome = match attacher.admit(wanted) {
             Err(why) => Err((SwapFailure::NotAdmitted(why), Widening::default())),
             Ok(to) => match self.slots[i].driver.as_mut() {
-                Some(Driver::Configurable(m)) => {
-                    let widening = m.swap_widening(&to);
-                    match m.swap_driver(to) {
-                        Ok(()) => Ok(widening),
-                        Err(why) => Err((why, widening)),
-                    }
-                }
-                Some(Driver::Sensor(s)) => {
-                    let widening = s.swap_widening(&to);
-                    match s.swap_driver(to) {
-                        Ok(()) => Ok(widening),
-                        Err(why) => Err((why, widening)),
-                    }
-                }
-                Some(Driver::Tap(t)) => {
-                    let widening = t.swap_widening(&to);
-                    match t.swap_driver(to) {
+                Some(Driver::Facts(f)) => {
+                    let widening = f.swap_widening(&to);
+                    match f.swap_driver(to) {
                         Ok(()) => Ok(widening),
                         Err(why) => Err((why, widening)),
                     }

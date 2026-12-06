@@ -24,6 +24,7 @@ use sawbones_instrument::{
 };
 use sawbones_mvp_host::config;
 use sawbones_mvp_host::host::{Driver, Host, SlotState, Withheld};
+use sawbones_mvp_host::readers::NoSettings;
 use sawbones_reading::{Ident, Observation, UtcNanos};
 
 const DRIVER: &str = env!("CARGO_BIN_EXE_ld2410-under-test");
@@ -316,11 +317,11 @@ fn regression_534_the_host_withholds_a_driver_backed_radar_as_silent_or_noise_an
         let (feed, clock) = (opener_feed.clone(), Arc::clone(&opener_clock));
         Box::new(move || {
             // The host asks for the identity; this builds only the reader.
-            Ok(Driver::Sensor(Box::new(radar(
+            Ok(Driver::Facts(Box::new(NoSettings(radar(
                 &feed,
                 &[],
                 Arc::clone(&clock),
-            ))))
+            )))))
         })
     });
     let mut step = |host: &mut Host| {
