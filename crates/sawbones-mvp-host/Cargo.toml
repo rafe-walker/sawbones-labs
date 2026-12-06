@@ -41,6 +41,11 @@ serde_json.workspace = true
 thiserror.workspace = true
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 sawbones-brain = { path = "../sawbones-brain" }
+# The write-safety engine S.A.W.'s write path moves onto (#538, switch stage 3).
+# Only `crate::engine` uses it, beside the old path, and nothing calls it yet.
+# The reverse is forbidden: mws-engine takes no sawbones-* dependency
+# (ci/check_mws_standalone.sh).
+mws-engine = { path = "../mws-engine" }
 # The export envelope and outbox: the reading sink writes there.
 sawbones-export = { path = "../sawbones-export" }
 sawbones-instrument = { path = "../sawbones-instrument" }

@@ -109,6 +109,7 @@ pub mod config_sig;
 pub mod daemon;
 pub mod daemon_config;
 pub mod energy;
+pub mod engine;
 pub mod epoch;
 pub mod explain;
 pub mod frame;
