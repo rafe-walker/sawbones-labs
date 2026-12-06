@@ -10,6 +10,13 @@
 #
 # It also proves it can see an instrument: with `in-process-meter` (the sim
 # and test build) the same walk must find the meter crate.
+#
+# Same file, same reason (#534): the release sawd must require static drivers.
+# The cargo feature `dynamic-drivers` makes admission accept dynamically linked
+# drivers and is for test builds only (turned on by dev-dependencies). The
+# release build (`cargo build --release -p sawbones-mvp-host --bin sawd`, as
+# ci/saw_mvp_bins.py runs it) must not have it: the feature walk of that build
+# must not list it, and must list it when asked for it (self-test).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -98,6 +105,20 @@ for want in sawbones-xdm1241 sawbones-sysfs-sensors sawbones-ld2410 sawbones-ser
     status=1
   fi
 done
+
+features() {
+  cargo tree --locked -p sawbones-mvp-host -e normal,build --target all --prefix none -f '{p} [{f}]' "$@"
+}
+release_features="$(features --no-default-features)"
+asked_features="$(features --no-default-features --features dynamic-drivers)"
+if grep -q 'dynamic-drivers' <<<"$release_features"; then
+  echo "::error::the release build of sawd (no dev-dependencies, no features) turns on the cargo feature 'dynamic-drivers', so it would admit dynamically linked drivers. Only test builds may enable it (#534)."
+  status=1
+fi
+if ! grep -q 'dynamic-drivers' <<<"$asked_features"; then
+  echo "::error::self-test: asking for 'dynamic-drivers' did not show it in the feature walk; the check is blind."
+  status=1
+fi
 
 if [ "$status" -eq 0 ]; then
   echo "sawd's default build links ${#linked[@]} crates; every workspace crate among them is core."
