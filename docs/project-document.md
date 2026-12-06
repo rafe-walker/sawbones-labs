@@ -8,7 +8,7 @@ Working design document. Last synced 26 November 2026, rev 104. Joshua Bryan, wi
 
 ## Status after review round 1
 
-Four outside reviews came in late on 25 November. The principles survived. The first build shrinks to a Bench Core, and a new phase, P0, comes before any hardware. The sections below this one predate the reviews and are being rewritten as a P0 task. Where they disagree with this section, this section wins.
+Four outside reviews came in late on 25 November. The principles survived. The first build shrinks to a S.A.W. Core, and a new phase, P0, comes before any hardware. The sections below this one predate the reviews and are being rewritten as a P0 task. Where they disagree with this section, this section wins.
 
 The full point-by-point response, with every verdict and the checks behind it, is in the repo at [docs/reviews/review-round-1-response.md](reviews/review-round-1-response.md).
 
@@ -35,7 +35,7 @@ The full point-by-point response, with every verdict and the checks behind it, i
 
 **P0: everything that needs no hardware.** The brain's software running on the Mac against simulated modules, the firmware for the first boards, and the hardware itself designed, simulated and tested as files: one pack model from which budgets, schematics, wiring drawings, printed parts and the parts list are generated and checked on every change. P0 ends with a blueprint pack. A simulation result is never "measured", and every prediction is written down next to the P1 measurement that will check it.
 
-**P1: the Bench Core. Approved on 26 November.** Mains-powered, on the bench, read-only.
+**P1: the S.A.W. Core. Approved on 26 November.** Mains-powered, on the bench, read-only.
 
 **Re-cut, later on 26 November.** P1 is narrowed to rungs 1 to 4 plus an RS485 loopback for the bus guard: the bench proof of the Interlock. A funding and credits stage follows it. Rungs 5 to 7 and everything portable become P2, "Make it mobile". See [ROADMAP.md](ROADMAP.md) and [DECISIONS.md](DECISIONS.md).
 
@@ -1038,7 +1038,7 @@ One Cargo workspace holds the supervisor daemon, shared `no_std` protocol crates
 | --- | --- | --- |
 | MCP SDK | [rmcp](https://docs.rs/crate/rmcp/3.11.0) 3.11.0, Apache-2.0 | Releases fast, so pin it. Coverage of the Tasks extension is unconfirmed. |
 | MWS result shape | Our own `bench-mws` crate implementing [write-result/0.1](https://github.com/isokron-ai/mcp-write-safety/blob/main/spec/shapes/write-result-0.1.schema.json) | MWS kits exist for TypeScript and Python only. This crate is a candidate official Rust kit. |
-| MWS testing | `mcp-writecheck-action`: plan mode on every PR, full mode against the simulated bench | Fault-injection checks need a hop the tester can sit in. Serial and USB drivers get "not tested" unless the transport layer has a disclosed fault hook. |
+| MWS testing | `mcp-writecheck-action`: plan mode on every PR, full mode against the simulated S.A.W. | Fault-injection checks need a hop the tester can sit in. Serial and USB drivers get "not tested" unless the transport layer has a disclosed fault hook. |
 | Host I/O | tokio, nusb, gpiocdev, tokio-modbus 0.17, socketcan 4.0 | Successors to stale crates: rusb, gpio-cdev and cross are out. |
 | Wrapped tools | sigrok-cli, rtl\_433, Kismet, readsb | Subprocess drivers with JSON out. The `sigrok` Rust crate died in 2016. |
 | Firmware | Embassy, esp-hal 1.2.2, postcard-rpc between host and node | One shared `node-common` crate gives every pod identity, health, self-test and update. |

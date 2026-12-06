@@ -1,10 +1,10 @@
-# Bench Core cross-reference
+# S.A.W. Core cross-reference
 
-Every part on the [Bench Core parts list](saw-core-parts.md), with why it is there, what it belongs to, how it works in the system, and what it has to agree with. Started 26 November 2026. Since the roadmap re-cut of 26 November, only the parts for rungs 1 to 4 and the bus-guard loopback are P1; the rest are P2 (see [ROADMAP.md](ROADMAP.md)).
+Every part on the [S.A.W. Core parts list](saw-core-parts.md), with why it is there, what it belongs to, how it works in the system, and what it has to agree with. Started 26 November 2026. Since the roadmap re-cut of 26 November, only the parts for rungs 1 to 4 and the bus-guard loopback are P1; the rest are P2 (see [ROADMAP.md](ROADMAP.md)).
 
 The "open check" column is what had to be confirmed for each part. The last column is what the check found. A summary of the changes this forces is [at the end](#what-the-check-found-26-november).
 
-## How the Bench Core fits together
+## How the S.A.W. Core fits together
 
 - **The brain** is the Pi 5. It runs the supervisor, records to the NVMe drive, and reaches every board through one switched USB hub.
 - **The hub** gives each board its own port that the brain can power off and on.
@@ -42,7 +42,7 @@ Hub port budget: trust root, module 1, module 2, debug probe, logic analyzer, bo
 | --- | --- | --- | --- | --- | --- | --- |
 | Waveshare RP2350-Zero, four boards | Trust root, module 1, module 2, spare | The microcontroller for every built board. Two firmware slots, so a failed update rolls back | USB-C to a hub port. Runs our Rust firmware | Debug probe, pin count per role | Pin count against the trust root's needs: display, button, switches, lights, rail enable, rail feedback, heartbeat. Debug pin access, as above | **Confirmed, two cautions.** Debug access is three solder pads underneath: wire them before the board is mounted. The 5 V pin is the USB supply with no diode, so a board with its own supply must not also take USB power. Pin count is enough: 14 of 20 edge pins. |
 | Emergency stop, 22 mm, two NC contacts | Trust root | Cuts the armed rail by hand with the Pi and the controller both off | One contact in series with the rail's 12 V feed. The second tells the controller it was pressed | 12 V rail current, panel hole size | Contact rating at 12 V DC. That both contacts are normally closed | **Unverified.** Contact count and DC rating come from the part in hand. |
-| Key switch, 22 mm | Trust root | A deliberate, removable enable for the higher hazard class | Read by the controller as an input in the Bench Core. Later it gates a second rail | Panel hole size | Whether the key can be removed in both positions | **Unverified.** Key removal positions come from the part in hand. |
+| Key switch, 22 mm | Trust root | A deliberate, removable enable for the higher hazard class | Read by the controller as an input in the S.A.W. Core. Later it gates a second rail | Panel hole size | Whether the key can be removed in both positions | **Unverified.** Key removal positions come from the part in hand. |
 | Toggle switch with safety cover | Trust root | The arm switch. One input to the layered interlock | In series with the rail feed after the stop switch. Its lamp shows armed | 12 V rail current | Contact rating. How its built-in lamp is wired | **Unverified.** Lamp wiring and rating come from the part in hand. |
 | Momentary LED push buttons | Trust root | The panel approval button. A press grants one lease | Contact to a controller input. Its LED is lit by the controller for a pending approval | 3.3 V logic, 12 V LED | The LED is a 12 V type and needs a driver transistor from 3.3 V logic | **Gap confirmed.** One transistor per LED: 2N3904s or a ULN2003A. LED voltage from the part in hand. |
 | OLED 0.96 inch, I2C | Trust root | The trusted panel. Shows the pending action in the supervisor's words | I2C to the controller | 3.3 V logic | That the module runs at 3.3 V. Its I2C address | **Confirmed** at 3.3 V. Pull-ups on the board are checked on the part. |

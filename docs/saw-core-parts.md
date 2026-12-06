@@ -1,4 +1,4 @@
-# Bench Core parts list
+# S.A.W. Core parts list
 
 **Phase split (26 November 2026).** P1 is now only the bench proof of the Interlock ([ROADMAP.md](ROADMAP.md)). Of the rungs below, rungs 1 to 4 (brain, build tools, trust root, ground truth) are P1, together with an RS485 loopback for the bus guard. Rung 5 (DC meter), rung 6 (comms pod) and rung 7 (the investigation) are P2, as are the pack, case, battery and modules. Order only what the current stage needs.
 
@@ -17,7 +17,7 @@ Why each part is on the list, and what has to be checked before ordering, is in 
 | Raspberry Pi 5 4 GB kit: board, 27 W supply, active cooler (iRasptek) | 1 | $161.49 | 27 Nov | Bare boards are not sold on Amazon at a fair price. The same three parts are about $136 at PiShop. |
 | Clock battery for Pi 5, ML2020 (Rome Tech) | 1 | $9.93 | 28 Nov | |
 | Geekworm X1001 NVMe board | 1 | $13.90 | 28 Nov | Takes 2230 to 2280 drives. |
-| KingSpec 256 GB NVMe, 2280 | 1 | $45.64 | 27 Nov | Budget drive. Fine for the Bench Core; revisit for the all-day recorder. |
+| KingSpec 256 GB NVMe, 2280 | 1 | $45.64 | 27 Nov | Budget drive. Fine for the S.A.W. Core; revisit for the all-day recorder. |
 | SanDisk Ultra 32 GB microSD | 1 | $22.28 | next day | For first boot and recovery. Skip if you have one. |
 | Phidgets HUB0003, 7-port USB 2 hub | 1 | $68.99 | 30 Nov | The one hub confirmed for per-port power switching that is still made. Runs on 8 to 30 V. Four left when checked. |
 | 12 V 3 A power adapter (Facmogu) | 2 | $9.99 | next day | One for the hub, one for the armed rail. Check the hub's power connector on arrival. |
@@ -53,7 +53,7 @@ Why each part is on the list, and what has to be checked before ordering, is in 
 | --- | --- | --- | --- | --- |
 | AD584 voltage reference module, 2.5, 5, 7.5 and 10 V | 1 | $15.49 | 28 Nov | The on-board reference. |
 
-No meter is on the list. The Bench Core is low-voltage only, and the reference module does more for accuracy than a dearer meter would. The meter you own cross-checks it. A safety-rated meter is a later purchase, for when work moves to the battery bank or mains: a Fluke 101 was $71.40.
+No meter is on the list. The S.A.W. Core is low-voltage only, and the reference module does more for accuracy than a dearer meter would. The meter you own cross-checks it. A safety-rated meter is a later purchase, for when work moves to the battery bank or mains: a Fluke 101 was $71.40.
 
 Precision 0.1% resistors were not found on Amazon and come from an electronics distributor.
 
