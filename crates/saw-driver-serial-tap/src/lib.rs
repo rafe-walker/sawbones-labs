@@ -360,6 +360,41 @@ mod tests {
         assert_eq!(d.health().quiet, 1);
     }
 
+    /// #350: a line that never stops talking cannot hold a poll open. One
+    /// read always has data (as a device sending a byte inside every read
+    /// timeout would), and each read waits as long as it is allowed. The poll
+    /// makes at most `MAX_READS_PER_POLL` reads, each asked to wait no more
+    /// than a few milliseconds, so the time one poll can take does not depend
+    /// on what the device sends.
+    #[test]
+    fn regression_350_a_line_that_never_stops_talking_cannot_hold_a_poll_open() {
+        struct Talkative {
+            reads: u32,
+            longest_wait: Duration,
+        }
+        impl ListenLink for Talkative {
+            fn read(&mut self, buf: &mut [u8], wait: Duration) -> std::io::Result<usize> {
+                self.reads += 1;
+                self.longest_wait = self.longest_wait.max(wait);
+                buf.fill(0x55);
+                Ok(buf.len())
+            }
+        }
+        let mut d = decoder(Talkative {
+            reads: 0,
+            longest_wait: Duration::ZERO,
+        });
+        let obs = d.poll().unwrap();
+        assert_eq!(obs.len(), 2);
+        assert_eq!(d.link.reads, MAX_READS_PER_POLL);
+        // The most one poll can wait: reads times the wait of each.
+        let bound = d.link.longest_wait * d.link.reads;
+        assert!(bound <= Duration::from_millis(250), "{bound:?}");
+        // And the next poll is bounded the same way: nothing carries over.
+        d.poll().unwrap();
+        assert_eq!(d.link.reads, 2 * MAX_READS_PER_POLL);
+    }
+
     #[test]
     fn operator_settings_are_checked() {
         let s = |pairs: &[(&str, &str)]| {

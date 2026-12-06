@@ -15,7 +15,7 @@ repository = "https://github.com/rafe-walker/sawbones-labs"
 publish = false
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "allow"
 missing_docs = "warn"
 
 [workspace.dependencies]

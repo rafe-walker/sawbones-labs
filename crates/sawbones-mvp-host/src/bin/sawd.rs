@@ -82,6 +82,17 @@ fn fail(message: &str) -> ! {
     std::process::exit(1)
 }
 
+/// Exit status for "the configuration cannot be loaded" (`EX_CONFIG`, from
+/// `sysexits.h`). The unit names it in `RestartPreventExitStatus=`, so a
+/// configuration that can never load stops the service with its reason in the
+/// journal instead of restarting it every five seconds for ever (#344).
+const EXIT_CONFIG: i32 = 78;
+
+fn fail_config(message: &str) -> ! {
+    eprintln!("sawd: {message}");
+    std::process::exit(EXIT_CONFIG)
+}
+
 fn main() {
     let mut argv = std::env::args_os().skip(1);
     match argv.next().as_deref().and_then(|a| a.to_str()) {
@@ -391,7 +402,7 @@ fn daemon_main(args: Vec<std::ffi::OsString>) -> ! {
         std::process::exit(2)
     };
     let (config, daemon_config) = sawbones_mvp_host::daemon_config::load(&config_path)
-        .unwrap_or_else(|e| fail(&e.to_string()));
+        .unwrap_or_else(|e| fail_config(&e.to_string()));
     let settings = sawbones_mvp_host::daemon::Settings {
         config: daemon_config,
         state_dir: state_dir.clone(),

@@ -1557,7 +1557,7 @@ fn the_daemon_binary_refuses_a_configuration_with_no_principal_and_says_why() {
         .arg(&w.state)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(78));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("no [[principal]]"), "{err}");
     assert!(!w.socket().exists());
@@ -2998,4 +2998,26 @@ fn regression_538_restart_settles_an_engine_intent_with_no_outcome_as_unknown() 
         .unwrap()
         .idempotency()
         .is_empty());
+}
+
+/// #344: a configuration that cannot be loaded ends the daemon with status 78
+/// (`EX_CONFIG`), which the unit lists in `RestartPreventExitStatus=`, so it
+/// is not restarted every five seconds for ever. The reason is on stderr.
+#[test]
+fn regression_344_an_unloadable_configuration_exits_78_with_its_reason() {
+    let dir = std::env::temp_dir().join(format!("saw-344-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("absent.toml");
+    let out = Command::new(sawd())
+        .args(["daemon", "--config"])
+        .arg(&missing)
+        .arg("--state-dir")
+        .arg(dir.join("state"))
+        .args(["--unit-id", "bench-1"])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.status.code(), Some(78), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("cannot read the configuration file"), "{err}");
 }
