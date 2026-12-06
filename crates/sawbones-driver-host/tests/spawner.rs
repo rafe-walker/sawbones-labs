@@ -217,3 +217,33 @@ fn the_launcher_refuses_a_root_target_and_half_a_switch() {
         assert!(err.contains("--uid and --gid go together"), "{err}");
     }
 }
+
+#[test]
+fn regression_586_the_launcher_closes_inherited_descriptors_before_the_driver_runs() {
+    // Descriptors 8 and 9 are open in the launcher when it starts (8 is also
+    // the "executable", which the launcher opens again for itself). The
+    // program it runs lists its own descriptors: neither may be there.
+    let script = format!(
+        r#"exec 8</bin/ls 9</etc/hostname; exec {LAUNCHER} --exec /proc/self/fd/8 --name ls -- /proc/self/fd"#
+    );
+    let out = Command::new("/bin/sh")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{:?} {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let listing = String::from_utf8_lossy(&out.stdout);
+    let open: Vec<&str> = listing.split_whitespace().collect();
+    assert!(
+        open.contains(&"0") && open.contains(&"1") && open.contains(&"2"),
+        "{open:?}"
+    );
+    assert!(
+        !open.contains(&"8") && !open.contains(&"9"),
+        "inherited descriptors reached the driver: {open:?}"
+    );
+}

@@ -11,13 +11,11 @@
 //! 2. Not dumpable, no core files.
 //! 3. **Reports descriptors beyond 0, 1 and 2** that are open (the launcher
 //!    writes them to stderr, which the daemon keeps in the driver's log
-//!    ring). Safe Rust cannot close a descriptor it did not open, the
-//!    workspace forbids `unsafe`, and CI runners do leak some, so there is no
-//!    `close_range` here and a leak does not stop the start. A Rust driver's
-//!    stage 2 makes every such descriptor inert (`read` only on 0, `write`
-//!    only on 1 and 2, no `ioctl`, `dup`, `fcntl` or `sendfile`).
-//!    TODO(#534): `close_range` in the root spawner, before a driver in
-//!    another language is admitted.
+//!    ring). The launcher binary closes them first with `close_range` (#586),
+//!    so a report means the kernel refused that; this crate itself forbids
+//!    `unsafe` and only reports. A Rust driver's stage 2 makes every such
+//!    descriptor inert (`read` only on 0, `write` only on 1 and 2, no
+//!    `ioctl`, `dup`, `fcntl` or `sendfile`).
 //! 4. A broad seccomp deny-list (`no_new_privs` first): sockets, `ptrace`,
 //!    `process_vm_*`, `io_uring_*`, `userfaultfd`, `perf_event_open`, `bpf`,
 //!    `keyctl` and keys, mounts (the old calls and the new `open_tree`,
