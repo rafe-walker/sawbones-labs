@@ -14,7 +14,10 @@
 //!    written.
 //! 3. The frame, upper-cased and split into words, must match no forbidden
 //!    rule, whatever the manifest says.
-//! 4. A frame the table lists as a pure query, and the manifest does not
+//! 4. The frame must be, exactly (case aside), one of the allow-list's frames
+//!    or one of its pure queries: anything else is refused, however
+//!    harmless it looks (#586).
+//! 5. A frame the table lists as a pure query, and the manifest does not
 //!    claim changes anything, is [`WriteClass::PureQuery`]; every other
 //!    allowed frame is [`WriteClass::Stateful`], so it needs the running
 //!    invoke. The manifest can only raise the class.
@@ -50,11 +53,18 @@ struct Queries {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Allow {
+    frames: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct File {
     schema: u32,
     family: String,
     drivers: Vec<String>,
     forbidden: Vec<Rule>,
+    allow: Allow,
     queries: Queries,
     dial: DialFile,
 }
@@ -64,6 +74,7 @@ struct File {
 pub struct ScpiMeterTable {
     drivers: Vec<String>,
     rules: Vec<Rule>,
+    allow: Vec<String>,
     pure: Vec<String>,
     dial: DialTable,
 }
@@ -132,6 +143,7 @@ impl ScpiMeterTable {
             .iter()
             .all(|r| upper(&r.first_word_starts_with) && upper(&r.any_word_starts_with))
             || !upper(&file.queries.pure)
+            || !upper(&file.allow.frames)
         {
             return Err("safety table: entries must be non-empty and upper case".into());
         }
@@ -149,6 +161,7 @@ impl ScpiMeterTable {
         Ok(Self {
             drivers: file.drivers,
             rules: file.forbidden,
+            allow: file.allow.frames,
             pure: file.queries.pure,
             dial,
         })
@@ -172,6 +185,7 @@ impl ScpiMeterTable {
 
     /// The same table, also governing the driver named `family`. For tests of
     /// the supervisor with the sim driver; a daemon uses [`Self::builtin`].
+    #[cfg(feature = "sim-driver")]
     #[must_use]
     pub fn also_governing(mut self, family: &str) -> Self {
         self.drivers.push(family.to_owned());
@@ -191,6 +205,13 @@ impl ScpiMeterTable {
             .iter()
             .find(|r| r.matches(&w))
             .map(|r| r.id.as_str())
+    }
+
+    /// Whether `body` is, exactly (case aside), a frame the allow-list names
+    /// or a pure query the table lists. Nothing else may be written.
+    pub fn is_allowed(&self, body: &str) -> bool {
+        let up = body.to_ascii_uppercase();
+        self.pure.contains(&up) || self.allow.contains(&up)
     }
 
     /// Whether `body` is, exactly (case aside), a pure query the table lists.
@@ -226,6 +247,9 @@ impl WriteCheck for ScpiMeterTable {
         }
         if let Some(rule) = self.forbidden_rule(body) {
             return Err(format!("refused by the safety table ({rule})"));
+        }
+        if !self.is_allowed(body) {
+            return Err("refused by the safety table (not on the allow-list)".into());
         }
         // The manifest can raise a class and never lower it.
         if self.is_pure_query(body) && request.claimed_effect == ConfigEffect::InstrumentOnly {
@@ -342,6 +366,69 @@ mod tests {
             "RATE F",
         ] {
             assert_eq!(judge(s), Ok(WriteClass::Stateful), "{s}");
+        }
+    }
+
+    #[test]
+    fn regression_586_a_frame_not_on_the_allow_list_is_refused() {
+        // None of these is on the deny-list; none is on the allow-list.
+        for f in [
+            "CONF:RE",
+            "CONF:R",
+            "TRIG",
+            "TRIG:SOUR IMM",
+            "INIT",
+            concat!("*S", "AV 1"),
+            concat!("*S", "AV"),
+            "MEM",
+            "MEM:STAT:DEL 1",
+            "READ?",
+            "FETC?",
+            concat!("CONFigure:VOLT", "age:DC"),
+            "CONF:VOLT:DC ",
+            " CONF:VOLT:DC",
+            "CONF:VOLT:DC 5",
+            "CONF:VOLT",
+            "CONF",
+            "RANGE 0",
+            "RANGE 8",
+            "RANGE",
+            "RATE X",
+            "RATE",
+            "AUTO 1",
+            "SYST:LOC",
+            "SYST:REM",
+            "DISP:TEXT \"X\"",
+            "*OPC",
+            "*CLS",
+            "*WAI",
+        ] {
+            let r = judge(f);
+            assert!(r.is_err(), "{f} must be refused, got {r:?}");
+        }
+        // The exact frames the meter driver uses, in any case, still pass.
+        for f in ["conf:volt:dc", "Conf:Temp:Rtd", "range 7", "auto", "rate f"] {
+            assert_eq!(judge(f), Ok(WriteClass::Stateful), "{f}");
+        }
+    }
+
+    #[test]
+    fn the_owon_manifests_frames_are_all_on_the_allow_list() {
+        let m = sawbones_driver_protocol::Manifest::parse(
+            include_str!("../../saw-driver-owon-xdm/manifest.json").as_bytes(),
+        )
+        .unwrap();
+        let t = table();
+        for w in &m.writes {
+            if w.slots.is_empty() {
+                assert!(t.is_allowed(&w.template), "{}", w.template);
+            }
+        }
+        for n in 1..=7 {
+            assert!(t.is_allowed(&format!("RANGE {n}")));
+        }
+        for r in ["S", "M", "F"] {
+            assert!(t.is_allowed(&format!("RATE {r}")));
         }
     }
 
@@ -561,6 +648,7 @@ mod tests {
             ok.replace("\"*IDN?\"", "\"*idn?\""),
             format!("{ok}\n[[forbidden]]\nid = \"empty\"\n"),
             format!("{ok}\nsurprise = 1\n"),
+            ok.replace("\"AUTO\",", "\"auto\","),
         ] {
             assert!(ScpiMeterTable::parse(&bad).is_err());
         }

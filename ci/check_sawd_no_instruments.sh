@@ -75,6 +75,21 @@ for c in "${linked[@]}"; do
   fi
 done
 
+# sawd must build sawbones-driver-host with default-features = false (#586):
+# the defaults carry the sim driver and `direct-spawn` (a driver started as a
+# plain child of the daemon, with no spawner, user or cgroup), which are for
+# tests only. Read the features cargo resolved for it in sawd's own tree.
+mapfile -t host_features < <(cargo tree --locked -p sawbones-mvp-host -e normal --target all \
+  --prefix none -f '{p} [{f}]' | grep '^sawbones-driver-host ' | sort -u)
+if [ "${#host_features[@]}" -ne 1 ]; then
+  echo "::error::cargo tree did not give exactly one sawbones-driver-host line (${#host_features[@]}); the feature check cannot run."
+  exit 1
+fi
+if [[ "${host_features[0]}" =~ (sim-driver|direct-spawn|owon-tests|sensors-tests|radar-tests|tap-tests|iron-tests|brain-tests|net-tests) ]]; then
+  echo "::error::sawd links sawbones-driver-host with a test feature (${host_features[0]}). sawbones-mvp-host must keep it at default-features = false (#586)."
+  status=1
+fi
+
 # The check must be able to fail: the sim build links the meter crate.
 mapfile -t sim < <(tree --features in-process-meter)
 for want in sawbones-xdm1241 sawbones-sysfs-sensors sawbones-ld2410 sawbones-serial-tap sawbones-pinecil sawbones-brain sawbones-netcheck; do

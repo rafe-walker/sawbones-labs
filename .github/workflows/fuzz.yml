@@ -46,6 +46,7 @@ jobs:
           - netcheck_parsers
           - powerz_decimal
           - sysfs_decimal
+          - driver_protocol_frame
     env:
       # cargo-fuzz needs a nightly compiler (sanitizers). Selecting it with
       # this variable in this job only leaves rust-toolchain.toml, and every
