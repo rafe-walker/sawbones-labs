@@ -74,6 +74,15 @@ pub const CAPTURE_DIR: &str = "captures";
 /// adapter cannot fill the disk.
 pub const MAX_CAPTURE_FILES: u32 = 64;
 
+/// The most bytes the captures directory may already hold before any tap is
+/// allowed to start a new capture file, counted at every open so the bound
+/// holds across restarts (#351). Past it a tap is refused and says so; sawd
+/// never deletes a capture, the owner decides retention.
+pub const MAX_CAPTURE_DIR_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The most files the captures directory may already hold (same rule).
+pub const MAX_CAPTURE_DIR_FILES: u32 = 1024;
+
 /// The most reads one poll makes while the line keeps delivering. A poll
 /// catches up with what the adapter buffered since the last one and stops at
 /// the first read that hears nothing.
@@ -154,7 +163,7 @@ impl RefusalReason {
             return Self::Other;
         };
         let what: &str = what;
-        if what == msg::FILE_CAP || what == msg::TOO_MANY_FILES {
+        if what == msg::FILE_CAP || what == msg::TOO_MANY_FILES || what == msg::DIR_FULL {
             Self::FileCap
         } else if what == msg::STATE_IN_GIT || what == msg::CAPTURES_IN_GIT {
             Self::GitWorkTree
@@ -181,6 +190,7 @@ impl RefusalReason {
 mod msg {
     pub const FILE_CAP: &str =
         "this tap has made its most capture files for this run; restart sawd";
+    pub const DIR_FULL: &str = "the capture directory already holds its limit of capture data; sawd never deletes a capture, so move or remove old ones and restart sawd";
     pub const TOO_MANY_FILES: &str = "too many capture files in the capture directory";
     pub const STATE_IN_GIT: &str = "the state directory is inside a git work tree (or could not be checked); captures are never written there";
     pub const CAPTURES_IN_GIT: &str =
@@ -307,7 +317,40 @@ pub fn prepare_capture_dir(state_dir: &Path, made_so_far: u32) -> Result<PathBuf
     if inside_git_work_tree(&dir) {
         return Err(capture_error(msg::CAPTURES_IN_GIT));
     }
+    check_dir_not_full(&dir, MAX_CAPTURE_DIR_BYTES, MAX_CAPTURE_DIR_FILES)?;
     Ok(dir)
+}
+
+/// Refuses when `dir` already holds `max_bytes` of regular files or
+/// `max_files` entries (#351). Counted afresh at each call, so the bound
+/// holds across restarts. Anything that cannot be looked at counts as full.
+fn check_dir_not_full(dir: &Path, max_bytes: u64, max_files: u32) -> Result<(), InstrumentError> {
+    let entries =
+        std::fs::read_dir(dir).map_err(|_| InstrumentError::Io("capture directory".to_owned()))?;
+    let mut bytes = 0u64;
+    let mut files = 0u32;
+    for entry in entries {
+        let entry = entry.map_err(|_| InstrumentError::Io("capture directory".to_owned()))?;
+        let md = entry
+            .metadata()
+            .map_err(|_| InstrumentError::Io("capture directory".to_owned()))?;
+        files = files.saturating_add(1);
+        bytes = bytes.saturating_add(md.len());
+        if files >= max_files || bytes >= max_bytes {
+            return Err(capture_error(msg::DIR_FULL));
+        }
+    }
+    Ok(())
+}
+
+/// Exposed for the regression test with small limits.
+#[doc(hidden)]
+pub fn check_capture_dir_not_full(
+    dir: &Path,
+    max_bytes: u64,
+    max_files: u32,
+) -> Result<(), InstrumentError> {
+    check_dir_not_full(dir, max_bytes, max_files)
 }
 
 /// Makes the first `<id>-<n>.jsonl` in `dir` that does not exist yet,
