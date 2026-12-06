@@ -27,20 +27,20 @@ Every refusal below uses the one shape the design already sets. It is stated onc
 
 ## 1. Operator instructions and their `expect` forms
 
-**What it is for.** `operator.request {instruction, expect, timeout_s}` asks the person at the bench to do one thing, and completes when a reading becomes plausible. It starts a job (D 9.8). On the bench MVP the vocabulary is probe placement only, and nothing that changes energy.
+**What it is for.** `operator.request {instruction, expect, timeout_s}` asks the person at the S.A.W. to do one thing, and completes when a reading becomes plausible. It starts a job (D 9.8). On the S.A.W. MVP the vocabulary is probe placement only, and nothing that changes energy.
 
 ### 1a. Instruction kinds
 
 | Kind (what it asks) | Arguments | Text the host shows | Unit | Bounds | Source |
 |---|---|---|---|---|---|
-| Put a probe on a named node | `node`: a node name from the owner-signed configuration | Built by the host from the vocabulary and the node name, never written by the agent. Exact wording: **open: owner question** | none | `node` must be a configured node that has a bench-owned source able to read it | D 9.8 |
+| Put a probe on a named node | `node`: a node name from the owner-signed configuration | Built by the host from the vocabulary and the node name, never written by the agent. Exact wording: **open: owner question** | none | `node` must be a configured node that has a unit-owned source able to read it | D 9.8 |
 | Take a probe off | `node`: as above | As above | none | As above | D 9.8 |
 
 - The machine spellings of the two kinds are `probe_on` and `probe_off` (built in #450 as the lead's reading of question 1; open to the owner's veto). The design names the two acts and no identifiers. For `probe_off` the band says where the hand-held source should read once the probe is off the node; it follows the same rules as `probe_on`, so it cannot be an open-circuit band.
 - Nothing else is on the list. Turning a supply to a value, raising a load, wiring a meter in series and changing a meter's function are not in the vocabulary (D 9.8, red-team card 21 in D 20).
 - Each control's allowed values would come from the owner-signed configuration (D 9.8). There are no controls on the MVP vocabulary.
 - The host adds one fixed line after the meter has been on a current function: check which jack the lead is in (D 9.8, D 9.1).
-- The text is shown to the person through the agent's chat, because the bench MVP has no display at the bench (D 9.8). That is a stated residual.
+- The text is shown to the person through the agent's chat, because the S.A.W. MVP has no display at the S.A.W. (D 9.8). That is a stated residual.
 
 ### 1b. Arguments common to both kinds
 
@@ -56,7 +56,7 @@ The form is the closed comparison of `read` and `checks`: `{"source": ..., "cmp"
 
 | Field | Type | Unit | Bounds or allowed values | Meaning | Source |
 |---|---|---|---|---|---|
-| `source` | source id, `<instrument>/<channel>` | the source's own | a bench-owned numeric source; the id is at most 64 bytes | What is read. A hand-held source is allowed (see 1d) | D 7.3, D 9.8, D 11; `docs/saw-mvp-conventions.md` section 1 |
+| `source` | source id, `<instrument>/<channel>` | the source's own | a unit-owned numeric source; the id is at most 64 bytes | What is read. A hand-held source is allowed (see 1d) | D 7.3, D 9.8, D 11; `docs/saw-mvp-conventions.md` section 1 |
 | `cmp` | one word | none | a closed comparison with a band on both sides. The lead's reading is that only `between` fits, so the other `cmp` words of `read` and `checks` are not allowed here (**open: owner question**, question 2) | The comparison | D 9.8 |
 | `low` | decimal string, `^-?(0\|[1-9][0-9]*)(\.[0-9]+)?$` | the source's quantity unit | the band must include neither zero nor the source's noise floor | Lower edge of the band | D 6.3, D 9.8 |
 | `high` | decimal string, same grammar | the source's quantity unit | greater than `low` | Upper edge of the band | D 6.3, D 9.8 |
@@ -90,7 +90,7 @@ An instruction kind, argument, `cmp` word or field that is not above is refused 
 
 - a request while the meter is on a stimulus function (refused; D 9.1, D 9.8);
 - a band that has one side, includes zero, or includes the noise floor (D 9.8);
-- an `expect` on a source that is not bench-owned (D 7.3, D 11);
+- an `expect` on a source that is not unit-owned (D 7.3, D 11);
 - a number that does not match the decimal grammar. The same grammar is enforced on input (D 6.3).
 
 Nothing is guessed or corrected. The refusal returns the failing field's schema and one correct example (D 5.2).
@@ -105,9 +105,9 @@ Nothing is guessed or corrected. The refusal returns the failing field's schema 
 
 | Argument | Type | Unit | Bounds or allowed values | Meaning | Source |
 |---|---|---|---|---|---|
-| `target` | instrument id, at most 32 bytes, no `/` | none | a bench-owned instrument | What captures. An instrument that is already capturing is refused | D 9.1, D 11; `docs/saw-mvp-conventions.md` section 1 |
+| `target` | instrument id, at most 32 bytes, no `/` | none | a unit-owned instrument | What captures. An instrument that is already capturing is refused | D 9.1, D 11; `docs/saw-mvp-conventions.md` section 1 |
 | `mode` | one word | none | two values: the meter's on-board log, or host polling. Their identifiers are **open: owner question** (suggestion: `onboard_log`, `host_poll`) | Where the samples come from | D 9.1, D 11 |
-| `source` | source id or ids | the source's own | bench-owned. A source on a listen-only port serves what was heard | What is recorded | D 7.3, D 11 |
+| `source` | source id or ids | the source's own | unit-owned. A source on a listen-only port serves what was heard | What is recorded | D 7.3, D 11 |
 | `rate` | number | readings per second | **open: owner question.** Fixed points: the meter's log holds 1,000 points at up to 65 readings a second; host polling has "its own rate" with no stated bound | How fast samples are taken | D 11, `docs/saw-mvp-capabilities.md` section 1 |
 | `duration` | integer | s | **open: owner question** | How long the capture runs. An eight-hour capture is expected to work (D 11) | D 11 |
 | `stop_when` | list of conditions, see 2b | | counted with `mark_when`: at most four per job | Ends the capture with `ended: stop_condition` and the reading that caused it | D 11 |
@@ -117,11 +117,11 @@ The meter's setting `rate` (`slow`, `medium`, `fast`) is a different thing: it i
 
 ### 2b. Condition form (`stop_when` and `mark_when`)
 
-The form is that of `checks` in D 11: a closed comparison on a bench-owned numeric source.
+The form is that of `checks` in D 11: a closed comparison on a unit-owned numeric source.
 
 | Field | Type | Unit | Bounds or allowed values | Meaning | Source |
 |---|---|---|---|---|---|
-| `source` | source id | the source's own | bench-owned numeric only | What is watched | D 11 |
+| `source` | source id | the source's own | unit-owned numeric only | What is watched | D 11 |
 | `cmp` | one word | none | the `cmp` set of question 2. `lt` is shown in D 11's example | The comparison | D 11 |
 | `value` | decimal string | the source's quantity unit | per the decimal grammar of D 6.3 | The threshold | D 11 |
 | `within_ms` | integer | ms | at least the source's period plus latency, or it is refused at plan time. Upper bound **open: owner question** | How soon the condition must hold | D 11 |
@@ -141,7 +141,7 @@ The form is that of `checks` in D 11: a closed comparison on a bench-owned numer
 | `instrument_lost` | the instrument was unplugged | as above. After a replug identity is checked again and the configuration version is new | D 9.1 |
 | ended by duration or by `capture.stop` or `job.cancel` | the planned end, or the caller's own stop | the whole record | D 9.1, D 11. The word for a plain end is **open: owner question** (part of question 3) |
 
-**Built (#451).** `capture.start` takes the instrument as the operation's `target`; the arguments carry `mode` (`host_poll` only; `onboard_log` is refused `not_in_this_phase`), `source`, `rate`, `duration`, `stop_when` and `mark_when`. `cmp` is `lt`, `le`, `gt` or `ge`. A mark's name is made by the bench as `c<i>.<n>` (condition index, fire count); the agent supplies none. A plain end is `completed`; the others are `stop_condition`, `stopped`, `cancelled`, `changed_at_panel`, `instrument_lost`. A job's own record lives in memory: a restart forgets it (follow-up).
+**Built (#451).** `capture.start` takes the instrument as the operation's `target`; the arguments carry `mode` (`host_poll` only; `onboard_log` is refused `not_in_this_phase`), `source`, `rate`, `duration`, `stop_when` and `mark_when`. `cmp` is `lt`, `le`, `gt` or `ge`. A mark's name is made by the S.A.W. as `c<i>.<n>` (condition index, fire count); the agent supplies none. A plain end is `completed`; the others are `stop_condition`, `stopped`, `cancelled`, `changed_at_panel`, `instrument_lost`. A job's own record lives in memory: a restart forgets it (follow-up).
 
 ### 2d. What `plan` must show before the start
 
@@ -149,7 +149,7 @@ The achieved rate, the points that will be kept, and the shortest event that cou
 
 ### Anything else
 
-An argument, mode or condition word not above, a source that is not bench-owned, a non-numeric source, a fifth condition, a `within_ms` below the source's period plus latency, and a start on an instrument that already has a capture are refused before any effect, in the shape at the top of this file (D 9.1, D 11). Changing an instrument that a running capture depends on is refused with `locked` while the dependency lasts (D 9.1, D 13).
+An argument, mode or condition word not above, a source that is not unit-owned, a non-numeric source, a fifth condition, a `within_ms` below the source's period plus latency, and a start on an instrument that already has a capture are refused before any effect, in the shape at the top of this file (D 9.1, D 11). Changing an instrument that a running capture depends on is refused with `locked` while the dependency lasts (D 9.1, D 13).
 
 ---
 
@@ -214,7 +214,7 @@ The exact argument names are **open: owner question** (part of question 1). The 
 - The answer is an assumption and never a fact about the wire. Every later receipt on that port carries it until a send gets a reply (D 9.6, D 15 RES-2, red-team card 36).
 - The prompt asks the owner to bring the device to a known state first (reset it, or look), because a fingerprint cannot tell what a device consumed (D 9.6).
 - Lane: signed. It is a new, narrow kind of owner approval, by fingerprint, with its own key and namespace (a serial send or settle; D 9.7, D 23 decisions 10 and 13). It applies to a port marked `free` as to any other (D 9.6).
-- The request is an approval request like any other: one outstanding for the whole bench, 120 s, bench-wide rate limit. It counts against the slot (D 9.7).
+- The request is an approval request like any other: one outstanding for the whole S.A.W., 120 s, unit-wide rate limit. It counts against the slot (D 9.7).
 - The settle of a stuck port stays the owner's fingerprint, for every port and mark (D 9.7.1).
 - A new plan on a target that has an intent of unknown outcome is refused until that outcome is settled (D 9.2).
 
@@ -295,7 +295,7 @@ Items 1 to 16 and 19 are in the design's list or its approval rules. Item 17 is 
 
 - It carries the proposer's taint sequence number and is refused if a newer taint has arrived on the proposer's latch since it was raised (D 9.1).
 - After a decline, the same target cannot be proposed again until its card has changed, meaning a new owner-approved send (D 9.1).
-- It is an operation that raises an owner approval: one outstanding request for the bench, 120 s, the bench-wide rate limit, and it never rides unseen in a batch (D 9.1, D 9.7).
+- It is an operation that raises an owner approval: one outstanding request for the S.A.W., 120 s, the unit-wide rate limit, and it never rides unseen in a batch (D 9.1, D 9.7).
 - A promotion approved after a restart is void, and is never restored from storage (D 9.4).
 
 ### Anything else
@@ -325,13 +325,13 @@ There is no agent argument, field or tool path that moves a mark up (red-team ca
 | `replan_after_clear` | The kind needs a clear latch and the principal's latch is tripped. | D 9.4 |
 | `outcome_unknown` | The journal holds an intent of unknown outcome on the target; settle it first. | added (D 9.2) |
 | `irreversible_not_last` | More than one irreversible step, or one that is not last. | D 9.3 |
-| `guarantee_unavailable` | The floor asked for is stronger than the bench can meet, or is `compensated` (not built, so always refused, even when the list would get `all_or_nothing`); the refusal names the strongest. | added (D 9.2, 9.3) |
+| `guarantee_unavailable` | The floor asked for is stronger than the S.A.W. can meet, or is `compensated` (not built, so always refused, even when the list would get `all_or_nothing`); the refusal names the strongest. | added (D 9.2, 9.3) |
 | `held` | The instrument is held by another principal. | D 13 |
 | `bad_handle`, `no_such_handle` | A time mark names something that is not an `rd-N`, or one the principal cannot see. | code (`tools.rs`) |
 | `no_such_instrument`, `no_such_hold` | The target is not an enrolled instrument, or not a live hold of the caller's (another principal's hold reads as none, so ids cannot be probed). | added |
-| `conflicting_steps` | Two hold steps in one plan act on the same instrument; each step is judged against the bench as it is now. | added |
+| `conflicting_steps` | Two hold steps in one plan act on the same instrument; each step is judged against the S.A.W. as it is now. | added |
 | `too_many_plans` | The principal already has 32 live plans, or the daemon already holds 256 (`MAX_PLANS_PER_PRINCIPAL`, `MAX_LIVE_PLANS`), or this run has made a million. | added |
-| `journal_unavailable` | `session_query {idempotency_key}` on a bench with no intent journal (stdio and simulated modes) or whose daemon could not open it at start; `plan` on a daemon that could not open it (it cannot see unsettled intents). | added (D 9.5, 9.6) |
+| `journal_unavailable` | `session_query {idempotency_key}` on a unit with no intent journal (stdio and simulated modes) or whose daemon could not open it at start; `plan` on a daemon that could not open it (it cannot see unsettled intents). | added (D 9.5, 9.6) |
 | `limit_out_of_range` | A `capture.start` rate (1 to what host polling allows), duration (1 to 28,800 s), `within_ms` or `hold_ms` (at most 60,000) is outside its bound. Answers questions 2 and 3 with their suggested values. | added (#451) |
 | `within_too_short` | A condition's `within_ms` is below the source's period plus 250 ms (read as a plan-time reaction bound, lead's reading, open to veto). | added (#451, D 11) |
 | `too_many_conditions` | A capture has more than 4 `stop_when` and `mark_when` conditions together. | added (#451, D 11) |

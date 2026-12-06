@@ -26,18 +26,18 @@
 //!   `Origin::Device`, as `read` does (design section 8, the coded rule
 //!   through phase E).
 //!
-//! ## Never blocking the bench
+//! ## Never blocking the S.A.W.
 //!
 //! - **Sim**: each check advances the simulated clock one poll period
-//!   through the bench's own catch-up. No real sleep; the deadline is in
+//!   through the S.A.W.'s own catch-up. No real sleep; the deadline is in
 //!   simulated time.
 //! - **Live** (`sawd` on stdio, one process): real sleeps between ticks.
-//! - **Served** (the daemon): the bench thread never waits. The connection
-//!   thread runs `drive`: it sends the bench thread short check requests
+//! - **Served** (the daemon): the unit thread never waits. The connection
+//!   thread runs `drive`: it sends the unit thread short check requests
 //!   ([`check`], one quick call each), sleeps between them on its own thread
 //!   and keeps the wait's state (held-since times, which readings it has
-//!   seen) itself. The bench thread ticks on its own schedule, and no wait
-//!   opens a port. The final result is built on the bench thread, under the
+//!   seen) itself. The unit thread ticks on its own schedule, and no wait
+//!   opens a port. The final result is built on the unit thread, under the
 //!   principal's latch, as any call's is.
 
 use std::time::{Duration, Instant};
@@ -481,7 +481,7 @@ fn ms(nanos: i64) -> u64 {
 fn sample(host: &Host, source: &str, since: Option<i64>) -> Option<Sample> {
     let (instrument, _) = source.split_once('/')?;
     let slot = host.slot(instrument)?;
-    // A tap serves counters, not measurements of the bench; what it hears
+    // A tap serves counters, not measurements of the S.A.W.; what it hears
     // never reaches a condition.
     if slot.config().kind == Kind::SerialTap {
         return None;
@@ -750,8 +750,8 @@ fn refused(r: &Refusal) -> Envelope {
 /// The result of a wait that ended: the text half, then the structured
 /// half, with the device values and the outcome reported to the latch.
 pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelope {
-    // The version is the bench's own, the "unit" subject: what the wait
-    // watched is the bench, and the ledger is only looked up here.
+    // The version is the S.A.W.'s own, the "unit" subject: what the wait
+    // watched is the S.A.W., and the ledger is only looked up here.
     let (token, version) = bench.unit_version();
     // The label of a hand-held source's reading (design 9.8, #549): host-
     // written, one per condition whose newest reading earned one.
@@ -930,7 +930,7 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
     env
 }
 
-/// The result of a served wait, built on the bench thread under the
+/// The result of a served wait, built on the unit thread under the
 /// principal's latch.
 pub(crate) fn render_outcome(
     bench: &mut Bench,
@@ -952,19 +952,19 @@ fn progress_message(waited_ms: u64, timeout_ms: u64) -> String {
 
 // ---- running a wait -------------------------------------------------------
 
-/// How a bench moves time while a wait runs on it.
+/// How a unit moves time while a wait runs on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitClock {
     /// Simulated: a check advances the clock one poll period.
     Sim,
     /// Real time, in one process: sleep, then tick.
     Live,
-    /// The daemon's: the bench thread ticks itself; a wait never runs there.
+    /// The daemon's: the unit thread ticks itself; a wait never runs there.
     Served,
 }
 
-/// Runs the tool on a bench that owns its clock (sim and live). In served
-/// mode a call that reaches the bench thread is one look, answered as a
+/// Runs the tool on a unit that owns its clock (sim and live). In served
+/// mode a call that reaches the unit thread is one look, answered as a
 /// wait that has not met anything: waits are driven from the connection
 /// ([`drive`]), never here.
 pub(crate) fn run(
@@ -1033,17 +1033,17 @@ const fn unknown_source() -> Refusal {
 }
 
 /// What [`drive`] needs of the daemon's connection: two requests to the
-/// bench thread, each one quick, and a sleep that watches for shutdown.
+/// unit thread, each one quick, and a sleep that watches for shutdown.
 pub(crate) trait WaitPort {
-    /// One [`check`] on the bench thread. `Err` is the error result to
-    /// return as it is (the bench thread is gone or too slow).
+    /// One [`check`] on the unit thread. `Err` is the error result to
+    /// return as it is (the unit thread is gone or too slow).
     fn check(
         &mut self,
         sources: &[String],
         since: &[Option<i64>],
     ) -> Result<Result<(Vec<Sample>, u64), usize>, ToolResult>;
 
-    /// Builds the final result on the bench thread, under the principal's
+    /// Builds the final result on the unit thread, under the principal's
     /// latch.
     fn finish(&mut self, outcome: Result<(Spec, Report), Refusal>) -> ToolResult;
 
@@ -1053,7 +1053,7 @@ pub(crate) trait WaitPort {
 }
 
 /// Runs a wait from a connection thread of the daemon, in real time. The
-/// bench thread is asked for short checks only and is never held.
+/// unit thread is asked for short checks only and is never held.
 pub(crate) fn drive(
     port: &mut dyn WaitPort,
     arguments: &Value,

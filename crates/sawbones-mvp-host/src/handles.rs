@@ -144,7 +144,7 @@ pub struct Fact {
     pub value: DecimalValue,
     /// The tier the host gave it.
     pub trust: Trust,
-    /// When the bench received it (the store keeps this time too, so a
+    /// When the S.A.W. received it (the store keeps this time too, so a
     /// restored handle has it): what `render` buckets by over a window
     /// (#434).
     pub received_at: UtcNanos,
@@ -229,7 +229,7 @@ pub trait HandleBackend {
         Resolved::Unknown
     }
 
-    /// Housekeeping at the bench thread's idle moments.
+    /// Housekeeping at the unit thread's idle moments.
     fn maintain(&mut self, _host: &Host) {}
 
     /// Mints an `rd-N` for the readings of a finished capture, owned by the
@@ -1406,7 +1406,7 @@ mod tests {
         }
     }
 
-    /// A daemon-style bench on a simulated world, with the real reading store
+    /// A daemon-style unit on a simulated world, with the real reading store
     /// recording into `dir` and the persistent handle backend over the same
     /// directory: what the daemon builds, minus the sockets.
     fn unit_in(dir: &Path, cfg: StoreConfig) -> (Bench, SimWorld) {
@@ -1845,7 +1845,7 @@ mod tests {
             let (text, _, _) = call(&mut bench, "p1", "read", json!({ "instrument": id }));
             seen.push(handle_in(&text));
         }
-        // No clean shutdown: the bench and its store are dropped as a killed
+        // No clean shutdown: the S.A.W. and its store are dropped as a killed
         // process would leave them (everything written was synced first).
         drop(bench);
         let (mut bench, _world) = unit_in(&dir, quick());

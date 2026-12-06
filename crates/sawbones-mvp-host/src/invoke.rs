@@ -20,7 +20,7 @@
 //! 3. The lane. A plan or operation above the safe lane is `wrong_tool`, with
 //!    the name of the right tool; the plan is not used up.
 //! 4. The plan is taken (single use) and every step is checked again against
-//!    the bench through the planner's own validation (no second classifier):
+//!    the S.A.W. through the planner's own validation (no second classifier):
 //!    the plan is rebuilt from its steps and must come out with the same
 //!    digest, so every version and fact it relied on still holds. The direct
 //!    path runs its one operation through the same planner. `if_version` is
@@ -29,13 +29,13 @@
 //! 5. The intent is journaled and synced **before the first effect**, with the
 //!    caller's latch state and its taint origin. If the journal cannot be
 //!    written nothing happens (`journal_unavailable`). The planner and the
-//!    journal are the bench's own, the ones `plan` uses.
+//!    journal are the S.A.W.'s own, the ones `plan` uses.
 //! 6. The steps run in order, each journaled the way the journal's rules
 //!    require (#499, #500): a step that cannot run is refused first, with
 //!    nothing journaled for it; otherwise its `write_started` marker is
 //!    synced **before** the effect (if that write fails the effect does not
 //!    start), then the effect, then a `proof` (`verified_self_reported`,
-//!    source `bench`: the bench's own stores report their new state, and no
+//!    source `unit`: the S.A.W.'s own stores report their new state, and no
 //!    other instrument can show a hold or a note), so every step of an
 //!    `applied` outcome has a proof. A put-back journals `undone`. Records
 //!    (notes) were staged last by the planner. A failed step is undone per
@@ -51,7 +51,7 @@
 //! ## What is built here
 //!
 //! The daemon's own state the safe kinds act on: holds (`hd-N`, bound to a
-//! principal, released by their holder only) and the bench log (`nt-N`, a note
+//! principal, released by their holder only) and the unit log (`nt-N`, a note
 //! is flagged `written_under_taint` when the writer's latch was tripped).
 //! Both live in memory: **a restart forgets them** (persistence is a
 //! follow-up). `timemark.add` is declared by the plan library, and has no
@@ -87,7 +87,7 @@ use crate::receipt::{
 };
 use crate::shape::hex;
 
-/// The most notes the bench log holds (in memory).
+/// The most notes the unit log holds (in memory).
 pub const MAX_NOTES: usize = 1000;
 /// The most holds the daemon keeps at once.
 pub const MAX_HOLDS: usize = 256;
@@ -155,7 +155,7 @@ impl HoldStore {
     }
 }
 
-/// One note of the bench log.
+/// One note of the unit log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     /// Its id, `nt-N`.
@@ -168,7 +168,7 @@ pub struct Note {
     pub written_under_taint: bool,
 }
 
-/// The bench log. A note's id, `nt-N`, is never reused.
+/// The unit log. A note's id, `nt-N`, is never reused.
 #[derive(Debug, Default)]
 pub struct NoteLog {
     next: u64,
@@ -203,11 +203,11 @@ impl NoteLog {
 }
 
 // ---------------------------------------------------------------------------
-// What the bench says
+// What the S.A.W. says
 // ---------------------------------------------------------------------------
 
-/// What the lane reads of the bench besides its own holds and the journal.
-/// The bench implements it over the host, the version ledger and the caller's
+/// What the lane reads of the S.A.W. besides its own holds and the journal.
+/// The S.A.W. implements it over the host, the version ledger and the caller's
 /// store and latch (the same code `plan` reads them through); it changes
 /// nothing.
 pub trait UnitFacts {
@@ -234,11 +234,11 @@ pub trait UnitFacts {
         None
     }
     /// Reads `capture.start`'s arguments for instrument `target` against the
-    /// bench, as `plan` does.
+    /// S.A.W., as `plan` does.
     ///
     /// # Errors
     ///
-    /// The refusal, when the bench keeps no captures or the arguments fail.
+    /// The refusal, when the S.A.W. keeps no captures or the arguments fail.
     fn capture_spec(
         &self,
         _target: &str,
@@ -251,7 +251,7 @@ pub trait UnitFacts {
     }
 }
 
-/// The planner's view of the bench: the bench's facts, the lane's holds and
+/// The planner's view of the S.A.W.: the S.A.W.'s facts, the lane's holds and
 /// the journal.
 struct View<'a> {
     facts: &'a dyn UnitFacts,
@@ -689,12 +689,12 @@ fn entry_sha(journal: &Journal, seq: u64) -> String {
 // The lane
 // ---------------------------------------------------------------------------
 
-/// One call: who made it, what the bench says, the monotonic clock and the
+/// One call: who made it, what the S.A.W. says, the monotonic clock and the
 /// host's clock.
 pub struct Call<'a> {
     /// The principal, from the daemon's own map.
     pub who: &'a str,
-    /// What the bench says now.
+    /// What the S.A.W. says now.
     pub facts: &'a dyn UnitFacts,
     /// Monotonic milliseconds, for plan expiry (the planner's clock).
     pub now_ms: u64,
@@ -703,7 +703,7 @@ pub struct Call<'a> {
 }
 
 /// The safe lane's own state: the holds, the notes and the first receipts.
-/// The plans ([`Planner`]) and the journal belong to the bench, which hands
+/// The plans ([`Planner`]) and the journal belong to the S.A.W., which hands
 /// them to each call: `plan` and `invoke_safe` use the same ones.
 pub struct SafeLane {
     holds: HoldStore,
@@ -765,7 +765,7 @@ struct Landed {
 }
 
 /// What an operation that starts a job needs besides the lane's stores: the
-/// job store and its handle allocator, the bench's facts, and the host's
+/// job store and its handle allocator, the S.A.W.'s facts, and the host's
 /// time. The lane's hooks into `operator` are one call per step.
 struct Ops<'a> {
     jobs: &'a mut OperatorJobs,
@@ -811,9 +811,9 @@ fn precheck(
     }
 }
 
-/// The proof a landed step is journaled with. The bench's own stores report
+/// The proof a landed step is journaled with. The S.A.W.'s own stores report
 /// their new state, and no other instrument shows a hold or a note, so the
-/// verdict is `verified_self_reported` with the bench as its source, read at
+/// verdict is `verified_self_reported` with the S.A.W. as its source, read at
 /// once (age 0). A hold or a note has no decimal value to put in `from` or
 /// `to`.
 fn unit_proof() -> Effect {
@@ -1166,13 +1166,13 @@ impl SafeLane {
         &self.holds
     }
 
-    /// The bench log.
+    /// The unit log.
     #[must_use]
     pub fn notes(&self) -> &NoteLog {
         &self.notes
     }
 
-    /// The requests made to the person at the S.A.W..
+    /// The requests made to the person at the S.A.W.
     #[must_use]
     pub fn jobs(&self) -> &OperatorJobs {
         &self.jobs
@@ -1191,7 +1191,7 @@ impl SafeLane {
     }
 
     /// Looks at every waiting request's source and judges the readings that
-    /// arrived; each request that ends is written to the bench log as a
+    /// arrived; each request that ends is written to the unit log as a
     /// host-written note. Called after each host tick.
     pub fn observe_jobs(
         &mut self,
@@ -1219,7 +1219,7 @@ impl SafeLane {
         }
     }
 
-    /// Runs one `invoke_safe` call against the bench's planner and journal
+    /// Runs one `invoke_safe` call against the S.A.W.'s planner and journal
     /// (`None`: the daemon has none open, so nothing is changed).
     pub fn invoke(
         &mut self,
@@ -1615,7 +1615,7 @@ impl SafeLane {
             _ => {
                 let mut r = build(input);
                 // What the person is to be asked, written by the host. The
-                // agent carries it to the bench in chat.
+                // agent carries it to the S.A.W. in chat.
                 for t in &notices {
                     r.line.push_str(" Ask the person at the S.A.W.: ");
                     r.line.push_str(t);
@@ -1662,7 +1662,7 @@ impl SafeLane {
     }
 }
 
-/// Plans one operation through the bench's planner and takes the record at
+/// Plans one operation through the S.A.W.'s planner and takes the record at
 /// once.
 fn plan_one(
     planner: &mut Planner,
@@ -1682,7 +1682,7 @@ fn plan_one(
         .map_err(|e| (e.code(), "plan again"))
 }
 
-/// Every step of a taken plan, checked again against the bench through the
+/// Every step of a taken plan, checked again against the S.A.W. through the
 /// planner's own validation: the plan is rebuilt from its steps and must come
 /// out with the same digest, so each version and fact it relied on (and each
 /// step's would-apply or no-op) still holds.
