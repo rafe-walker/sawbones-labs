@@ -142,6 +142,27 @@ jobs:
         if: ${{ !cancelled() }}
         # Preinstalled on GitHub's Ubuntu images.
         run: shellcheck --version
+      - name: Self-test the sim smoke's checkers against canned bad replies
+        if: ${{ !cancelled() }}
+        run: python3 -I ci/test_smoke_sawd.py
+      - name: Self-test the HTTP bridge against a fake server
+        if: ${{ !cancelled() }}
+        run: python3 -I ci/mcp_conformance_bridge.py --self-test
+
+  deploy-scripts:
+    name: "deploy scripts (prepare-sd, arrival checks, access kit self-tests as root)"
+    # Moved out of `quick` (#581): these two shell test suites took about 9.5 of
+    # quick's 10 minutes. They test deploy/brain's scripts, not the S.A.W. code,
+    # so they run on main, nightly and in the merge queue, not on pull requests.
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    # ubuntu-24.04, not ubuntu-latest, for classic sudo (see `quick`).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Test prepare-sd.sh and arrival-checks.sh (ci/test_deploy_brain.sh)
         if: ${{ !cancelled() }}
         run: |
@@ -168,12 +189,6 @@ jobs:
               grep '^FAIL' "$RUNNER_TEMP/deploy.log" | sed 's/^/- /'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Self-test the sim smoke's checkers against canned bad replies
-        if: ${{ !cancelled() }}
-        run: python3 -I ci/test_smoke_sawd.py
-      - name: Self-test the HTTP bridge against a fake server
-        if: ${{ !cancelled() }}
-        run: python3 -I ci/mcp_conformance_bridge.py --self-test
 
   sudo-rs-refusal:
     name: installer refuses sudo-rs (capability check only)
@@ -959,7 +974,7 @@ jobs:
     # #581), or for every code job on a docs-only diff (#484). `quick`, `build`
     # and `test` are never accepted as skipped on a code change.
     if: always()
-    needs: [changes, quick, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, deny]
+    needs: [changes, quick, deploy-scripts, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, deny]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -987,7 +1002,7 @@ jobs:
                 fi
                 if [ "$EVENT" = pull_request ]; then
                   case "$job" in
-                    sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
+                    deploy-scripts|sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
                       echo "$job: skipped (runs on main and nightly, not on pull requests)"
                       continue ;;
                   esac
