@@ -1943,13 +1943,11 @@ max_skew_ms = 2000
             all_six()
         );
         assert!(message(&text).contains("does not apply"));
-        for kind in ["netcheck"] {
-            let text = format!(
-                "[[instrument]]\nid = \"b\"\nkind = \"{kind}\"\nport = \"/dev/x\"\n{}",
-                all_six()
-            );
-            assert!(message(&text).contains("does not apply"), "{kind}");
-        }
+        let text = format!(
+            "[[instrument]]\nid = \"b\"\nkind = \"netcheck\"\nport = \"/dev/x\"\n{}",
+            all_six()
+        );
+        assert!(message(&text).contains("does not apply"), "netcheck");
     }
 
     /// #534 step 7: a Pinecil entry takes the six driver keys and keeps its
