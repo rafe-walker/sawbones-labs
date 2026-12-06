@@ -3440,6 +3440,32 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         "serial_ports",
         obj(vec![("total", count(ports)), ("untested", count(untested))]),
     ));
+    // The nodes `operator.request` may name, from the owner's signed
+    // configuration: the agent cannot learn them anywhere else (#551). Text
+    // half only; names and sources passed the configuration's id checks.
+    if !host.config().nodes.is_empty() {
+        let list: Vec<String> = host
+            .config()
+            .nodes
+            .iter()
+            .map(|n| {
+                format!(
+                    "{} ({}{})",
+                    n.name,
+                    n.source,
+                    if n.placement == crate::config::Placement::ByHand {
+                        ", by hand"
+                    } else {
+                        ""
+                    }
+                )
+            })
+            .collect();
+        env.host(format!(
+            "nodes for operator.request (the owner's configuration): {}",
+            list.join(", ")
+        ));
+    }
     let (measured_signed, measured_unsigned) = if bench.config_signed.is_signed() {
         (measured, 0)
     } else {
@@ -4187,6 +4213,7 @@ fn read(bench: &mut Bench, arguments: Value) -> Envelope {
         ledger,
         vocab,
         config_signed,
+        safe,
         ..
     } = bench;
     // `pair_config` is the same signature state `orient` reports (#502).
@@ -4328,6 +4355,16 @@ fn read(bench: &mut Bench, arguments: Value) -> Envelope {
             slot.stale_after_ms(),
             list.join(", ")
         ));
+    }
+    // A reading from a hand-held probe says where the person was asked to put
+    // it and that nothing verified it (design 9.8, #549). Host-written.
+    for r in slot.channels().values().filter_map(|c| c.latest()) {
+        if let Some(label) = safe
+            .jobs()
+            .label(r.source_id().as_str(), Some(r.value().text()), now)
+        {
+            env.host(format!("{}: {label}", r.source_id()));
+        }
     }
     for line in lines {
         env.claim(latch, Origin::Device, line);
