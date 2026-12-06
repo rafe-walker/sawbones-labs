@@ -47,8 +47,14 @@
 //! [`Applied::target`]) and appends the outcome. Under `ordered_stop` a
 //! failure stops the list and what landed stays (`partial`); under
 //! `all_or_nothing` every check that can be made before an effect is made
-//! before the first one, and a failure after an effect is reported honestly
-//! as `unknown` (nothing is undone: the engine does not run inverses). In an
+//! before the first one. A failure after an effect is put back: the engine
+//! asks [`Domain::inverse`] for every landed step, and only if all have one
+//! applies them through [`Domain::apply`], newest first (the hook's
+//! `after_step` runs for each, `before_step` does not, so a gate cannot block
+//! a put-back). All put back is `rolled_back` (the landed items are
+//! `not_applied` with code `rolled_back`, the key stays bound); a missing
+//! or failing inverse is honestly `unknown`, and `engine.put_back` names the
+//! step that could not be put back. In an
 //! **atomic** journal the engine prepares every step in order (no-ops
 //! included), builds one [`AtomicBatch`] and hands it over. An
 //! [`JournalError::IdTaken`] prepares the batch once more and tries again
@@ -91,6 +97,28 @@ pub const MAX_PLANS_PER_RUN: u64 = 999_999;
 pub const RANDOM_START_SLOTS: u64 = 999_999_999_999;
 /// The domain tag hashed in front of a plan's canonical form.
 const DIGEST_TAG: &str = "mws-plan/1";
+
+/// A step that landed in an ordered commit, kept for a put-back.
+struct LandedStep {
+    index: usize,
+    /// The resolved step, `target` set to the id it made if it had none.
+    step: Step,
+    after: Option<Version>,
+}
+
+/// How a put-back ended.
+enum PutBack {
+    /// Every landed step was put back (their indexes, newest first).
+    Done(Vec<usize>),
+    /// A landed step has no inverse; nothing was put back.
+    NoInverse(usize),
+    /// An inverse failed; the steps put back before it (newest first).
+    Failed {
+        at: usize,
+        done: Vec<usize>,
+        problem: Problem,
+    },
+}
 
 /// One step of a plan, as it was checked.
 #[derive(Debug, Clone, PartialEq)]
@@ -1179,6 +1207,7 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         let mut handles: BTreeMap<String, String> = BTreeMap::new();
         let mut changed: Vec<String> = Vec::new();
         let mut failure: Option<(usize, Problem)> = None;
+        let mut landed_steps: Vec<LandedStep> = Vec::new();
         for ps in &plan.steps {
             let i = ps.index;
             if ps.no_op {
@@ -1206,6 +1235,15 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                         &mut handles,
                         &mut changed,
                     );
+                    let mut step = resolved.step.clone();
+                    if step.target.is_none() {
+                        step.target.clone_from(&a.target);
+                    }
+                    landed_steps.push(LandedStep {
+                        index: i,
+                        step,
+                        after: a.version.clone(),
+                    });
                     before[i] = a.before;
                 }
                 Err(p) => {
@@ -1253,14 +1291,60 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
                 situation = Situation::Partial;
             } else {
                 // all_or_nothing, and an effect landed before the failure:
-                // nothing is undone, so say plainly that it is not known.
+                // put the landed steps back, newest first, as S.A.W. does.
                 items[*f].outcome = ItemOutcome::NotApplied;
-                for it in &mut items {
-                    if it.outcome == ItemOutcome::Applied {
-                        it.outcome = ItemOutcome::Unknown;
+                let result = self.put_back(ctx, &landed_steps, &before);
+                let (done, culprit) = match &result {
+                    PutBack::Done(d) => (d.clone(), None),
+                    PutBack::NoInverse(at) => (Vec::new(), Some((*at, "no_inverse", None))),
+                    PutBack::Failed { at, done, problem } => {
+                        (done.clone(), Some((*at, "inverse_failed", Some(problem))))
+                    }
+                };
+                for i in &done {
+                    items[*i].outcome = ItemOutcome::NotApplied;
+                    items[*i].code = Some(Code::RolledBack);
+                }
+                if culprit.is_none() {
+                    for (it, ps) in items.iter_mut().zip(&plan.steps) {
+                        if ps.no_op {
+                            it.outcome = ItemOutcome::NotApplied;
+                        }
+                    }
+                    changed.clear();
+                    situation = Situation::RolledBack;
+                    if let Some(Value::Object(m)) = &mut detail {
+                        m.insert(
+                            "put_back".into(),
+                            json!({"result": "rolled_back", "steps": done}),
+                        );
+                    }
+                } else {
+                    for it in &mut items {
+                        if it.outcome == ItemOutcome::Applied {
+                            it.outcome = ItemOutcome::Unknown;
+                        }
+                    }
+                    changed = items
+                        .iter()
+                        .filter(|it| it.outcome == ItemOutcome::Unknown)
+                        .filter_map(|it| it.id.as_ref())
+                        .map(|id| format!("/{}", escape(id)))
+                        .collect();
+                    situation = Situation::Unknown;
+                    if let (Some((at, why, problem)), Some(Value::Object(m))) =
+                        (culprit, &mut detail)
+                    {
+                        let mut pb = json!({
+                            "result": "unknown", "step": at, "reason": why, "steps": done,
+                        });
+                        if let Some(p) = problem {
+                            pb["code"] = json!(p.code);
+                            pb["message"] = json!(p.message);
+                        }
+                        m.insert("put_back".into(), pb);
                     }
                 }
-                situation = Situation::Unknown;
             }
         }
 
@@ -1290,6 +1374,47 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         }
     }
 
+    /// Puts the landed steps back, newest first. Every inverse is asked for
+    /// before the first is applied, so a step with none leaves everything as
+    /// it is. An inverse that fails stops the put-back: what is not put back
+    /// is not known to be, and the caller reports it as `unknown`.
+    fn put_back(
+        &mut self,
+        ctx: &Ctx<'_>,
+        landed: &[LandedStep],
+        before: &[Option<Value>],
+    ) -> PutBack {
+        let mut inverses: Vec<Step> = Vec::new();
+        for l in landed.iter().rev() {
+            let b = before.get(l.index).and_then(Option::as_ref);
+            match self.domain.inverse(&l.step, b, l.after.as_ref()) {
+                Some(inv) => inverses.push(inv),
+                None => return PutBack::NoInverse(l.index),
+            }
+        }
+        let mut done: Vec<usize> = Vec::new();
+        for (l, inv) in landed.iter().rev().zip(inverses) {
+            let resolved = Resolved {
+                index: l.index,
+                step: inv,
+            };
+            match self.domain.apply(ctx, &resolved) {
+                Ok(a) => {
+                    self.hook.after_step(ctx, &resolved, &a.summary);
+                    done.push(l.index);
+                }
+                Err(problem) => {
+                    return PutBack::Failed {
+                        at: l.index,
+                        done,
+                        problem,
+                    }
+                }
+            }
+        }
+        PutBack::Done(done)
+    }
+
     /// Builds the unknown receipt for an ordered commit whose outcome could
     /// not be sealed (or whose receipt did not fit the table).
     fn unknown_unsealed(
@@ -1302,8 +1427,11 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
             return self.refused(ctx, &plan.id(), Some(plan), Refusal::journal_unavailable());
         }
         for it in &mut input.items {
-            if it.outcome == ItemOutcome::Applied {
+            // A put-back the journal cannot back is no more known than the
+            // steps it undid.
+            if it.outcome == ItemOutcome::Applied || it.code == Some(Code::RolledBack) {
                 it.outcome = ItemOutcome::Unknown;
+                it.code = None;
             }
         }
         if !input

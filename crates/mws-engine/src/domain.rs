@@ -258,7 +258,15 @@ pub trait Domain {
     /// version the store minted in the append). The domain sets `if_version`
     /// on the reverse step from `after_version`. Default: none. The engine
     /// builds a reverse plan from these, which then goes through plan and
-    /// commit like any other.
+    /// commit like any other. In an ordered journal under `all_or_nothing`
+    /// the engine itself calls this for every landed step when a later step
+    /// fails, newest first, and applies the answers through [`Domain::apply`]
+    /// (the hook's `after_step` runs for each, `before_step` does not). It
+    /// asks for all of them before applying any: if one is `None` nothing is
+    /// put back and the receipt is `unknown`. `step` is the step as applied,
+    /// handles resolved, with `target` set to the id it made when it had
+    /// none. An inverse that fails to apply also leaves the receipt
+    /// `unknown`, naming the step.
     fn inverse(
         &self,
         step: &Step,
