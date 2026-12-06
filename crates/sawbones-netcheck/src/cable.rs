@@ -17,13 +17,13 @@
 //! also defined impedance mismatch, noise and "resolution not possible" codes
 //! (<https://github.com/torvalds/linux/blob/master/include/uapi/linux/ethtool_netlink.h>),
 //! but the ethtool source read here prints them as `Unknown`; how the
-//! bench's ethtool names them is to verify, so any other text is kept as
+//! unit's ethtool names them is to verify, so any other text is kept as
 //! [`PairCode::Other`].
 //!
 //! Unsupported and not-permitted are recognised from stderr text
 //! ("Operation not supported", "Operation not permitted"), which is the
 //! usual `strerror` text of `EOPNOTSUPP` and `EPERM`; the exact line on the
-//! bench is to verify.
+//! unit is to verify.
 
 use sawbones_instrument::vocab::{quantity, unit};
 use sawbones_instrument::InstrumentError;

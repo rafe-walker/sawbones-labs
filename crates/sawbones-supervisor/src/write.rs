@@ -47,7 +47,7 @@ impl Authorized {
         &self.decision
     }
 
-    /// The bench port the request's port is wired to.
+    /// The unit port the request's port is wired to.
     pub fn bench_port(&self) -> u8 {
         self.bench_port
     }
@@ -105,7 +105,7 @@ pub enum ArmRefusal {
         /// Every Stop finding.
         violations: Vec<Finding>,
     },
-    /// The plan's map could not be built from the bench config and the
+    /// The plan's map could not be built from the unit config and the
     /// modules' declarations: something is missing, unconfirmed or in
     /// conflict. An unknown terminal is not a safe one.
     Plan {
@@ -159,7 +159,7 @@ pub enum InvokeRefusal {
 
 impl Supervisor {
     /// Builds the map of the connection plan and checks it before arming.
-    /// The map is built here, from the bench config, the declarations of the
+    /// The map is built here, from the unit config, the declarations of the
     /// modules that are available now, and the proposed `connections`
     /// (galvanic only): a caller cannot pass a map of its own. A terminal no
     /// one declared, or declared and the config does not back, refuses the

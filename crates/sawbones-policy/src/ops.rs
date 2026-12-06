@@ -6,7 +6,7 @@
 //! lane, how it is undone, how its effect is shown, its conflict policy,
 //! what latch state it needs and whether it raises an owner approval. The
 //! class of a bus effect comes from [`crate::classify`]; the kinds here act
-//! on the bench's own records and holds, never on a device, so their class
+//! on the S.A.W.'s own records and holds, never on a device, so their class
 //! is fixed in this table. Keeping the table in this crate keeps one place
 //! that classifies (9.1, feasibility note): there is no second classifier in
 //! the host.
@@ -31,7 +31,7 @@ pub enum Lane {
     Signed,
     /// The arm switch on and the latch clear: `invoke_armed`.
     Armed,
-    /// A press at the bench, one action: `invoke_hazard`.
+    /// A press at the S.A.W., one action: `invoke_hazard`.
     Hazard,
 }
 
@@ -65,7 +65,7 @@ impl Lane {
 pub enum UndoKind {
     /// Adds a record; staged, so there is never one to take back.
     Additive,
-    /// The bench's configuration can be put back exactly, shown by read-back.
+    /// The S.A.W.'s configuration can be put back exactly, shown by read-back.
     Restorable,
     /// An inverse can be run; the world passed through the change.
     Compensable,
@@ -146,7 +146,7 @@ pub enum LatchNeed {
 /// An operation kind in the compiled vocabulary (design 9.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OpKind {
-    /// A note in the bench log, always agent-inferred.
+    /// A note in the unit log, always agent-inferred.
     NoteAdd,
     /// A named time mark on stored readings.
     TimemarkAdd,
@@ -154,7 +154,7 @@ pub enum OpKind {
     HoldAcquire,
     /// Releasing one of the principal's own holds.
     HoldRelease,
-    /// Asking the person at the bench to place or remove a probe (design
+    /// Asking the person at the S.A.W. to place or remove a probe (design
     /// 9.8). It starts a job; it moves no energy.
     OperatorRequest,
     /// Starting a capture on an instrument (design 9.1, 11): a job that
@@ -185,7 +185,7 @@ pub struct OpDeclaration {
     /// The latch state it needs.
     pub latch: LatchNeed,
     /// Whether it raises an owner approval (counts against the one
-    /// outstanding request and the bench-wide rate limit).
+    /// outstanding request and the S.A.W.-wide rate limit).
     pub raises_approval: bool,
     /// Whether it is a record that an `all_or_nothing` batch stages after
     /// every other step (9.3, "Records are staged").
@@ -247,8 +247,8 @@ impl OpKind {
                 staged_record: true,
                 ..base
             },
-            // A hold is put back by releasing it: the daemon's bench thread
-            // runs a batch alone, so the bench afterwards equals the bench
+            // A hold is put back by releasing it: the daemon's unit thread
+            // runs a batch alone, so the S.A.W. afterwards equals the S.A.W.
             // before. A hold names a stable id (hd-N) that is never reused,
             // so a release has nothing to go stale; a hold that is gone is
             // refused.

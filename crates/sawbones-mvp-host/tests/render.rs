@@ -1,4 +1,4 @@
-//! The `render` tool on the simulated bench (T.R.I.A.G.E. design, section
+//! The `render` tool on the simulated unit (T.R.I.A.G.E. design, section
 //! 7.5): one PNG image block and a text legend, no `structuredContent`, a
 //! report to the taint latch when a chart is drawn (#411), and coded refusals
 //! for what is not served.

@@ -1,6 +1,6 @@
 # sawbones-mcp (PROVISIONAL)
 
-The MCP surface v0 for the Sawbones bench ([#103](https://github.com/rafe-walker/sawbones-labs/issues/103)). It serves MCP over stdio, on top of `sawbones-supervisor`, against the simulated bench in `sawbones-sim-modules`: a DC meter (module 1), a comms pod (module 2) and an interlock controller (module 3), with the real interlock state machine behind them.
+The MCP surface v0 for the Sawbones unit ([#103](https://github.com/rafe-walker/sawbones-labs/issues/103)). It serves MCP over stdio, on top of `sawbones-supervisor`, against the simulated unit in `sawbones-sim-modules`: a DC meter (module 1), a comms pod (module 2) and an interlock controller (module 3), with the real interlock state machine behind them.
 
 **v0 is read-only.** Tool names are split by hazard class (read, `invoke_safe`, `invoke_armed`, `invoke_hazard`) so a client's per-tool permission rules land prompts only where the danger is. Only the read class exists: the invoke names are unknown tools, and the build fails if a tool outside the read class is registered.
 
@@ -16,9 +16,9 @@ The MCP surface v0 for the Sawbones bench ([#103](https://github.com/rafe-walker
 
 Every result is a host-written summary, a host line on the latch, then any outside text: one fence per item, escaped onto one line, within a 4096-byte budget, with anything left out counted by the host. The tool list and the `initialize` result are pinned in `tests/golden/`. Bless changes with `SAWBONES_BLESS=1 cargo test -p sawbones-mcp --test golden` and review the diff.
 
-**The tool list is stable.** It does not change per connection, per module or as a side effect of a call, because clients cache tool lists and can miss a list-changed notification, so `listChanged` is not advertised. Hot-plugged modules show up as data: `inventory` and `describe` show what is present now, and `read` takes a module id that must name a module available now. An absent, lost or unenrolled module gets an error that tells the agent to call `inventory`. Every call first runs one pass of the supervisor's main loop, so availability is current. The list is built through a registry with a `ToolSource` seam fed from the bench, kept for coarse events such as a plugin installed later. v0 has no sources.
+**The tool list is stable.** It does not change per connection, per module or as a side effect of a call, because clients cache tool lists and can miss a list-changed notification, so `listChanged` is not advertised. Hot-plugged modules show up as data: `inventory` and `describe` show what is present now, and `read` takes a module id that must name a module available now. An absent, lost or unenrolled module gets an error that tells the agent to call `inventory`. Every call first runs one pass of the supervisor's main loop, so availability is current. The list is built through a registry with a `ToolSource` seam fed from the S.A.W., kept for coarse events such as a plugin installed later. v0 has no sources.
 
-Each `tools/call` is one turn of the latch (`begin_turn` before the tool runs, `end_turn` once the result is made). The latch starts tripped and only an arm cycle or a fresh lease clears it, so in v0 it stays tripped on the simulated bench unless a test turns the switch.
+Each `tools/call` is one turn of the latch (`begin_turn` before the tool runs, `end_turn` once the result is made). The latch starts tripped and only an arm cycle or a fresh lease clears it, so in v0 it stays tripped on the simulated unit unless a test turns the switch.
 
 Simulated time moves only while a call is served. Module keys and identify challenges come from `/dev/urandom` when the server starts. No key lives in the source.
 
@@ -68,15 +68,15 @@ The read tools change nothing, so they can be allowed without a prompt in `.clau
 
 The server takes no arguments, reads no file and needs no secrets.
 
-## Serving another bench
+## Serving another unit
 
-The server loop is reusable. A host implements `Backend` (server name, instructions, tool list, tool calls), builds results with `Envelope` over its own `Latch`, lists read tools with `read_tool_entry` and keeps records in `store::Store<R>` with its own `Stored` record type. `SimBackend` is the simulated bench above, and `Server::new` still builds it. The bench MVP host (`crates/sawbones-mvp-host`, binary `sawd`) is the second backend.
+The server loop is reusable. A host implements `Backend` (server name, instructions, tool list, tool calls), builds results with `Envelope` over its own `Latch`, lists read tools with `read_tool_entry` and keeps records in `store::Store<R>` with its own `Stored` record type. `SimBackend` is the simulated unit above, and `Server::new` still builds it. The S.A.W. MVP host (`crates/sawbones-mvp-host`, binary `sawd`) is the second backend.
 
 ## Not here yet
 
-- **Transport authentication** ([#211](https://github.com/rafe-walker/sawbones-labs/issues/211)). Anything that can start the process or reach its stdio can read the bench. v0 has no write path.
+- **Transport authentication** ([#211](https://github.com/rafe-walker/sawbones-labs/issues/211)). Anything that can start the process or reach its stdio can read the S.A.W. v0 has no write path.
 - The invoke tools, and `plugin_status`, `plugin_logs`, `compute`, `explain`, `ask_operator`, `wait_for`.
-- A real bench: v0 serves only the simulation.
+- A real unit: v0 serves only the simulation.
 - Structured content (`structuredContent`). Results are text only.
 
 ## Why a hand-written JSON-RPC subset, not `rmcp`

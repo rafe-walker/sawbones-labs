@@ -15,7 +15,7 @@
 //!
 //! - [`SendRequest`]: port name and its configured device path, line
 //!   settings, the exact bytes, a purpose
-//!   and an expiry, with a fresh [`Nonce`] and this bench's [`NodeId`]. One
+//!   and an expiry, with a fresh [`Nonce`] and this unit's [`NodeId`]. One
 //!   canonical text encoding; its SHA-256 is the [`RequestDigest`].
 //! - [`Approval`]: the digest and the armoured OpenSSH signature over
 //!   [`RequestDigest::statement`], made in the namespace [`NAMESPACE`].
@@ -41,7 +41,7 @@
 //!
 //! The `ssh-keygen` binary on the brain, the integrity of the
 //! allowed-signers file, the Mac's key policy (presence needed for every
-//! signature), and the bench's clock for expiry. It checks the
+//! signature), and the S.A.W.'s clock for expiry. It checks the
 //! security-key *format* and the presence flag; whether the key is held
 //! in hardware is a property of how it was made, and is not checked. It does not stop root on
 //! the brain: that is what the physical wiring of the solar taps (RX and

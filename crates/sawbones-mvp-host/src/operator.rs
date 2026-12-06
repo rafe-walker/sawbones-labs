@@ -28,11 +28,11 @@
 //! was seen to change. A match is a plausibility check and nothing more: it
 //! backs no class, pair or tier and makes no placement fact. The band must
 //! have two sides and must stay clear of zero and the source's noise floor,
-//! so an open circuit or a probe lying on the bench cannot satisfy it.
+//! so an open circuit or a probe lying on the S.A.W. cannot satisfy it.
 //!
 //! The host builds the instruction text from the vocabulary and the node
 //! name; the agent cannot add to what the host wrote, though it carries the
-//! text to the person in chat (the S.A.W. MVP has no display at the bench).
+//! text to the person in chat (the S.A.W. MVP has no display at the S.A.W.).
 //!
 //! ## Hand-held sources
 //!
@@ -70,7 +70,7 @@ use crate::wait::{self, Freshness};
 
 /// The longest `timeout_s`.
 pub const MAX_TIMEOUT_S: u64 = 600;
-/// Requests waiting at once, bench-wide.
+/// Requests waiting at once, unit-wide.
 pub const MAX_LIVE: usize = 16;
 /// Jobs kept, finished ones included. The oldest finished job is dropped to
 /// make room.
@@ -267,7 +267,7 @@ pub enum Stimulus {
     Unknown,
 }
 
-/// What the bench says about a node: the owner's signed statement and the
+/// What the S.A.W. says about a node: the owner's signed statement and the
 /// meter's state now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeInfo {
@@ -303,7 +303,7 @@ pub fn node_info(host: &Host, name: &str) -> Option<NodeInfo> {
     })
 }
 
-/// Checks a well-formed request against the bench's statement about its
+/// Checks a well-formed request against the S.A.W.'s statement about its
 /// node.
 ///
 /// # Errors
@@ -509,7 +509,7 @@ impl Job {
     }
 }
 
-/// A job that just ended, for the bench log.
+/// A job that just ended, for the unit log.
 #[derive(Debug, Clone)]
 pub struct Finished {
     /// `job-N`.
@@ -522,7 +522,7 @@ pub struct Finished {
     pub note: String,
 }
 
-/// The operator jobs of the bench, in memory.
+/// The operator jobs of the S.A.W., in memory.
 #[derive(Debug, Default)]
 pub struct OperatorJobs {
     jobs: Vec<Job>,
@@ -623,7 +623,7 @@ impl OperatorJobs {
 
     /// Looks at every waiting job's source on the host and judges the
     /// readings that arrived since the last look. Called after each host
-    /// tick. Returns the jobs that ended, for the bench log.
+    /// tick. Returns the jobs that ended, for the unit log.
     pub fn observe(&mut self, host: &Host) -> Vec<Finished> {
         let now_ns = host.now().as_unix_nanos();
         let mut done = Vec::new();

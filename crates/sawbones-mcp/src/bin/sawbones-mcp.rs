@@ -1,4 +1,4 @@
-//! `sawbones-mcp`: the MCP surface v0 on stdio, serving the simulated bench.
+//! `sawbones-mcp`: the MCP surface v0 on stdio, serving the simulated unit.
 //! Takes no arguments and reads no file. Nothing is written but MCP
 //! messages on stdout; errors go to stderr.
 

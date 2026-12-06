@@ -5,7 +5,7 @@
 //! rewrite what is there.
 //!
 //! The log holds the bytes sent and the replies, which may describe the
-//! owner's equipment. It stays on the bench and never goes into the
+//! owner's equipment. It stays on the S.A.W. and never goes into the
 //! repository.
 //!
 //! It is also read once, when it is opened: every `sending`, `sent` and
@@ -39,7 +39,7 @@ pub enum AuditEvent {
     /// Every check passed: the intent to send, written before the nonce is
     /// spent and the port opened. Followed by `sent`, `send_failed`, or a
     /// `refused` record if the nonce could not be spent. A `sending` record
-    /// with nothing after it means the bench stopped in between: if the
+    /// with nothing after it means the S.A.W. stopped in between: if the
     /// nonce store does not list the nonce, nothing was sent.
     Sending,
     /// The bytes were written and the reply window has closed.

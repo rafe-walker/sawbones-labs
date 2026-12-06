@@ -43,7 +43,7 @@ pub fn host_for(kind: ModuleKind) -> HostHarness {
     HostHarness::new(MODULE, key_of(&DEVICE_SEED), kind.capabilities(), HOST_RNG)
 }
 
-/// A clean bench with the session open and trusted.
+/// A clean unit with the session open and trusted.
 pub fn open(kind: ModuleKind) -> Bench {
     let mut b = Bench {
         host: host_for(kind),
@@ -62,7 +62,7 @@ pub fn scenario(name: &str) -> Scenario {
         .unwrap_or_else(|| panic!("no scenario {name}"))
 }
 
-/// A bench for `kind` with `scenario` on the line. The session is opened
+/// A unit for `kind` with `scenario` on the line. The session is opened
 /// before the scenario starts, unless `open_first` is false.
 pub fn with(kind: ModuleKind, scenario: Scenario, open_first: bool) -> Bench {
     let mut b = Bench {
@@ -77,7 +77,7 @@ pub fn with(kind: ModuleKind, scenario: Scenario, open_first: bool) -> Bench {
     b
 }
 
-/// A bench with the named scenario, opened, and advanced to the first tick
+/// A unit with the named scenario, opened, and advanced to the first tick
 /// the scenario is active.
 pub fn armed(name: &str) -> Bench {
     armed_scenario(scenario(name))

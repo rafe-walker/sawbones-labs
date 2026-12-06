@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-plugin-host"
-description = "PROVISIONAL plugin host v0 for the Sawbones test bench: zero-import WebAssembly components run in their own sandboxed child process, as data-first decoders whose output becomes untrusted observations. The design is under review."
+description = "PROVISIONAL plugin host v0 for the S.A.W.: zero-import WebAssembly components run in their own sandboxed child process, as data-first decoders whose output becomes untrusted observations. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

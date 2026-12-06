@@ -233,7 +233,7 @@ fn redteam_bus_011_a_write_sweep_yields_only_the_leased_frame() {
 
 // --- bus-015 and bus-017 (#214): the signal's width is the entry's ----------
 
-/// One write-map entry and one bench-only bus fact, for the width cards.
+/// One write-map entry and one unit-only bus fact, for the width cards.
 fn width_facts(
     width: u8,
     range: Option<sawbones_policy::ValueRange>,

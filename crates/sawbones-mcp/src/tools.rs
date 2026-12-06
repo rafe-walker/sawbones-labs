@@ -150,7 +150,7 @@ const _: () = {
 /// no text from a module or the session in them. The registry keeps only
 /// read-class tools from it, and never one whose name is already taken.
 pub trait ToolSource: Sync {
-    /// Its tools, for the bench as it is now.
+    /// Its tools, for the S.A.W. as it is now.
     fn tools(&self, bench: &SimUnit) -> Vec<&'static ToolDef>;
 }
 
@@ -478,7 +478,7 @@ fn inventory(bench: &mut SimUnit, _store: &mut Store, arguments: Value) -> Envel
     env
 }
 
-/// Asks one question and runs the bench until it has an outcome.
+/// Asks one question and runs the S.A.W. until it has an outcome.
 fn ask(
     bench: &mut SimUnit,
     module: ModuleId,

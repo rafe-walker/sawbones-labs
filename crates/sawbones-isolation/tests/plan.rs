@@ -1,4 +1,4 @@
-//! The plan builder (#111): the map comes from the bench config and the
+//! The plan builder (#111): the map comes from the unit config and the
 //! modules' declarations, a declaration is a claim, and what is unknown
 //! refuses.
 

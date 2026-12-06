@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-module-protocol"
-description = "PROVISIONAL wire protocol between the Sawbones bench supervisor and its hardware modules: framed, versioned and checksummed typed messages, total decoding, sessions and sequence numbers, and module identity by a signed challenge. no_std, no allocation. The design is under review."
+description = "PROVISIONAL wire protocol between the Sawbones unit supervisor and its hardware modules: framed, versioned and checksummed typed messages, total decoding, sessions and sequence numbers, and module identity by a signed challenge. no_std, no allocation. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

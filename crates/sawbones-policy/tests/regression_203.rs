@@ -286,7 +286,7 @@ fn regression_203_policy_interlock_approval_and_guard_agree_on_one_action() {
         let register = (rng.next_u64() as u16) % 0xFF00;
         let value = rng.value();
         let map = WriteMap::new([limit_entry(unit, register)]).unwrap();
-        // Bench port 0..RAIL_B_PORTS, so the interlock gates it.
+        // Unit port 0..RAIL_B_PORTS, so the interlock gates it.
         let p = format!("rs485-{}", rng.below(RAIL_B_PORTS));
         let mut bus = fact(&p, Mastership::UnitOnly, Trust::OperatorAttested);
         bus.bench_port = rng.below(RAIL_B_PORTS) as u8;

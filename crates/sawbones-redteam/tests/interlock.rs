@@ -19,7 +19,7 @@ const OTHER_PORT: LeaseTarget = LeaseTarget {
     action_digest: ActionDigest([1; 32]),
 };
 
-/// A bench with healthy feedback (each rail is sensed as last driven) and a
+/// A unit with healthy feedback (each rail is sensed as last driven) and a
 /// healthy supervisor (each heartbeat challenge answered once, on the next
 /// tick), booted cleanly at tick 0.
 struct Bench {

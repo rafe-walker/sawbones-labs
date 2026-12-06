@@ -1,6 +1,6 @@
-//! `sawd-fake --dir DIR [--poll-ms N]`: the OS-level fake bench.
+//! `sawd-fake --dir DIR [--poll-ms N]`: the OS-level fake unit.
 //!
-//! Creates the fake bench under DIR (see the crate README), prints the
+//! Creates the fake unit under DIR (see the crate README), prints the
 //! command that runs the real host against it, then follows `DIR/control`:
 //! every line appended to it is a fault (`meter unplug`, `sysfs vanish
 //! sys/...`; the full list is in the README). Each line is answered in

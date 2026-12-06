@@ -62,7 +62,7 @@ pub struct Config {
     pub writes: WriteMap,
     /// The bus facts.
     pub buses: BusFacts,
-    /// The owner's bench config: fixed wiring, the Mac's power state, and
+    /// The owner's unit config: fixed wiring, the Mac's power state, and
     /// what each enrolled module's terminals are. Every enrolled module
     /// must be in it, and nothing else may be.
     pub bench: UnitConfig,
@@ -158,7 +158,7 @@ pub(crate) fn firmware_label(digest: &ImageDigest) -> ScopeLabel {
     ScopeLabel::parse(&hex).unwrap_or_else(|_| unreachable!("hex is a valid label"))
 }
 
-/// The bench config names exactly the enrolled modules.
+/// The unit config names exactly the enrolled modules.
 fn check_bench(
     bench: &UnitConfig,
     enrollments: &BTreeMap<ModuleId, Enrollment>,
@@ -335,7 +335,7 @@ impl Supervisor {
 
     /// Records what a module claims about its terminals. It is a claim: at
     /// arm time it counts only while the module is available, and only as
-    /// far as the bench config backs it (see
+    /// far as the unit config backs it (see
     /// [`sawbones_isolation::build_plan`]). A changed declaration drops the
     /// armed plan. The manifest pages that will carry the claim are not
     /// here yet, so the caller that reads them calls this.
@@ -358,8 +358,8 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Replaces the bench config (the owner moved the charger, rewired the
-    /// bench). The armed plan is dropped: arm again to check the new one.
+    /// Replaces the unit config (the owner moved the charger, rewired the
+    /// unit). The armed plan is dropped: arm again to check the new one.
     ///
     /// # Errors
     ///

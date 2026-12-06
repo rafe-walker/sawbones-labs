@@ -19,7 +19,7 @@
 //! ## What a host adds
 //!
 //! The `mws` section is the same for every host. A host's own facts (the
-//! S.A.W. bench puts its lane, latch and proofs in a `saw` section) go in
+//! S.A.W. puts its lane, latch and proofs in a `saw` section) go in
 //! [`ReceiptInput::ext`], written as a sibling top-level key.
 //!
 //! ## Undo and handles

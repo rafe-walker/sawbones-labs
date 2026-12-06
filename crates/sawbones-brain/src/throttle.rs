@@ -15,7 +15,7 @@
 //!   [`ThrottleBit::UnderVoltageHasOccurred`] (bit 16) as `0` or `1`
 //!   (<https://github.com/torvalds/linux/blob/master/drivers/hwmon/raspberrypi-hwmon.c>).
 //!   Because the poll clears the sticky bits, this is "under-voltage since
-//!   the last poll", which is **to verify** on the bench.
+//!   the last poll", which is **to verify** on the S.A.W.
 //! - **`get_throttled` file under the firmware platform device.** Older
 //!   Raspberry Pi kernels had one (an OSMC forum thread reports it on
 //!   4.19 and reading `0` while `vcgencmd` showed flags:

@@ -18,7 +18,7 @@
 //!
 //! ## Two vocabularies for a step
 //!
-//! `mws.items[].outcome` uses the MWS words. The bench's own, finer word is
+//! `mws.items[].outcome` uses the MWS words. The S.A.W.'s own, finer word is
 //! [`ItemOutcome`]: a step that was sent and settled by the driver is
 //! `sent_unverified` in `saw`, and the MWS word stays `applied` (the bytes
 //! left, as the operation declares); a step that landed and was put back is
@@ -80,7 +80,7 @@ pub enum ProofVerdict {
     SettledByDriver,
 }
 
-/// The bench's own word for one step.
+/// The S.A.W.'s own word for one step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemOutcome {
@@ -116,11 +116,11 @@ impl ItemOutcome {
     }
 }
 
-/// What the bench promises about its own settings and records (9.3).
+/// What the S.A.W. promises about its own settings and records (9.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Guarantee {
-    /// Every step lands, or the bench's configuration equals what it was.
+    /// Every step lands, or the S.A.W.'s configuration equals what it was.
     AllOrNothing,
     /// Steps run in order and stop at the first failure; nothing is undone.
     OrderedStop,
@@ -229,7 +229,7 @@ impl Code {
     }
 }
 
-/// The state of the bench's fault latch as the receipt reports it.
+/// The state of the S.A.W.'s fault latch as the receipt reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LatchState {
@@ -412,7 +412,7 @@ pub struct ReceiptInput {
     pub situation: Situation,
     /// What the call was about.
     pub object: ObjectRef,
-    /// Pointers of the bench's state that changed.
+    /// Pointers of the S.A.W.'s state that changed.
     pub changed: Vec<String>,
     /// Every step, in order.
     pub items: Vec<Item>,
@@ -428,7 +428,7 @@ pub struct ReceiptInput {
     pub journal: Option<Journal>,
     /// The latch as it stands now.
     pub latch: LatchState,
-    /// Whether any step touched an instrument (not only the bench's own
+    /// Whether any step touched an instrument (not only the S.A.W.'s own
     /// records).
     pub touched_instrument: bool,
 }

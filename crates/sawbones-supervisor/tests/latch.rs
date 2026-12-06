@@ -45,7 +45,7 @@ fn listen() -> EffectRequest {
     EffectRequest::BusListen(BusListen { port: bus_port() })
 }
 
-/// A bench with rail A up, the latch clear and the facts recorded.
+/// A unit with rail A up, the latch clear and the facts recorded.
 fn clear_bench(class: HazardClass) -> Bench {
     let mut b = Bench::new(class);
     b.arm();

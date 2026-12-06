@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-regmap"
-description = "PROVISIONAL data-first decoders for the Sawbones test bench: a device is a register map in TOML, run by a small total no_std decoder that gives exact decimal values (no floats). The design is under review."
+description = "PROVISIONAL data-first decoders for the S.A.W.: a device is a register map in TOML, run by a small total no_std decoder that gives exact decimal values (no floats). The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

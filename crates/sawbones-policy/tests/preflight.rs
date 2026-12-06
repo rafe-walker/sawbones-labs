@@ -50,7 +50,7 @@ fn measured_by(module: &str, firmware: &str) -> Method {
     }
 }
 
-/// The signals of the bench, with how each entry was earned.
+/// The signals of the S.A.W., with how each entry was earned.
 fn charge_voltage() -> WriteEntry {
     entry(
         PORT,
@@ -124,7 +124,7 @@ fn key_of(request: &EffectRequest) -> FactKey {
     relied_facts(request).remove(0)
 }
 
-/// A bench with every fact recorded and in scope.
+/// A unit with every fact recorded and in scope.
 struct Bench {
     writes: WriteMap,
     buses: BusFacts,

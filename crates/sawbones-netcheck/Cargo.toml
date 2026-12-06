@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-netcheck"
-description = "PROVISIONAL network, cable and Wi-Fi checks for the bench MVP: typed command lines and pure parsers for ethtool, iperf3 and iw. Not yet run against real hardware."
+description = "PROVISIONAL network, cable and Wi-Fi checks for the S.A.W. MVP: typed command lines and pure parsers for ethtool, iperf3 and iw. Not yet run against real hardware."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

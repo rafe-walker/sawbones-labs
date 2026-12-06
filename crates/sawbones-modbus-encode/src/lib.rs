@@ -13,7 +13,7 @@
 //! the same [`BusWriteAction`]:
 //!
 //! - the **policy engine** resolves a named write through the write map to a
-//!   [`BusWriteAction`] (bench port, unit address, function, register,
+//!   [`BusWriteAction`] (unit port, unit address, function, register,
 //!   register values) and binds a class 3 lease to its [`ActionDigest`];
 //! - the **interlock** binds the rail B lease to the same 32 bytes;
 //! - the **approval** the trust root signs carries the action itself and its
@@ -172,7 +172,7 @@ pub enum ActionError {
     },
 }
 
-/// One write to one unit on one bench port: the exact thing a class 3 lease
+/// One write to one unit on one unit port: the exact thing a class 3 lease
 /// approves.
 ///
 /// The fields are private and checked by [`BusWriteAction::new`], so every
@@ -189,9 +189,9 @@ pub struct BusWriteAction {
 
 impl BusWriteAction {
     /// An action writing `values` from `register` onwards to `unit`, sent
-    /// with `function` on bench port `port`.
+    /// with `function` on unit port `port`.
     ///
-    /// The bench port is the number both the interlock (rail B) and the bus
+    /// The unit port is the number both the interlock (rail B) and the bus
     /// guard use for the same physical port.
     ///
     /// # Errors
@@ -275,7 +275,7 @@ impl BusWriteAction {
         Self::new(port, unit, function, register, values)
     }
 
-    /// The bench port the write goes out on.
+    /// The unit port the write goes out on.
     #[must_use]
     pub const fn port(&self) -> u8 {
         self.port
@@ -316,7 +316,7 @@ impl BusWriteAction {
     ///
     /// | Offset | Length | Field |
     /// | --- | --- | --- |
-    /// | 0 | 1 | Bench port |
+    /// | 0 | 1 | Unit port |
     /// | 1 | 1 | Unit address |
     /// | 2 | 1 | Function code, 0x06 or 0x10 |
     /// | 3 | 2 | First register |

@@ -184,7 +184,7 @@ pub struct InstallCoreRelease {
 /// not [`BusWriteAction::digest`] of its action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GrantLease {
-    /// The one write approved: bench port, unit, function, register and
+    /// The one write approved: unit port, unit, function, register and
     /// values.
     pub action: BusWriteAction,
     /// The digest of `action`, from

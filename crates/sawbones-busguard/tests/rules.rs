@@ -33,7 +33,7 @@ fn bench_rules() -> Vec<Rule> {
 const CELL_OV_LIMIT: u16 = 0x0030;
 const SETTING: u16 = 0x0010;
 
-/// A guard with the bench allow-list loaded at tick 0.
+/// A guard with the S.A.W. allow-list loaded at tick 0.
 fn bench_guard() -> BusGuard {
     let mut guard = BusGuard::new();
     guard.apply(replace(&bench_rules()), 0).unwrap();

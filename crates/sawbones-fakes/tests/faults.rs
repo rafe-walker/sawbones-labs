@@ -1,6 +1,6 @@
 //! Fault injection against the real `sawd --config` binary.
 //!
-//! Every test starts the fake bench (real pseudo-terminals, fake trees),
+//! Every test starts the fake unit (real pseudo-terminals, fake trees),
 //! the real host against it, and speaks MCP over stdio. Each test's comment
 //! states what the host must do. Bounds are stated in `common`: a reply
 //! later than `REPLY_BOUND` is a hang, a state not reached within

@@ -13,7 +13,7 @@
 //!   half-received line has been waiting, so a peer that sends a byte a
 //!   minute cannot hold a connection (and its thread) for ever.
 //! - **pace.** [`Pacer`] spaces the messages of one connection, so a flood of
-//!   small valid requests cannot keep the bench's single thread from
+//!   small valid requests cannot keep the S.A.W.'s single thread from
 //!   everyone else.
 //!
 //! Nothing here looks inside a line.

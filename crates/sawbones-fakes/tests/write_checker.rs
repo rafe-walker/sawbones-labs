@@ -1,16 +1,16 @@
 //! The write checker (#454): the real `sawd` against the simulated
-//! bench, judged by the simulator's effect log.
+//! unit, judged by the simulator's effect log.
 //!
 //! Design section 16 lists the write mistakes seen in other servers and the
 //! rule that prevents each here, and says "a write checker runs against the
-//! simulated bench" in CI. This file is that checker. Its judge is the fake
+//! simulated unit" in CI. This file is that checker. Its judge is the fake
 //! meter's **effect log** (#453): every setting the simulated meter really
 //! changed, in order, with its cause. The log is written by the simulator and
 //! cannot be reached through the meter's link, so the server cannot make it
 //! look better than it is.
 //!
 //! The server has one act tool, `invoke_safe` (#449), which changes the
-//! bench's own records (holds and notes) and never the meter, so the
+//! unit's own records (holds and notes) and never the meter, so the
 //! meter's effect log must stay empty through all of it. The checker holds
 //! the server to:
 //!
@@ -59,7 +59,7 @@ const ACT_TOOL_CASES: &[&str] = &["invoke_safe"];
 
 /// Read tools whose `readOnlyHint` is `false` by design. `describe` returns
 /// an item's own words, so it trips the latch, and design section 5 gives
-/// it the hints F / F / T / F. It changes nothing on the bench, so it is a
+/// it the hints F / F / T / F. It changes nothing on the S.A.W., so it is a
 /// read, not an act, and needs no write cases.
 const READ_TOOLS_NOT_READ_ONLY: &[&str] = &["describe"];
 
@@ -142,7 +142,7 @@ fn valid_arguments(tool: &str, handle: &str) -> Value {
             "any": [{ "source": "meter/primary", "cmp": "gt", "value": "1" }],
             "timeout_s": 1,
         }),
-        // A dry run of one note: plan changes nothing on the bench (design
+        // A dry run of one note: plan changes nothing on the S.A.W. (design
         // 9.2). 30 repeats stay under the 32 live plans a principal may hold.
         "plan" => json!({
             "ops": [{ "op": "note.add", "target": "unit", "args": { "text": "checked" } }],

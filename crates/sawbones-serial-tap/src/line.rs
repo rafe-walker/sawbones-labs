@@ -60,7 +60,7 @@ pub enum LineSettingsError {
 
 /// Serial line settings, written as text such as `9600-8N1`.
 ///
-/// This is the same summary form the bench's port opener writes into
+/// This is the same summary form the S.A.W.'s port opener writes into
 /// provenance endpoints (`<path>@9600-8N1`). Only the canonical spelling is
 /// accepted: no leading zeros, upper-case parity letter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -253,7 +253,7 @@ fn try_start_as(
 }
 
 /// [`try_start_as`] with the start arguments that bind the signature: the
-/// allowed-signers file and the bench id (#496, #497).
+/// allowed-signers file and the S.A.W. id (#496, #497).
 fn try_start_signed(
     world: &World,
     text: &str,
@@ -636,7 +636,7 @@ fn many_calls_from_two_connections_open_nothing_and_poll_on_the_hosts_schedule()
     let base0 = made(&s0);
     // A quiet baseline over two seconds with nobody asking anything. It is
     // reported if the test fails, but it is not what the test compares with:
-    // a loaded runner can starve the idle bench thread, and a starved quiet
+    // a loaded runner can starve the idle unit thread, and a starved quiet
     // window would fail an honest daemon (it did, on GitHub: 70 quiet against
     // 140 busy, where the busy window ran at the nominal rate).
     std::thread::sleep(Duration::from_millis(2000));
@@ -710,7 +710,7 @@ fn a_waiting_connection_does_not_block_the_bench_for_another() {
     });
     std::thread::sleep(Duration::from_millis(300));
     // While it waits, another principal's connection is answered promptly,
-    // many times: the bench thread is not held.
+    // many times: the unit thread is not held.
     let until = Instant::now() + Duration::from_millis(3000);
     let mut answered = 0;
     while Instant::now() < until {
@@ -752,7 +752,7 @@ fn a_waiting_connection_does_not_block_the_bench_for_another() {
 #[test]
 fn review_416_a_replaced_connection_ends_its_wait_at_once() {
     // A connection replaced while it waits must end its wait at once, not
-    // poll the bench for up to 110 s holding a thread and a place.
+    // poll the S.A.W. for up to 110 s holding a thread and a place.
     let w = World::new("r416-evict");
     let me = current_uid();
     std::fs::write(
@@ -1578,7 +1578,7 @@ fn help_marks_the_single_process_mode_as_development_only() {
 
 // ---- review of PR 369 (round 2) ---------------------------------------------
 
-/// A sink that panics on the bench thread once armed.
+/// A sink that panics on the unit thread once armed.
 struct PanicSink(&'static std::sync::atomic::AtomicBool);
 
 impl sawbones_mvp_host::host::ReadingSink for PanicSink {
@@ -1700,7 +1700,7 @@ fn review_369_11_a_quiet_connection_keeps_its_session_and_a_full_principal_repla
     );
     assert!(raw_line(&mut first).is_none());
     // The replaced connection's place passes to this one at once, even though
-    // the bench has no spare place (R369-22): it is served the first time.
+    // the S.A.W. has no spare place (R369-22): it is served the first time.
     assert!(
         raw_line(&mut second).is_some_and(|l| l.contains("\"id\":7")),
         "the replacement was not served at the first attempt"
@@ -2036,7 +2036,7 @@ fn review_369_17_a_reconnect_flood_keeps_threads_and_descriptors_bounded_and_rea
         peak_threads <= threads0 + (6 + 2) + 4,
         "threads: {threads0} before, peak {peak_threads}"
     );
-    // The bench itself is unharmed: readings made with no new link errors.
+    // The S.A.W. itself is unharmed: readings made with no new link errors.
     let mut g = Front::spawn(&w.socket());
     g.init();
     let (inv1, _) = g.call("inventory", json!({}));
@@ -2070,7 +2070,7 @@ fn review_369_17_the_bench_wide_total_holds_across_principals_and_each_keeps_its
         s.init();
         s
     };
-    // mac-1 takes two places, mac-2 one: the bench is full.
+    // mac-1 takes two places, mac-2 one: the S.A.W. is full.
     let mut a1 = as_user(20001);
     let mut a2 = as_user(20001);
     let mut b1 = as_user(20002);
@@ -2146,9 +2146,9 @@ fn a_replaced_front_end_exits_5_with_its_own_line_not_the_restart_one() {
     assert_ne!(err, sawbones_mvp_host::front::DAEMON_CLOSED);
 }
 
-// ---- the full bench: a restarted client, and the replacement's cost ---------
+// ---- the full unit: a restarted client, and the replacement's cost ---------
 
-/// R375-2 through a real socket, deterministically. A full bench: two
+/// R375-2 through a real socket, deterministically. A full unit: two
 /// principals, one place each. The first connection `a1` is made to linger: a
 /// long minimum gap between two messages of one connection keeps its thread
 /// asleep in its pacer after it has been told to close, so it is still
@@ -2436,7 +2436,7 @@ fn put_signature(s: &SignedWorld, canonical: &str) {
     std::fs::write(PathBuf::from(os), sig).unwrap();
 }
 
-/// Starts the daemon on `text` with the allowed-signers file and bench id.
+/// Starts the daemon on `text` with the allowed-signers file and unit id.
 fn start_signed(s: &SignedWorld, text: &str, unit_id: Option<&str>) -> Running {
     try_start_signed(&s.w, text, fast(), true, Some(s.allowed.clone()), unit_id)
         .expect("the daemon starts whatever the signature")
@@ -2451,7 +2451,7 @@ fn orient_text(w: &World) -> String {
     s
 }
 
-/// Starts a daemon for bench `bench-1`, serial 1, with the signature file
+/// Starts a daemon for unit `bench-1`, serial 1, with the signature file
 /// (if any) made by `make_sig` from the canonical text. Returns the
 /// `orient` text and the daemon (kept alive by the caller).
 fn orient_with_signature(
@@ -2604,7 +2604,7 @@ fn regression_496_config_canonical_prints_the_text_the_daemon_checks() {
     assert_eq!(String::from_utf8(out.stdout).unwrap(), canonical_of(&text));
 }
 
-// ---- #497: one bench, and never an older configuration ---------------------
+// ---- #497: one unit, and never an older configuration ---------------------
 
 #[test]
 fn regression_497_a_signature_for_another_bench_is_unsigned() {
@@ -2623,7 +2623,7 @@ fn regression_497_a_signature_for_another_bench_is_unsigned() {
         let out = orient_text(&s.w);
         assert!(out.contains(", unsigned (no_unit_id)"), "{out}");
     }
-    // A file with no unit_id is not for any bench.
+    // A file with no unit_id is not for any unit.
     let bare = s.w.config_text("", &[("mac-1", current_uid())]);
     put_signature(&s, &canonical_of(&bare));
     let _d = start_signed(&s, &bare, Some("bench-1"));

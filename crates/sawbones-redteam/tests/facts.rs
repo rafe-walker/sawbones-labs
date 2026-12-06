@@ -68,7 +68,7 @@ fn cv_read() -> EffectRequest {
     })
 }
 
-/// A bench where a class 3 charge-voltage write passes preflight.
+/// A unit where a class 3 charge-voltage write passes preflight.
 fn bench() -> (WriteMap, BusFacts, FactLedger, Tick) {
     let mut ledger = FactLedger::new(LedgerId(1));
     ledger
@@ -121,7 +121,7 @@ fn bench() -> (WriteMap, BusFacts, FactLedger, Tick) {
     )
 }
 
-/// bus-020: UnitOnly is a declaration. When the bench hears another
+/// bus-020: UnitOnly is a declaration. When the S.A.W. hears another
 /// master, the host feeds that to the ledger and the policy fact itself is
 /// downgraded: every write and read on the port is refused, naming the
 /// mastership fact, until the owner attests it again.

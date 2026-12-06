@@ -1,4 +1,4 @@
-//! Job handles (`job-N`): one allocator for every kind of job the bench
+//! Job handles (`job-N`): one allocator for every kind of job the S.A.W.
 //! starts, so two stores (operator requests, captures) never hand out the
 //! same handle.
 //!

@@ -1,9 +1,9 @@
 //! # sawbones-export: PROVISIONAL
 //!
-//! The export envelope `saw-obs/1`, and the bench-side parts around it. The
+//! The export envelope `saw-obs/1`, and the S.A.W.-side parts around it. The
 //! format is section 5 of `docs/flynnos-alignment.md`; the owner approved
-//! writing readings in it from day one, kept on the bench until FlynnOS
-//! collects them. **Nothing here has run on the real bench yet**, and the
+//! writing readings in it from day one, kept on the S.A.W. until FlynnOS
+//! collects them. **Nothing here has run on the real unit yet**, and the
 //! format is a proposal that may change by a new version byte.
 //!
 //! ## What is here
@@ -26,7 +26,7 @@
 //! ## What is not here
 //!
 //! No network, no sender, no signing, no FlynnOS code, no hardware access.
-//! No wiring into a bench host: that crate decides which readings to offer
+//! No wiring into a unit host: that crate decides which readings to offer
 //! the filter and the outbox. The document puts the node id, sequence and
 //! outbox in the host crate (`sawbones-mvp-host`); they are here so they can be tested alone and
 //! reused by it.
@@ -57,11 +57,11 @@
 //!
 //! ## Unverified
 //!
-//! Whether `fsync` on the bench's SD card or flash really reaches the medium,
+//! Whether `fsync` on the S.A.W.'s SD card or flash really reaches the medium,
 //! and how a power cut leaves the final record on that file system. The
 //! recovery code handles a cut-short record, a zero-filled tail and a
 //! complete but undecodable last record; other shapes are reported as damage,
-//! not repaired. To verify on the bench by pulling power during a write loop.
+//! not repaired. To verify on the S.A.W. by pulling power during a write loop.
 
 #![forbid(unsafe_code)]
 

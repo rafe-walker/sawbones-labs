@@ -42,8 +42,8 @@ use sawbones_xdm1241::{Effect, EffectCause, Function, Rate, Xdm1241};
 /// The longest a test waits for the device thread to do something.
 const WAIT_BOUND: Duration = Duration::from_secs(10);
 
-/// Removes the bench directory when the test ends (declared before the
-/// bench, so it is dropped after it).
+/// Removes the S.A.W. directory when the test ends (declared before the
+/// unit, so it is dropped after it).
 struct TempDir(PathBuf);
 
 impl Drop for TempDir {
