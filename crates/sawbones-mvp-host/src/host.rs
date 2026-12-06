@@ -940,8 +940,25 @@ impl Slot {
         if let Some(d) = &self.driver {
             self.health = merged_health(&self.carried, d.health());
         }
-        self.last_error = outcome.err().map(ErrorKind::of);
+        let kind = outcome.err().map(ErrorKind::of);
+        if let Some(e) = outcome.err() {
+            if kind != self.last_error {
+                log_instrument_error(self.config.id.as_str(), e);
+            }
+        }
+        self.last_error = kind;
     }
+}
+
+/// Puts an instrument's error, once per change of kind, in the daemon's own
+/// log (the journal), for the operator: the agent sees only the kind. Driver
+/// text in it is outside text, so it is bounded and made printable.
+fn log_instrument_error(id: &str, e: &InstrumentError) {
+    eprintln!(
+        "sawd: instrument {}: {}",
+        bounded_line(id),
+        bounded_line(&e.to_string())
+    );
 }
 
 /// Which side of a pair.
@@ -1636,6 +1653,9 @@ impl Host {
                     slot.opens = slot.opens.saturating_add(1);
                 }
                 Err(e) => {
+                    if slot.last_error != Some(ErrorKind::of(&e)) {
+                        log_instrument_error(slot.config.id.as_str(), &e);
+                    }
                     slot.last_error = Some(ErrorKind::of(&e));
                     // A tap that a check refused is not retried: the check
                     // would refuse again, and every try is one more look at
