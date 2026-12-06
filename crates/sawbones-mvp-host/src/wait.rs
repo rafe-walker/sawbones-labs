@@ -731,6 +731,20 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
             bench.safe_lane().jobs().label(&n.source, value, now)
         })
         .collect();
+    let asked: Vec<Option<crate::operator::Asked>> = spec
+        .conds
+        .iter()
+        .zip(&report.conds)
+        .map(|(cond, state)| {
+            let Condition::Numeric(n) = cond;
+            let value = state
+                .sample
+                .as_ref()
+                .and_then(|s| s.latest.as_ref())
+                .map(|l| l.value.as_str());
+            bench.safe_lane().jobs().asked(&n.source, value, now)
+        })
+        .collect();
     let (latch, vocab) = bench.wait_parts();
     let claimed = report
         .conds
@@ -800,7 +814,7 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
         if let Some(label) = &labels[i] {
             env.host(format!("condition {i}: {label}"));
         }
-        typed.push(Sterile::object(vec![
+        let mut fields = vec![
             ("index", Sterile::uint(i as u64)),
             (
                 "source",
@@ -830,7 +844,11 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
             ("state", Sterile::word(freshness.word())),
             ("holds", Sterile::flag(state.holds)),
             ("held_ms", Sterile::uint(state.held_ms)),
-        ]));
+        ];
+        if let Some(a) = &asked[i] {
+            fields.push(("asked", crate::tools::asked_of(vocab, a)));
+        }
+        typed.push(Sterile::object(fields));
     }
     let data = Sterile::object(vec![
         (
@@ -1078,6 +1096,7 @@ pub(crate) fn output_data() -> Value {
                 "state": s_word(&["fresh", "stale", "absent"]),
                 "holds": { "type": "boolean" },
                 "held_ms": s_uint(),
+                "asked": crate::tools::s_asked(),
             }),
             &["index", "source", "cmp", "value", "low", "high", "for_ms", "v", "rounded", "u", "age_ms", "state", "holds", "held_ms"],
         )),

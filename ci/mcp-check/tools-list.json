@@ -542,6 +542,34 @@
                   },
                   "type": "array"
                 },
+                "nodes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "by_hand": {
+                        "type": "boolean"
+                      },
+                      "name": {
+                        "pattern": "^[A-Za-z0-9_./-]{1,128}$",
+                        "type": "string"
+                      },
+                      "source": {
+                        "pattern": "^[A-Za-z0-9_.-]{1,32}/[a-z0-9_]{1,31}$",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "source",
+                      "by_hand"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "notes": {
                   "additionalProperties": false,
                   "properties": {
@@ -1802,6 +1830,40 @@
             "saw": {
               "additionalProperties": false,
               "properties": {
+                "asked": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "node": {
+                        "pattern": "^[A-Za-z0-9_./-]{1,128}$",
+                        "type": "string"
+                      },
+                      "plausible_at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "source": {
+                        "pattern": "^[A-Za-z0-9_.-]{1,32}/[a-z0-9_]{1,31}$",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "verified": {
+                        "const": false,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "node",
+                      "plausible_at",
+                      "verified"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "at": {
                   "format": "date-time",
                   "type": "string"
@@ -4961,6 +5023,29 @@
                           "integer",
                           "null"
                         ]
+                      },
+                      "asked": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "node": {
+                            "pattern": "^[A-Za-z0-9_./-]{1,128}$",
+                            "type": "string"
+                          },
+                          "plausible_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "verified": {
+                            "const": false,
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "node",
+                          "plausible_at",
+                          "verified"
+                        ],
+                        "type": "object"
                       },
                       "cmp": {
                         "enum": [
