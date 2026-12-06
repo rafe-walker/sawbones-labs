@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-approvals"
-description = "PROVISIONAL signed, replay-proof approvals for the Sawbones test bench: Ed25519 over one fixed byte layout, checked per signer role, counter and expiry. no_std, no allocation. The design is under review."
+description = "PROVISIONAL signed, replay-proof approvals for the S.A.W.: Ed25519 over one fixed byte layout, checked per signer role, counter and expiry. no_std, no allocation. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

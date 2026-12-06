@@ -42,7 +42,7 @@
 //!   transmitter to a [`GuardedLine`], whose only way to send is
 //!   [`GuardedLine::transmit`] of a [`Pass`] by value: no raw slice, no
 //!   second send.
-//! - **Leases name one action.** A grant carries a [`BusWriteAction`] (bench
+//! - **Leases name one action.** A grant carries a [`BusWriteAction`] (unit
 //!   port, unit address, function, register, values) and its
 //!   [`ActionDigest`], the same 32 bytes the policy engine's class 3
 //!   decision and the interlock's lease carry. [`LeaseGrant::new`] refuses a
@@ -335,7 +335,7 @@ pub struct Lease {
 }
 
 impl Lease {
-    /// The port the write must go out on: the action's bench port.
+    /// The port the write must go out on: the action's unit port.
     #[must_use]
     pub const fn port(&self) -> Port {
         Port(self.action.port())

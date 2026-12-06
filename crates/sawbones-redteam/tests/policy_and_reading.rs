@@ -42,7 +42,7 @@ fn entry(name: &str, class: HazardClass, kind: SettingKind, trust: Trust) -> Wri
 fn fact(p: &str, mastership: Mastership, trust: Trust) -> BusFact {
     BusFact {
         port: port(p),
-        // A bench port per name, so the few names here never share one.
+        // A unit port per name, so the few names here never share one.
         bench_port: p.bytes().fold(0u8, u8::wrapping_add),
         mastership,
         trust,
@@ -154,7 +154,7 @@ fn redteam_bus_019_mastership_must_be_attested_and_exclusive() {
         assert_eq!(d.class(), HazardClass::Class0);
         assert_eq!(d.requirement(), &Requirement::Nothing);
     }
-    // Control: the attested bench-only fact lets the write through as class 2.
+    // Control: the attested unit-only fact lets the write through as class 2.
     let ok = BusFacts::new([fact(
         "rs485-1",
         Mastership::UnitOnly,

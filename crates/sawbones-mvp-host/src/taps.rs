@@ -614,7 +614,7 @@ pub fn create_capture_file_in(dir: &Path, id: &Ident) -> Result<(File, PathBuf),
 }
 
 /// [`prepare_capture_dir`] and then [`create_capture_file_in`]: for callers
-/// that have no port to open in between (the simulated bench, tests).
+/// that have no port to open in between (the simulated unit, tests).
 ///
 /// # Errors
 ///

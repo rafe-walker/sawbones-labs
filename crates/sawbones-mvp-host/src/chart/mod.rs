@@ -1,4 +1,4 @@
-//! Charts the bench draws itself (T.R.I.A.G.E. design, section 7.5).
+//! Charts the S.A.W. draws itself (T.R.I.A.G.E. design, section 7.5).
 //!
 //! A chart is built from numbers the host computed and labels from a closed
 //! glyph set ([`font`]), rasterised into an indexed picture and written as a

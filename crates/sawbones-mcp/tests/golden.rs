@@ -1,4 +1,4 @@
-//! The tool definitions (for the standard simulated bench) and the
+//! The tool definitions (for the standard simulated unit) and the
 //! capabilities are pinned (#103, #204; cards inj-014, inj-016, inj-018,
 //! inj-029). Any change is a visible diff in
 //! `tests/golden/`. Rewrite the files with `SAWBONES_BLESS=1 cargo test -p
@@ -25,7 +25,7 @@ fn check(file: &str, got: &Value) {
 
 #[test]
 fn the_tool_list_is_pinned() {
-    // The standard simulated bench, all three modules available.
+    // The standard simulated unit, all three modules available.
     let list = sawbones_mcp::list(&SimUnit::standard().unwrap());
     check("tools_list.json", &list);
     let mut names: Vec<&str> = list["tools"]

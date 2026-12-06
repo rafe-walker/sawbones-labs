@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-mvp-host"
-description = "PROVISIONAL bench MVP host: owns the read-only instruments, polls them, cross-checks configured pairs, stamps trust tiers and serves the results over MCP (sawd) on the sawbones-mcp server loop. Read class only; no switching, no serial sending."
+description = "PROVISIONAL S.A.W. MVP host: owns the read-only instruments, polls them, cross-checks configured pairs, stamps trust tiers and serves the results over MCP (sawd) on the sawbones-mcp server loop. Read class only; no switching, no serial sending."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

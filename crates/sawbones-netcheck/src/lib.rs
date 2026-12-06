@@ -1,6 +1,6 @@
 //! # sawbones-netcheck: PROVISIONAL
 //!
-//! Network, cable and Wi-Fi checks for the bench MVP
+//! Network, cable and Wi-Fi checks for the S.A.W. MVP
 //! (`docs/saw-mvp-capabilities.md`, sections 4 and 8). Each check wraps an
 //! existing Linux tool: a fixed, typed command line plus a pure parser over the
 //! output the tool printed.

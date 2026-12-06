@@ -114,7 +114,7 @@ impl fmt::Display for RequestDigest {
     }
 }
 
-/// The bench's node id: 16 random bytes made on first start, never taken
+/// The S.A.W.'s node id: 16 random bytes made on first start, never taken
 /// from a hardware serial number (`docs/flynnos-alignment.md` 4h).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(pub [u8; 16]);
@@ -137,7 +137,7 @@ impl fmt::Debug for NodeId {
     }
 }
 
-/// A one-time number. The bench refuses a second send under the same one.
+/// A one-time number. The S.A.W. refuses a second send under the same one.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Nonce([u8; 32]);
 
@@ -184,7 +184,7 @@ impl fmt::Debug for Nonce {
 }
 
 /// A configured port's name: 1 to 64 bytes of `[A-Za-z0-9_./-]`. Never a
-/// path: the path is in the bench's config.
+/// path: the path is in the S.A.W.'s config.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PortName(String);
 
@@ -271,9 +271,9 @@ impl fmt::Debug for SendRequest {
 
 impl SendRequest {
     /// Builds a request. The nonce must be fresh ([`Nonce::random`]).
-    /// `device` is the port's configured path, exactly as the bench's
+    /// `device` is the port's configured path, exactly as the S.A.W.'s
     /// config gives it ([`crate::SendPolicy::path`]): the approval binds it,
-    /// and the bench refuses the send if the config names another path.
+    /// and the S.A.W. refuses the send if the config names another path.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         node: NodeId,
@@ -312,7 +312,7 @@ impl SendRequest {
         })
     }
 
-    /// The bench this request is for.
+    /// The S.A.W. this request is for.
     pub fn node(&self) -> NodeId {
         self.node
     }

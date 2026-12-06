@@ -70,7 +70,7 @@ fn header(label: &str) -> CaptureHeader {
 
 /// Splits `bytes` into chunks of at most `max` bytes, each stamped `at`
 /// plus 16 ms per earlier piece (a USB adapter's latency timer, a typical
-/// default; unverified on the bench adapter).
+/// default; unverified on the unit adapter).
 fn chunks_of(bytes: &[u8], at: i64, max: usize, out: &mut Vec<Chunk>) {
     for (i, part) in bytes.chunks(max).enumerate() {
         out.push(Chunk {

@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-modbus-encode"
-description = "PROVISIONAL shared encoder for the Sawbones test bench: one typed Modbus bus-write action, one exact RTU frame and one action digest, used by the policy engine, the approvals and the bus guard alike. no_std, no allocation. The design is under review."
+description = "PROVISIONAL shared encoder for the S.A.W.: one typed Modbus bus-write action, one exact RTU frame and one action digest, used by the policy engine, the approvals and the bus guard alike. no_std, no allocation. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

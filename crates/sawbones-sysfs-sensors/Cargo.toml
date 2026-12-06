@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-sysfs-sensors"
-description = "PROVISIONAL read-only readers for the bench MVP's header sensors (SHT45, DS18B20, DHT22, KXTJ3 accelerometer) through stock kernel drivers under /sys. Not yet run against real hardware."
+description = "PROVISIONAL read-only readers for the S.A.W. MVP's header sensors (SHT45, DS18B20, DHT22, KXTJ3 accelerometer) through stock kernel drivers under /sys. Not yet run against real hardware."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -121,7 +121,7 @@ fn the_simulated_accelerometer_is_served_end_to_end() {
     );
 }
 
-// The tap in the simulated bench.
+// The tap in the simulated unit.
 
 #[test]
 fn the_simulated_tap_serves_only_numbers_and_records_the_line_to_a_private_file() {

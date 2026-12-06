@@ -1,4 +1,4 @@
-//! One vocabulary for every bench MVP reader.
+//! One vocabulary for every S.A.W. MVP reader.
 //!
 //! The host compares readings from different instruments, and
 //! [`crate::corroborate`] converts nothing: two observations of one node

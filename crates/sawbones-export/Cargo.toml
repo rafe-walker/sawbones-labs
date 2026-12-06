@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-export"
-description = "PROVISIONAL export envelope saw-obs/1 (encoder, decoder, keys, digests), the node identity, the gap-free sequence and the append-only outbox of the bench MVP. Not yet run on the real bench."
+description = "PROVISIONAL export envelope saw-obs/1 (encoder, decoder, keys, digests), the node identity, the gap-free sequence and the append-only outbox of the S.A.W. MVP. Not yet run on the real unit."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

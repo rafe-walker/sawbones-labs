@@ -28,11 +28,11 @@
 //! was seen to change. A match is a plausibility check and nothing more: it
 //! backs no class, pair or tier and makes no placement fact. The band must
 //! have two sides and must stay clear of zero and the source's noise floor,
-//! so an open circuit or a probe lying on the bench cannot satisfy it.
+//! so an open circuit or a probe lying on the S.A.W. cannot satisfy it.
 //!
 //! The host builds the instruction text from the vocabulary and the node
 //! name; the agent cannot add to what the host wrote, though it carries the
-//! text to the person in chat (the S.A.W. MVP has no display at the bench).
+//! text to the person in chat (the S.A.W. MVP has no display at the S.A.W.).
 //!
 //! ## Hand-held sources
 //!
@@ -62,7 +62,7 @@ use sawbones_mcp::sterile::is_design_decimal;
 use sawbones_reading::UtcNanos;
 
 use crate::config::Placement;
-use crate::host::Host;
+use crate::host::{Host, Slot};
 use crate::jobs::JobIds;
 use crate::journal::Principal;
 use crate::store::decimal::{cmp_dec, parse as parse_dec};
@@ -70,7 +70,7 @@ use crate::wait::{self, Freshness};
 
 /// The longest `timeout_s`.
 pub const MAX_TIMEOUT_S: u64 = 600;
-/// Requests waiting at once, bench-wide.
+/// Requests waiting at once, unit-wide.
 pub const MAX_LIVE: usize = 16;
 /// Jobs kept, finished ones included. The oldest finished job is dropped to
 /// make room.
@@ -267,7 +267,7 @@ pub enum Stimulus {
     Unknown,
 }
 
-/// What the bench says about a node: the owner's signed statement and the
+/// What the S.A.W. says about a node: the owner's signed statement and the
 /// meter's state now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeInfo {
@@ -279,6 +279,26 @@ pub struct NodeInfo {
     pub hand_held: bool,
     /// Whether the meter could be applying a stimulus.
     pub stimulus: Stimulus,
+    /// When the meter was last seen on a current function, if within
+    /// [`JACK_NOTE_S`] seconds: the lead may still be in a current jack,
+    /// which the host cannot see (design 9.8).
+    pub current_seen_ns: Option<i64>,
+}
+
+/// How long after a current function the host keeps telling the person to
+/// check the lead's jack: 24 hours.
+pub const JACK_NOTE_S: i64 = 24 * 3600;
+
+/// The words that follow an instruction when the meter was on a current
+/// function lately, or an empty string.
+#[must_use]
+pub fn jack_note(node: &NodeInfo, instrument: &str) -> String {
+    node.current_seen_ns.map_or_else(String::new, |ns| {
+        format!(
+            " {instrument} was on a current function until {}: check which jack its lead is in before you probe.",
+            UtcNanos::from_unix_nanos(ns).to_rfc3339()
+        )
+    })
 }
 
 /// The node `name` as the signed configuration and the host describe it.
@@ -295,15 +315,22 @@ pub fn node_info(host: &Host, name: &str) -> Option<NodeInfo> {
         Some(Some(ConfigEffect::AppliesStimulus)) => Stimulus::Applied,
         _ => Stimulus::Unknown,
     };
+    let now_ns = host.now().as_unix_nanos();
+    let current_seen_ns = host
+        .slot(instrument)
+        .and_then(Slot::last_on_current)
+        .map(UtcNanos::as_unix_nanos)
+        .filter(|ns| now_ns.saturating_sub(*ns) <= JACK_NOTE_S.saturating_mul(1_000_000_000));
     Some(NodeInfo {
         source: node.source.as_str().to_owned(),
         noise_floor: node.noise_floor.text().to_owned(),
         hand_held: node.placement == Placement::ByHand,
         stimulus,
+        current_seen_ns,
     })
 }
 
-/// Checks a well-formed request against the bench's statement about its
+/// Checks a well-formed request against the S.A.W.'s statement about its
 /// node.
 ///
 /// # Errors
@@ -509,7 +536,7 @@ impl Job {
     }
 }
 
-/// A job that just ended, for the bench log.
+/// A job that just ended, for the unit log.
 #[derive(Debug, Clone)]
 pub struct Finished {
     /// `job-N`.
@@ -522,7 +549,7 @@ pub struct Finished {
     pub note: String,
 }
 
-/// The operator jobs of the bench, in memory.
+/// The operator jobs of the S.A.W., in memory.
 #[derive(Debug, Default)]
 pub struct OperatorJobs {
     jobs: Vec<Job>,
@@ -623,7 +650,7 @@ impl OperatorJobs {
 
     /// Looks at every waiting job's source on the host and judges the
     /// readings that arrived since the last look. Called after each host
-    /// tick. Returns the jobs that ended, for the bench log.
+    /// tick. Returns the jobs that ended, for the unit log.
     pub fn observe(&mut self, host: &Host) -> Vec<Finished> {
         let now_ns = host.now().as_unix_nanos();
         let mut done = Vec::new();
@@ -891,6 +918,7 @@ mod tests {
             noise_floor: floor.into(),
             hand_held: true,
             stimulus,
+            current_seen_ns: None,
         }
     }
 

@@ -894,7 +894,9 @@ fn run_step(
                     ops.at,
                 )
                 .ok_or("store_full")?;
-            let (id, text) = (job.id.clone(), job.text());
+            let instrument = job.source.split('/').next().unwrap_or("");
+            let text = format!("{}{}", job.text(), operator::jack_note(&node, instrument));
+            let id = job.id.clone();
             Ok(Landed {
                 pointer: Some(format!("/jobs/{id}")),
                 undo: Undo::CancelJob(id.clone()),

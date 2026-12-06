@@ -1,4 +1,4 @@
-//! The test rig: a fake bench on real pseudo-terminals and fake trees, the
+//! The test rig: a fake unit on real pseudo-terminals and fake trees, the
 //! real `sawd --config` binary against it, and an MCP client over
 //! stdio that never waits without a bound.
 
@@ -118,7 +118,7 @@ impl Rig {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let daemon = via_daemon();
         // The daemon refuses a directory that others can write, /tmp
-        // included, so its bench lives under the target directory.
+        // included, so its unit lives under the target directory.
         let root = if daemon {
             let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
             if base.starts_with("/tmp")

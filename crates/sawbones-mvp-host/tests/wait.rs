@@ -1,7 +1,7 @@
-//! `wait_for` on the simulated bench (T.R.I.A.G.E. design, section 11). Sim
+//! `wait_for` on the simulated unit (T.R.I.A.G.E. design, section 11). Sim
 //! mode moves the clock one poll period per check and never sleeps, so every
 //! wait here takes no real time and its deadline is in simulated time. The
-//! simulated bench polls every 1000 ms.
+//! simulated unit polls every 1000 ms.
 
 use serde_json::{json, Value};
 

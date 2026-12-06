@@ -28,7 +28,7 @@ pub const HWMON_NAME: &str = "powerz";
 /// in the driver, so a full poll of eight channels takes tens of
 /// milliseconds and the channels are **not** sampled at the same instant.
 /// The figure is a stated bound chosen here, not something measured (to
-/// verify on the bench). Change it with [`Km003c::with_uncertainty_ns`].
+/// verify on the S.A.W.). Change it with [`Km003c::with_uncertainty_ns`].
 pub const DEFAULT_UNCERTAINTY_NS: u64 = 100_000_000;
 
 /// How many `inN` indexes are probed. The driver has six (0 to 5).

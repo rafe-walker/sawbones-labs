@@ -62,8 +62,20 @@ const TOOL: &str = "explain";
 
 /// Handle prefixes whose kinds arrive in phase B or later (design section
 /// 4). Refused with `not_in_this_phase`.
-pub const LATER_PREFIXES: [&str; 9] = [
-    "jr-", "pl-", "ap-", "job-", "sx-", "nt-", "hd-", "im-", "doc-",
+pub const LATER_PREFIXES: [&str; 8] = ["jr-", "pl-", "ap-", "sx-", "nt-", "hd-", "im-", "doc-"];
+
+/// How a job stands: an operator request's words, then a capture's.
+const JOB_STATE_WORDS: [&str; 10] = [
+    "waiting",
+    "completed",
+    "already_plausible",
+    "timed_out",
+    "cancelled",
+    "running",
+    "stop_condition",
+    "stopped",
+    "changed_at_panel",
+    "instrument_lost",
 ];
 
 /// The kind words of the configuration file, for the output schema.
@@ -252,7 +264,7 @@ pub const REFUSALS: [Refusal; 42] = [
     Refusal {
         code: "not_in_this_phase",
         tools: &["explain", "wait_for"],
-        rule: "the ref is a handle kind, or the wait condition is a kind (job, approval, person), that arrives in phase B or later (jr-, pl-, ap-, job-, sx-, nt-, hd-, im-, doc-); this build does not describe them (plan makes pl- ids and the journal makes jr- ids, but explain does not read them yet)",
+        rule: "the ref is a handle kind, or the wait condition is a kind (job, approval, person), that arrives in phase B or later (jr-, pl-, ap-, sx-, nt-, hd-, im-, doc-); this build does not describe them (plan makes pl- ids and the journal makes jr- ids, but explain does not read them yet; job- handles of your own are described)",
         rule_word: "handle_kind_arrives_later",
         passes_when: "nothing in this build makes such a handle or condition yet; pass an rd- handle, a source id, an instrument id or a refusal code to explain, and a numeric condition on an instrument channel to wait_for",
         needs_word: "handle_kind_is_issued",
@@ -540,6 +552,7 @@ impl Touch<'_> {
 /// Runs the tool. Reads the host, the caller's store and the vocabularies,
 /// and touches the latch only through [`Envelope::claim`] and the structured
 /// claim, for lines a device's report shapes.
+#[allow(clippy::too_many_arguments)] // the bench's parts, passed one by one so this module owns no bench type
 pub fn run(
     host: &Host,
     latch: &mut HostLatch,
@@ -547,6 +560,7 @@ pub fn run(
     ledger: &dyn VersionLedger,
     vocab: &Vocab,
     signed: bool,
+    jobs: Jobs<'_>,
     arguments: Value,
 ) -> Envelope {
     let Ok(a) = serde_json::from_value::<Args>(arguments) else {
@@ -579,6 +593,9 @@ pub fn run(
             "that handle kind arrives in phase B or later; this build makes only rd- handles (from read)",
         );
     }
+    if r.starts_with("job-") {
+        return explain_job(ledger, vocab, &jobs, r, format_word);
+    }
     if r.starts_with("rd-") {
         return explain_handle(host, latch, store, ledger, vocab, signed, r, detailed);
     }
@@ -592,6 +609,96 @@ pub fn run(
         return explain_refusal(row, ledger, vocab, format_word);
     }
     unknown_ref()
+}
+
+/// `job-N` as the typed half writes it (`r` passed the strict number check
+/// when the job was found, so the number is the host's).
+fn job_of(r: &str) -> Sterile {
+    crate::jobs::job_number(r).map_or_else(Sterile::null, Sterile::job_handle)
+}
+
+/// The jobs `explain` may describe, and whose they must be.
+pub struct Jobs<'a> {
+    /// The caller; `None` sees no job.
+    pub who: Option<&'a str>,
+    /// `operator.request` jobs.
+    pub operator: &'a crate::operator::OperatorJobs,
+    /// Captures.
+    pub captures: &'a crate::capture::CaptureLane,
+}
+
+/// A job of the caller's own (`job-N`): what it is and how it stands, in the
+/// host's words. Another principal's job, or none, is `unknown_ref`, the same
+/// answer as for any stranger.
+fn explain_job(
+    ledger: &dyn VersionLedger,
+    vocab: &Vocab,
+    jobs: &Jobs<'_>,
+    r: &str,
+    format_word: &'static str,
+) -> Envelope {
+    let Some(me) = jobs.who else {
+        return unknown_ref();
+    };
+    let mut env = Envelope::default();
+    let (kind, state, rd, digest);
+    if let Some(j) = jobs.operator.get(r).filter(|j| j.principal.as_str() == me) {
+        kind = "operator_request";
+        state = j.state.word();
+        rd = jobs.operator.rd_of(r, me);
+        env.host(format!(
+            "explain {r}: your operator.request ({}) of node {}, source {}, band {} to {}; it is {state}",
+            j.instruction.word(),
+            crate::tools::id_text(vocab, &j.node),
+            j.source,
+            j.low,
+            j.high,
+        ));
+        env.host(
+            "a plausibility check only: the person was asked to place a probe, and a reading moved into the band; it shows no placement and backs no class, pair or tier"
+                .to_owned(),
+        );
+        digest = stable_digest(&json!({ "job": r, "state": state, "rd": rd }));
+    } else if let Some(j) = jobs.captures.jobs().get(r).filter(|j| j.owner == me) {
+        kind = "capture";
+        state = match &j.state {
+            crate::capture::State::Running => "running",
+            crate::capture::State::Ended { how, .. } => how.word(),
+        };
+        rd = jobs.captures.rd_of(r, me);
+        env.host(format!(
+            "explain {r}: your capture on instrument {}; it is {state}",
+            crate::tools::id_text(vocab, &j.spec.target),
+        ));
+        digest = stable_digest(&json!({ "job": r, "state": state, "rd": rd }));
+    } else {
+        return unknown_ref();
+    }
+    if let Some(rd) = &rd {
+        env.host(format!("its readings are kept as {rd}"));
+    }
+    let (token, version) = fixed_version(ledger, vocab, "explain", &digest, true);
+    env.host(version_line(&token, "explain", true));
+    env.structured_host(obj(vec![
+        ("version", version),
+        ("ref", obj(vec![("kind", w("job")), ("id", job_of(r))])),
+        ("response_format", w(format_word)),
+        (
+            "job",
+            obj(vec![
+                ("handle", job_of(r)),
+                ("kind", w(kind)),
+                ("state", w(state)),
+                (
+                    "rd",
+                    rd.as_deref()
+                        .and_then(Handle::parse)
+                        .map_or_else(Sterile::null, handle_of),
+                ),
+            ]),
+        ),
+    ]));
+    env
 }
 
 fn instrument<'a>(host: &'a Host, id: &str) -> Option<&'a InstrumentConfig> {
@@ -1156,12 +1263,21 @@ pub fn output() -> Value {
     output_schema(json!({
         "ref": s_object(
             json!({
-                "kind": s_word(&["handle", "source", "instrument", "refusal"]),
+                "kind": s_word(&["handle", "source", "instrument", "refusal", "job"]),
                 "id": s_id_or_null(),
             }),
             &["kind", "id"],
         ),
         "response_format": s_word(&["concise", "detailed"]),
+        "job": s_object(
+            json!({
+                "handle": { "type": "string", "pattern": "^job-[1-9][0-9]{0,17}$" },
+                "kind": s_word(&["operator_request", "capture"]),
+                "state": s_word(&JOB_STATE_WORDS),
+                "rd": json!({ "type": ["string", "null"], "pattern": "^rd-[1-9][0-9]{0,8}$" }),
+            }),
+            &["handle", "kind", "state", "rd"],
+        ),
         "instrument": s_object(
             json!({
                 "id": s_id_or_null(),

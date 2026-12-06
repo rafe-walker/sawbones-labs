@@ -1636,6 +1636,50 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// #551: `explain` describes a `job-N` to its asker only, with the `rd-N`
+    /// of its reading; anyone else gets the answer a stranger gets.
+    #[test]
+    fn regression_551_explain_describes_a_job_to_its_owner_only() {
+        let dir = scratch("explain-job");
+        let (mut bench, world) = unit_in(&dir, quick());
+        for _ in 0..6 {
+            tick(&mut bench, &world);
+        }
+        let info = bench
+            .host()
+            .reading_store()
+            .expect("store")
+            .series()
+            .into_iter()
+            .find(|i| i.latest.is_some())
+            .expect("a series with readings");
+        let source = info.key.source.as_str().to_owned();
+        let at = info
+            .latest
+            .as_ref()
+            .expect("latest")
+            .received_at
+            .as_unix_nanos();
+        let rd = bench
+            .finish_request_for_test("p1", &source, at)
+            .expect("an rd for the asker");
+        let ask = json!({ "ref_id": "job-9" });
+        let (text, err, data) = call(&mut bench, "p1", "explain", ask.clone());
+        assert!(!err, "{text}");
+        assert!(
+            text.contains("operator.request") && text.contains(&rd),
+            "{text}"
+        );
+        assert_eq!(data["saw"]["job"]["kind"], "operator_request", "{data}");
+        assert_eq!(data["saw"]["job"]["rd"], rd.as_str(), "{data}");
+        let (theirs, err_a, data_a) = call(&mut bench, "p2", "explain", ask);
+        let (never, err_b, _) = call(&mut bench, "p2", "explain", json!({ "ref_id": "job-4" }));
+        assert!(err_a && err_b, "{theirs}");
+        assert_eq!(data_a["saw"]["error"]["code"], "unknown_ref", "{data_a}");
+        assert_eq!(theirs, never, "another principal's job is told apart");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// #451: an `rd-N` minted for a finished capture's readings belongs to
     /// the capture's principal, charts like a read's handle and is still
     /// served after a restart; another principal never sees it.

@@ -95,7 +95,7 @@ pub enum SetupError {
     /// The allowed-signers file could not be read.
     #[error("the allowed-signers file could not be read")]
     AllowedSignersUnreadable,
-    /// The bench process could change the allowed-signers file: it, or a
+    /// The unit process could change the allowed-signers file: it, or a
     /// directory between it and `/`, is owned by the process's user, or is
     /// writable by a group the process is in, or by everyone.
     #[error("the bench process could change the allowed-signers file")]
@@ -103,13 +103,13 @@ pub enum SetupError {
     /// The allowed-signers path is a symbolic link.
     #[error("the allowed-signers path is a symbolic link")]
     AllowedSignersLink,
-    /// One of the bench process's user ids (real, effective, saved or
+    /// One of the unit process's user ids (real, effective, saved or
     /// filesystem) is 0: it is root or can become root again, and root can
-    /// always rewrite the allowed-signers file. The bench runs as its own
+    /// always rewrite the allowed-signers file. The S.A.W. runs as its own
     /// non-root user.
     #[error("the bench process must not run as root or be able to become root")]
     UnitIsRoot,
-    /// The bench process holds a capability (in its inheritable,
+    /// The unit process holds a capability (in its inheritable,
     /// permitted, effective or ambient set). Any capability is refused.
     #[error("the bench process must hold no capabilities")]
     UnitHasCapabilities,
@@ -250,7 +250,7 @@ fn has_access_acl(path: &Path) -> Result<bool, SetupError> {
     }
 }
 
-/// Off Linux the bench never runs (every port open fails); no ACL check.
+/// Off Linux the S.A.W. never runs (every port open fails); no ACL check.
 #[cfg(not(target_os = "linux"))]
 fn has_access_acl(_path: &Path) -> Result<bool, SetupError> {
     Ok(false)
@@ -421,7 +421,7 @@ pub(crate) fn protected_signers_path(path: &Path, p: &ProcessFacts) -> Result<Pa
     Ok(file)
 }
 
-/// Whether [`SshKeygenVerifier`]'s setup checks that the bench cannot
+/// Whether [`SshKeygenVerifier`]'s setup checks that the S.A.W. cannot
 /// change the allowed-signers file, and for which process.
 enum Protection {
     Required(ProcessFacts),
@@ -437,7 +437,7 @@ impl SshKeygenVerifier {
     ///   `/usr/bin/ssh-keygen`).
     /// - `allowed_signers`: OpenSSH's allowed-signers file, an absolute
     ///   path. Every line must limit its key to
-    ///   `namespaces="sawbones-serial-send"`. The bench process must not be
+    ///   `namespaces="sawbones-serial-send"`. The unit process must not be
     ///   able to change it: no user id of the process (real, effective,
     ///   saved, filesystem) is 0, it holds no capability, the file is a
     ///   regular file (not a link), and neither it nor any directory up to
@@ -463,7 +463,7 @@ impl SshKeygenVerifier {
         )
     }
 
-    /// [`SshKeygenVerifier::new`] without the one check that the bench
+    /// [`SshKeygenVerifier::new`] without the one check that the S.A.W.
     /// cannot change the allowed-signers file: tests cannot make
     /// root-owned files. Every other check still runs. Test builds only.
     #[cfg(test)]
@@ -891,7 +891,7 @@ mod protection_tests {
     );
 
     /// R3-1: the allowed-signers file decides whose signature counts, so
-    /// the bench process must not be able to change it, or any directory
+    /// the unit process must not be able to change it, or any directory
     /// above it, and must not be root.
     #[test]
     fn regression_326_allowed_signers_must_not_be_writable_by_the_bench() {

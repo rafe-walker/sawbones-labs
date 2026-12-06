@@ -2585,7 +2585,7 @@ fn more_text(more: usize) -> String {
 /// An id the text half may print: a member of the names vocabulary (the
 /// operator's ids and the compiled subjects), so the text agrees with the
 /// typed half, which is `null` for anything else.
-fn id_text(v: &Vocab, s: &str) -> String {
+pub(crate) fn id_text(v: &Vocab, s: &str) -> String {
     if v.names.contains(s) {
         s.to_owned()
     } else {
@@ -3608,6 +3608,25 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         "serial_ports",
         obj(vec![("total", count(ports)), ("untested", count(untested))]),
     ));
+    // A meter that was on a current function lately: the lead may still sit
+    // in the current jack, which cannot be seen (design 9.8). Host-written,
+    // for the next 24 hours; the typed half stays as it is.
+    let now_ns = host.now().as_unix_nanos();
+    for slot in host.slots() {
+        let Some(at) = slot.last_on_current() else {
+            continue;
+        };
+        if now_ns.saturating_sub(at.as_unix_nanos())
+            > crate::operator::JACK_NOTE_S.saturating_mul(1_000_000_000)
+        {
+            continue;
+        }
+        env.host(format!(
+            "{}: was on a current function until {}; which jack the lead is in cannot be seen",
+            id_text(vocab, slot.config().id.as_str()),
+            at.to_rfc3339()
+        ));
+    }
     // The nodes `operator.request` may name, from the owner's signed
     // configuration: the agent cannot learn them anywhere else (#551). Names
     // and sources passed the configuration's id checks.
@@ -5333,6 +5352,11 @@ fn render(bench: &mut Bench, arguments: Value) -> Envelope {
 /// caller's store and the vocabularies, and reports to the latch only for
 /// the lines a device's report shapes.
 fn explain(bench: &mut Bench, arguments: Value) -> Envelope {
+    let jobs = crate::explain::Jobs {
+        who: bench.principal.as_deref(),
+        operator: bench.safe.jobs(),
+        captures: bench.safe.captures(),
+    };
     crate::explain::run(
         &bench.host,
         &mut bench.latch,
@@ -5340,6 +5364,7 @@ fn explain(bench: &mut Bench, arguments: Value) -> Envelope {
         &*bench.ledger,
         &bench.vocab,
         bench.config_signed.is_signed(),
+        jobs,
         arguments,
     )
 }

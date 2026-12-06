@@ -1,4 +1,4 @@
-//! The simulated bench v0 serves: three simulated modules on a hub, the real
+//! The simulated unit v0 serves: three simulated modules on a hub, the real
 //! interlock state machine behind a link, and the supervisor on top.
 //!
 //! Simulated time advances only while a call is being served (one pass
@@ -49,7 +49,7 @@ impl OsRandom {
     ///
     /// # Panics
     ///
-    /// If the source cannot be read: a bench with no randomness must not
+    /// If the source cannot be read: a unit with no randomness must not
     /// start or go on.
     pub fn fill(&mut self, out: &mut [u8]) {
         self.file
@@ -73,12 +73,12 @@ impl ChallengeSource for OsRandom {
     }
 }
 
-/// One simulated module to put on the bench.
+/// One simulated module to put on the S.A.W.
 #[derive(Debug, Clone)]
 pub struct ModuleSpec {
     /// Its kind.
     pub kind: ModuleKind,
-    /// The owner's label for it, from the bench config. Host-written.
+    /// The owner's label for it, from the unit config. Host-written.
     pub label: ScopeName,
     /// A manifest to serve in place of the kind's own, if any. The
     /// enrollment pins whatever it serves, as an install would.
@@ -231,7 +231,7 @@ impl InterlockLink for SimInterlock {
     }
 }
 
-/// The simulated bench: supervisor, hub and interlock, and the clock.
+/// The simulated unit: supervisor, hub and interlock, and the clock.
 pub struct SimUnit {
     /// The supervisor.
     pub supervisor: Supervisor,
@@ -256,7 +256,7 @@ impl std::fmt::Debug for SimUnit {
 pub const START_TICKS: Tick = 5;
 
 impl SimUnit {
-    /// The default bench: a DC meter (module 1, hub port 0), a comms pod
+    /// The default unit: a DC meter (module 1, hub port 0), a comms pod
     /// (module 2, hub port 1) and an interlock controller (module 3, hub
     /// port 2).
     ///
@@ -271,7 +271,7 @@ impl SimUnit {
         ))
     }
 
-    /// A bench with `specs` on hub ports 0, 1, 2 and so on, as modules 1,
+    /// A unit with `specs` on hub ports 0, 1, 2 and so on, as modules 1,
     /// 2, 3 and so on. Keys come from `keys`, challenges from `challenges`.
     /// Runs [`START_TICKS`] passes so the modules identify.
     ///
@@ -288,7 +288,7 @@ impl SimUnit {
         let mut hub = SimHub::default();
         let mut enrollments = Vec::new();
         let mut labels = BTreeMap::new();
-        // The owner's bench config: the brain, a hub, and each module behind
+        // The owner's unit config: the brain, a hub, and each module behind
         // its own USB isolator, with no terminals wired. The Mac is on its
         // battery.
         let mut bench_config = UnitConfig::new(MacPower::OnBattery)
@@ -371,7 +371,7 @@ impl SimUnit {
         self.now
     }
 
-    /// The owner's label for `module`, if it is on the bench.
+    /// The owner's label for `module`, if it is on the S.A.W.
     #[must_use]
     pub fn label(&self, module: ModuleId) -> Option<&ScopeName> {
         self.labels.get(&module)

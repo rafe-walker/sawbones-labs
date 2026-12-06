@@ -1,4 +1,4 @@
-//! Unit tests of the planner over a synthetic bench view. Every value is
+//! Unit tests of the planner over a synthetic unit view. Every value is
 //! synthetic.
 
 use std::collections::BTreeMap;

@@ -91,7 +91,7 @@ pub enum Fault {
     /// new pseudo-terminal.
     ReplugPowerOn,
     /// `sysfs vanish REL`: the file or directory `REL` (under the fake
-    /// bench directory) is moved away.
+    /// unit directory) is moved away.
     SysfsVanish(String),
     /// `sysfs restore REL`: undoes any other `sysfs` fault on `REL`.
     SysfsRestore(String),

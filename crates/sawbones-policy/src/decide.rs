@@ -43,7 +43,7 @@ impl Floor {
 
 /// The digest of the exact bus action a class 3 lease approves (#203): the
 /// shared encoder's [`sawbones_modbus_encode::ActionDigest`] of the
-/// [`BusWriteAction`] the request resolves to through the write map (bench
+/// [`BusWriteAction`] the request resolves to through the write map (unit
 /// port, unit address, function, register, values).
 ///
 /// The interlock's lease, the trust root's approval and the bus guard's lease
@@ -136,7 +136,7 @@ fn register_words(value: WriteValue) -> (WriteFunction, [u16; 2], usize) {
     }
 }
 
-/// The one bus action a write is: `value` to `register` of `unit` on bench
+/// The one bus action a write is: `value` to `register` of `unit` on unit
 /// port `bench_port`, for a signal as wide as the value. `None` if no frame
 /// can carry it (a two-register value at register 0xFFFF, or a unit outside
 /// 1 to 247).
@@ -242,7 +242,7 @@ pub enum Requirement {
 
 impl Requirement {
     /// The interlock lease a [`Requirement::RailBLease`] asks for: the
-    /// action's bench port and digest. `None` for every other requirement.
+    /// action's unit port and digest. `None` for every other requirement.
     pub fn lease_target(&self) -> Option<sawbones_interlock::LeaseTarget> {
         match self {
             Requirement::RailBLease {
@@ -332,7 +332,7 @@ impl Decision {
 ///   if the entry is energy-relevant, and class 2 because a write transmits.
 /// - **Anything that transmits** (a write or a read) is at least class 2, so
 ///   it needs rail A, and needs an actionable mastership fact for its port
-///   saying the bench is the only master. With no fact, a fact below
+///   saying the S.A.W. is the only master. With no fact, a fact below
 ///   operator-attested, or another master active, it is refused.
 /// - **Class 4** is refused. Nothing in the facts can make it otherwise.
 ///
@@ -346,7 +346,7 @@ impl Decision {
 ///   [`RefusalReason::WidthMismatch`], range or no range.
 ///
 /// - **The bus action**: a write is resolved to one [`BusWriteAction`]: the
-///   port's bench port number from its bus fact, the request's unit, the
+///   port's unit port number from its bus fact, the request's unit, the
 ///   entry's register, and the value as register words (see
 ///   [`bus_action`]). If no frame can carry it, it is refused with
 ///   [`RefusalReason::UnencodableWrite`]. A class 3 decision carries that

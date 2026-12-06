@@ -44,7 +44,7 @@ pub const MANIFEST: &str = include_str!("../manifest.json");
 /// The name of the serial link the daemon offers.
 pub const LINK_NAME: &str = "port";
 
-/// The meter's reply the sim mode starts with, as the host's simulated bench
+/// The meter's reply the sim mode starts with, as the host's simulated unit
 /// has it.
 pub const SIM_PRIMARY_REPLY: &[u8] = b"5.0123E+00";
 

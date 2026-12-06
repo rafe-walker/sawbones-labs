@@ -5,7 +5,7 @@
 //! A chunk's time is when the host's read returned, not when its bytes were
 //! on the wire. A USB serial adapter holds received bytes until its buffer
 //! fills or its latency timer runs out (16 ms is a common default for FTDI
-//! chips under Linux; to verify on the bench adapter, through the port's
+//! chips under Linux; to verify on the unit adapter, through the port's
 //! `latency_timer` attribute in sysfs). At 9600 baud a Modbus RTU frame gap
 //! (3.5 characters) is about 3.6 ms, well under that timer. So:
 //!

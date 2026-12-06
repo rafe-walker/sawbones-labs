@@ -1,6 +1,6 @@
 //! # sawbones-sysfs-sensors: PROVISIONAL
 //!
-//! Read-only readers for the sensors on the bench computer's 40-pin header,
+//! Read-only readers for the sensors on the unit computer's 40-pin header,
 //! through the stock Linux drivers that expose them under `/sys`. There is no
 //! I2C or GPIO code here: each reader opens attribute files through
 //! [`sawbones_instrument::sysfs`] and implements

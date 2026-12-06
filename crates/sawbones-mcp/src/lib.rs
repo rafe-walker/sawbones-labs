@@ -3,8 +3,8 @@
 //! **This crate is provisional. The Sawbones design is still under review,
 //! and every type here may change or be replaced without notice.**
 //!
-//! The MCP surface v0 (#103): the agent's way onto the bench, served over
-//! stdio on top of [`sawbones_supervisor`] and the simulated bench
+//! The MCP surface v0 (#103): the agent's way onto the S.A.W., served over
+//! stdio on top of [`sawbones_supervisor`] and the simulated unit
 //! ([`sim::SimUnit`]).
 //!
 //! ## Tools named by hazard class
@@ -65,20 +65,20 @@
 //!
 //! ## Extension points for other hosts
 //!
-//! The bench MVP host (`sawd`, in `sawbones-mvp-host`) serves its own
+//! The S.A.W. MVP host (`sawd`, in `sawbones-mvp-host`) serves its own
 //! instruments through the same server loop: it implements [`Backend`]
 //! (name, instructions, tool list, tool calls), builds its results with
 //! [`Envelope`] over its own [`Latch`], lists its tools with
 //! [`read_tool_entry`] and keeps its records in a [`store::Store`] of its
 //! own record type ([`store::Stored`]). [`SimBackend`] is the v0 backend,
-//! and [`Server::new`] still builds a server on the simulated bench.
+//! and [`Server::new`] still builds a server on the simulated unit.
 //!
 //! ## Not here
 //!
 //! Transport authentication (#211): anyone who can start the process or
-//! reach its stdio can read the bench. The invoke tools. `plugin_status`,
+//! reach its stdio can read the S.A.W. The invoke tools. `plugin_status`,
 //! `plugin_logs`, `compute`, `explain`, `ask_operator` and `wait_for`.
-//! Structured content in the simulated bench's results (the S.A.W. MVP host has it, [`ToolResult`]). A real bench: v0 serves only the simulation.
+//! Structured content in the simulated unit's results (the S.A.W. MVP host has it, [`ToolResult`]). A real unit: v0 serves only the simulation.
 
 #![forbid(unsafe_code)]
 

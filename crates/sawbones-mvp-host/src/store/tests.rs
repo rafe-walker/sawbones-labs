@@ -1817,9 +1817,9 @@ fn a_retry_after_a_failed_sync_shows_nothing_until_the_file_is_recovered() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-// ---- round 5: the bench thread never waits for the disk ----
+// ---- round 5: the unit thread never waits for the disk ----
 
-/// Calls `maintain` (the bench thread's tick) until `cond` holds, a few
+/// Calls `maintain` (the unit thread's tick) until `cond` holds, a few
 /// milliseconds apart, for at most five seconds.
 fn tick_until(s: &mut ReadingStore, mut cond: impl FnMut(&ReadingStore) -> bool) {
     let started = std::time::Instant::now();
@@ -1845,10 +1845,10 @@ fn gated(dir: &Path, cfg: StoreConfig) -> (ReadingStore, Arc<AtomicBool>) {
 
 #[test]
 fn recording_and_ticking_never_wait_for_a_slow_sync() {
-    // The daemon's bench thread owns the instruments and keeps its schedule
+    // The daemon's unit thread owns the instruments and keeps its schedule
     // while calls are answered: a slow disk must not stop it (on GitHub the
     // unprivileged job saw two calls in two seconds with the sync made on the
-    // bench thread). The sync thread is held here, standing in for a disk
+    // unit thread). The sync thread is held here, standing in for a disk
     // that takes seconds; nothing the caller does may wait for it.
     let dir = scratch("r5-slow");
     let a = key("dmm1/main", "volt_dc");

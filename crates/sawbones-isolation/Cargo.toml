@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-isolation"
-description = "PROVISIONAL isolation map for the Sawbones test bench: a typed graph of ground domains and a checker for unintended ground paths. The design is under review."
+description = "PROVISIONAL isolation map for the S.A.W.: a typed graph of ground domains and a checker for unintended ground paths. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

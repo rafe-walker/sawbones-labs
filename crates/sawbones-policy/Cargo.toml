@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-policy"
-description = "PROVISIONAL hazard-class policy engine for the Sawbones test bench: classifies typed effect requests against write-map and bus facts, as a pure function. The design is under review."
+description = "PROVISIONAL hazard-class policy engine for the S.A.W.: classifies typed effect requests against write-map and bus facts, as a pure function. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

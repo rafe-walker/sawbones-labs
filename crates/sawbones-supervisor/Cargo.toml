@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-supervisor"
-description = "PROVISIONAL host-side supervisor skeleton for the Sawbones test bench: module registry with hub-port binding and quarantine, link timeouts from passed-in ticks, the interlock heartbeat, the one write path (preflight, classify, confirm), the taint latch on class 2 and higher after outside text, and the isolation check before arming. No hardware I/O. The design is under review."
+description = "PROVISIONAL host-side supervisor skeleton for the S.A.W.: module registry with hub-port binding and quarantine, link timeouts from passed-in ticks, the interlock heartbeat, the one write path (preflight, classify, confirm), the taint latch on class 2 and higher after outside text, and the isolation check before arming. No hardware I/O. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

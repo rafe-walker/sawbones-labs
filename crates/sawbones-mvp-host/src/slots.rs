@@ -10,14 +10,14 @@
 //! - a connection is never closed for being quiet: a client that says
 //!   nothing for hours keeps its session;
 //! - when a principal that already holds a connection needs another place
-//!   (it is at its own limit, or the bench has no room left for it), its own
+//!   (it is at its own limit, or the S.A.W. has no room left for it), its own
 //!   longest-idle connection is closed with a host-written reason and the new
 //!   one takes the place, so a crashed client cannot lock its owner out.
 //!   Another principal's connection is never closed for it;
 //! - the replaced connection's place passes to its successor at once, even in
-//!   a full bench, so a restarted client is not refused for its own old
+//!   a full unit, so a restarted client is not refused for its own old
 //!   session. Only one such hand-over per principal is outstanding, so the
-//!   bench holds at most one thread more than its total per principal;
+//!   unit holds at most one thread more than its total per principal;
 //! - a principal "holds a place" for the reserve exactly when it has a live
 //!   connection. A replaced connection that is still ending reserves nothing:
 //!   counting it would refuse a principal with no live connection while its
@@ -75,7 +75,7 @@ struct Lingering {
     who: Principal,
     conn: u64,
     /// Its place was handed to the connection that replaced it, so it does
-    /// not count against the bench-wide total (at most one per principal).
+    /// not count against the S.A.W.-wide total (at most one per principal).
     handed_on: bool,
 }
 
@@ -87,7 +87,7 @@ pub struct Slots {
     principals: Vec<Principal>,
     by: BTreeMap<Principal, Vec<Entry>>,
     /// Connections closed to make room whose threads have not ended yet:
-    /// counted against the bench-wide total, except one per principal whose
+    /// counted against the S.A.W.-wide total, except one per principal whose
     /// place was handed to its successor.
     lingering: Vec<Lingering>,
     /// Per principal, the start of the current replacement window and the
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(made, REPLACE_BUDGET);
         assert_eq!(refused, 50 - REPLACE_BUDGET);
         // Replaced connections whose threads have not ended count in the
-        // total: the bench never holds more than its limit.
+        // total: the S.A.W. never holds more than its limit.
         assert_eq!(s.held(), 2 + REPLACE_BUDGET);
         assert!(s.held() <= 8);
         // The window moves on: a few more are allowed again.
@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn regression_374_two_back_to_back_restarts_in_a_full_bench_leave_a_session() {
-        // R375-2. Three places, three principals, one place each: a full bench.
+        // R375-2. Three places, three principals, one place each: a full unit.
         let mut s = Slots::new(vec![p("a"), p("b"), p("c")], 3, 3);
         let (f1, f2, f3) = (flag(), flag(), flag());
         assert!(matches!(admit(&mut s, "a", 1, 0, &f1), Decision::Admit));
@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn regression_374_a_replacement_blocked_only_by_its_own_lingering_connection_is_admitted() {
-        // R369-22. Two principals, two places, one each, a full bench.
+        // R369-22. Two principals, two places, one each, a full unit.
         // a's client is restarted: its new connection is served at once.
         let f_old = flag();
         let mut t = Slots::new(vec![p("a"), p("b")], 2, 1);
@@ -627,7 +627,7 @@ mod tests {
         assert!(matches!(d, Decision::Evict { conn: 1, .. }), "{d:?}");
         assert!(f_old.load(Ordering::SeqCst));
         assert_eq!(t.held_by(&p("a")), 1);
-        // b's place was never touched, and the bench is not over its total
+        // b's place was never touched, and the S.A.W. is not over its total
         // once the old thread has ended.
         assert_eq!(t.held_by(&p("b")), 1);
         t.remove(&p("a"), 1);

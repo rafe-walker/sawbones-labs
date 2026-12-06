@@ -1,8 +1,8 @@
 //! The per-principal bucket budget of `render` (design 7.3, #418) on the
-//! simulated bench: spend to the edge, the refusal and its code, no charge
+//! simulated unit: spend to the edge, the refusal and its code, no charge
 //! and no latch report on a refusal, the refill after the rolling hour (the
 //! simulated clock), and who shares a budget. Every number is counted from
-//! the bench's own answers, and the clock moves only when a call or the test
+//! the S.A.W.'s own answers, and the clock moves only when a call or the test
 //! moves it, so the runs are deterministic.
 
 use serde_json::{json, Value};
@@ -16,7 +16,7 @@ use sawbones_mvp_host::tools::Snapshot;
 use sawbones_mvp_host::Bench;
 use sawbones_reading::UtcNanos;
 
-/// An instrument with one channel in the simulated bench: a one-reading
+/// An instrument with one channel in the simulated unit: a one-reading
 /// histogram of it is one bucketed value.
 const ONE_CHANNEL: &str = "meter";
 

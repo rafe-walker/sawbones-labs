@@ -255,7 +255,7 @@ struct Bench {
 }
 
 impl Bench {
-    /// A bench that has just booted cleanly at tick 0 with the arm switch on,
+    /// A unit that has just booted cleanly at tick 0 with the arm switch on,
     /// so nothing is armed and the switch must be seen off. No reply yet.
     fn booted() -> Self {
         let boot = Inputs {
@@ -271,7 +271,7 @@ impl Bench {
         Self::from(state, last, 0)
     }
 
-    /// A bench at power-on with no restart event fed at all.
+    /// A unit at power-on with no restart event fed at all.
     fn unbooted() -> Self {
         Self::from(State::POWER_ON, State::POWER_ON.outputs(), 0)
     }
@@ -1702,7 +1702,7 @@ fn regression_197_a_panel_clear_needs_the_button_sensed() {
 // answers.
 // ---------------------------------------------------------------------------
 
-/// The bench armed, with the outstanding challenge answered.
+/// The S.A.W. armed, with the outstanding challenge answered.
 fn armed_bench() -> Bench {
     let mut bench = Bench::booted();
     for tick in ARMED {

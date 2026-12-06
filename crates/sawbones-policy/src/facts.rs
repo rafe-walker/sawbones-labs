@@ -212,11 +212,11 @@ pub enum FactError {
         /// The signal.
         signal: SignalId,
     },
-    /// Two mastership facts name the same bench port number, so two names
+    /// Two mastership facts name the same unit port number, so two names
     /// would reach one wire.
     #[error("ports {first} and {second} are both bench port {bench_port}")]
     DuplicateBenchPort {
-        /// The bench port number.
+        /// The unit port number.
         bench_port: u8,
         /// The first port named.
         first: PortId,
@@ -231,7 +231,7 @@ pub enum FactError {
     },
 }
 
-/// Every writable signal the bench knows about, at most one entry per signal
+/// Every writable signal the S.A.W. knows about, at most one entry per signal
 /// per unit per port. A signal with no entry for that unit cannot be
 /// written.
 ///
@@ -308,22 +308,22 @@ impl From<WriteMap> for Vec<WriteEntry> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mastership {
-    /// The bench is the only master. Its requests cannot collide with anyone
+    /// The S.A.W. is the only master. Its requests cannot collide with anyone
     /// else's.
     UnitOnly,
     /// Another master is active on the bus, for example an inverter's own
-    /// monitor polling it. The bench must not transmit.
+    /// monitor polling it. The S.A.W. must not transmit.
     OtherMasterActive,
 }
 
-/// A declared fact about one bus port: which bench port it is wired to and
+/// A declared fact about one bus port: which unit port it is wired to and
 /// who masters it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BusFact {
     /// The port.
     pub port: PortId,
-    /// The bench port number this port is wired to: the number the
+    /// The unit port number this port is wired to: the number the
     /// interlock's rail B and the bus guard use for it, and the port of every
     /// bus action on it (#203).
     pub bench_port: u8,
@@ -335,7 +335,7 @@ pub struct BusFact {
 }
 
 /// The mastership facts for every port, at most one per port. A port with no
-/// fact is a port the bench must not transmit on.
+/// fact is a port the S.A.W. must not transmit on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<BusFact>", into = "Vec<BusFact>")]
 pub struct BusFacts {
@@ -344,7 +344,7 @@ pub struct BusFacts {
 
 impl BusFacts {
     /// Builds the set. Fails if two facts name the same port or the same
-    /// bench port number.
+    /// unit port number.
     pub fn new(facts: impl IntoIterator<Item = BusFact>) -> Result<Self, FactError> {
         let mut map: BTreeMap<PortId, BusFact> = BTreeMap::new();
         for fact in facts {

@@ -1,7 +1,7 @@
 //! # sawbones-ld2410: PROVISIONAL
 //!
 //! A **listen-only** reader for the Hi-Link HLK-LD2410C, a 24 GHz presence
-//! radar with a 3.3 V serial (UART) output. The bench has three.
+//! radar with a 3.3 V serial (UART) output. The S.A.W. has three.
 //!
 //! **Status.** Written from the vendor protocol document and ESPHome's
 //! `ld2410` component (URLs in [`frame`]). **Not yet run against a real
