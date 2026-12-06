@@ -705,6 +705,10 @@ pub struct Widened {
     pub sysfs_added: u32,
     /// Link kinds added.
     pub links_added: u32,
+    /// The safety table the manifest names changed (#534). Left out of the
+    /// entry when false, so entries written before it read and write the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub safety_changed: bool,
 }
 
 /// One entry as it is on disk.
