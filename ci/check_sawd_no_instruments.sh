@@ -45,7 +45,7 @@ mapfile -t workspace < <(cargo metadata --format-version 1 --no-deps --locked \
   | python3 -I -c 'import json,sys; [print(p["name"]) for p in json.load(sys.stdin)["packages"]]')
 
 tree() {
-  cargo tree --locked -p sawbones-mvp-host -e normal --prefix none -f '{p}' "$@" \
+  cargo tree --locked -p sawbones-mvp-host -e normal --target all --prefix none -f '{p}' "$@" \
     | awk '{print $1}' | sort -u
 }
 
@@ -56,8 +56,18 @@ in_list() {
   return 1
 }
 
+# mapfile hides a failing command, so check that each walk saw something.
+if [ "${#workspace[@]}" -lt 2 ] || ! in_list sawbones-mvp-host "${workspace[@]}"; then
+  echo "::error::cargo metadata gave no usable workspace list; the check cannot run."
+  exit 1
+fi
+
 status=0
 mapfile -t linked < <(tree)
+if ! in_list sawbones-mvp-host "${linked[@]}"; then
+  echo "::error::cargo tree gave no usable dependency list for sawd; the check cannot run."
+  exit 1
+fi
 for c in "${linked[@]}"; do
   if in_list "$c" "${workspace[@]}" && ! in_list "$c" "${core[@]}"; then
     echo "::error::sawd's default build links workspace crate '$c', which is not on the core allow-list in ci/check_sawd_no_instruments.sh. Instruments run as driver programs (#534); put instrument code in a driver, or, if '$c' really is core, add it here in a reviewed change."
@@ -67,10 +77,12 @@ done
 
 # The check must be able to fail: the sim build links the meter crate.
 mapfile -t sim < <(tree --features in-process-meter)
-if ! in_list sawbones-xdm1241 "${sim[@]}"; then
-  echo "::error::self-test: the in-process-meter build should link sawbones-xdm1241 but the walk did not see it; the check is blind."
-  status=1
-fi
+for want in sawbones-xdm1241 sawbones-sysfs-sensors sawbones-ld2410 sawbones-serial-tap sawbones-pinecil sawbones-brain sawbones-netcheck; do
+  if ! in_list "$want" "${sim[@]}"; then
+    echo "::error::self-test: the in-process-meter build should link $want but the walk did not see it; the check is blind."
+    status=1
+  fi
+done
 
 if [ "$status" -eq 0 ]; then
   echo "sawd's default build links ${#linked[@]} crates; every workspace crate among them is core."
