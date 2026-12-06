@@ -10,7 +10,7 @@
 //! `[variable prefix]/{hci0,hci1,...}/dev_{BDADDR}`
 //! (<https://github.com/bluez/bluez/blob/master/doc/org.bluez.Device.rst>).
 //! That BlueZ writes the address in upper case with underscores is from its
-//! `device.c` and the common `bluetoothctl` listings; to verify on the bench
+//! `device.c` and the common `bluetoothctl` listings; to verify on the S.A.W.
 //! computer.
 
 use std::fmt;

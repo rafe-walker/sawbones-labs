@@ -1,4 +1,4 @@
-//! Unit tests of `invoke_safe` over a synthetic bench and a real journal in a
+//! Unit tests of `invoke_safe` over a synthetic unit and a real journal in a
 //! scratch directory. Every value is synthetic.
 
 use std::collections::BTreeMap;
@@ -94,7 +94,7 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// What the bench hands a call: its planner and its journal, next to the
+/// What the S.A.W. hands a call: its planner and its journal, next to the
 /// lane's own holds and notes.
 struct Rig {
     lane: SafeLane,

@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-serial-send"
-description = "PROVISIONAL approved serial sending for the bench MVP: one message sent on a configured port only after the owner signs its exact digest with a Touch ID OpenSSH key; listen-only ports can never be opened. Not yet run against real hardware."
+description = "PROVISIONAL approved serial sending for the S.A.W. MVP: one message sent on a configured port only after the owner signs its exact digest with a Touch ID OpenSSH key; listen-only ports can never be opened. Not yet run against real hardware."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

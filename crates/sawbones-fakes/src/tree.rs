@@ -1,4 +1,4 @@
-//! The fake bench: serial fakes on pseudo-terminals, the fake `/sys` and
+//! The fake unit: serial fakes on pseudo-terminals, the fake `/sys` and
 //! `/proc` trees, and a `saw.toml` for `sawd --config`.
 
 use std::fs;
@@ -54,7 +54,7 @@ pub fn is_allowed_instrument_only_line(line: &[u8]) -> bool {
         .any(|a| *a == line)
 }
 
-/// How the fake bench is set up.
+/// How the fake unit is set up.
 #[derive(Debug, Clone)]
 pub struct Options {
     /// The host's default poll period in milliseconds (50 to 3600000).
@@ -137,7 +137,7 @@ const RADAR_GARBAGE: &[u8] = &[
     0xF5, 0x00, 0xFF,
 ];
 
-/// A fake bench under one directory. Dropping it stops the device threads
+/// A fake unit under one directory. Dropping it stops the device threads
 /// and removes the serial links; the directory itself belongs to the
 /// caller.
 pub struct FakeUnit {
@@ -157,7 +157,7 @@ impl std::fmt::Debug for FakeUnit {
 }
 
 impl FakeUnit {
-    /// Builds the bench under `dir` (made if needed): the `sys` and `proc`
+    /// Builds the S.A.W. under `dir` (made if needed): the `sys` and `proc`
     /// trees, `dev/meter` and `dev/radar` on pseudo-terminals, an empty
     /// `state/` and `saw.toml`.
     ///
@@ -200,7 +200,7 @@ impl FakeUnit {
         Ok(bench)
     }
 
-    /// The bench directory.
+    /// The S.A.W. directory.
     #[must_use]
     pub fn dir(&self) -> &Path {
         &self.dir
@@ -443,7 +443,7 @@ fn remove_any(path: &Path) -> io::Result<()> {
     }
 }
 
-/// The `saw.toml` text for a bench under `dir`: the meter and radar on
+/// The `saw.toml` text for a unit under `dir`: the meter and radar on
 /// their pseudo-terminal links, the sysfs sensors and the brain on the fake
 /// trees, and two corroboration pairs that agree. The Pinecil is left out
 /// (see the README).

@@ -11,7 +11,7 @@
 //! `speed` is documented as Mbit/s, one of 1.5, 12, 480, 5000
 //! (<https://github.com/torvalds/linux/blob/master/Documentation/ABI/stable/sysfs-bus-usb>).
 //! `10000` and `20000` are read as the USB 3.1 and 3.2 rates; that spelling
-//! is **to verify** on a real USB 3.1 link, and the bench has none (the CM4
+//! is **to verify** on a real USB 3.1 link, and the S.A.W. has none (the CM4
 //! carrier is USB 2.0).
 //!
 //! Device strings come from the device, so they are [`WorldText`]. Nothing
@@ -451,7 +451,7 @@ fn hex_id(dev: &SysfsDir, attr: &str, width: usize) -> Option<u16> {
     u16::from_str_radix(text, 16).ok()
 }
 
-/// What a device could be on this bench.
+/// What a device could be on this unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -475,15 +475,15 @@ pub enum UsbRole {
 /// Whether a primary source ties this VID:PID to this role. `Verified`
 /// means the cited source names the product or vendor for this role.
 /// `ToVerify` means only part of the link is sourced (for example the id is
-/// in a kernel driver table but the bench product that uses it is from the
-/// owner's parts list). Which physical device on the bench has an id is only
+/// in a kernel driver table but the S.A.W. product that uses it is from the
+/// owner's parts list). Which physical device on the S.A.W. has an id is only
 /// known on arrival day either way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verification {
     /// The cited primary source ties the id to this role.
     Verified,
-    /// The link is partly sourced or an untested bench assumption. Confirm
+    /// The link is partly sourced or an untested unit assumption. Confirm
     /// with a real device.
     ToVerify,
 }
@@ -500,14 +500,14 @@ pub struct Candidate {
 }
 
 /// The candidates for a VID:PID. Never a verdict: an id can belong to many
-/// products, and the bench has at least one id (CH340) shared by two roles.
+/// products, and the S.A.W. has at least one id (CH340) shared by two roles.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Classification {
     /// The vendor id looked up.
     pub vendor_id: u16,
     /// The product id looked up.
     pub product_id: u16,
-    /// Every role the bench could give this id, in table order. Empty for
+    /// Every role the S.A.W. could give this id, in table order. Empty for
     /// an unknown device.
     pub candidates: Vec<Candidate>,
 }
@@ -597,7 +597,7 @@ const TABLE: &[Row] = &[
     },
 ];
 
-/// Looks a VID:PID up in the bench's table. See [`Classification`]: this
+/// Looks a VID:PID up in the S.A.W.'s table. See [`Classification`]: this
 /// returns candidates, not a verdict. `1a86:7523` returns both the meter's
 /// data port and an ESP32 board, because the id cannot tell them apart; a
 /// later step (the meter answering `*IDN?`) has to.
@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(c.sole_candidate(), None);
         let roles: Vec<_> = c.candidates.iter().map(|x| x.role).collect();
         assert_eq!(roles, [UsbRole::MeterDataPort, UsbRole::Esp32Board]);
-        // The meter role depends on an unconfirmed bench assumption.
+        // The meter role depends on an unconfirmed unit assumption.
         assert_eq!(c.candidates[0].ids, Verification::ToVerify);
     }
 

@@ -48,7 +48,7 @@ id_type!(
     EdgeId
 );
 id_type!(
-    /// The name of a switch: one fact about the bench that can be true or
+    /// The name of a switch: one fact about the S.A.W. that can be true or
     /// not, such as "the laptop's charger is plugged in".
     SwitchId
 );
@@ -61,7 +61,7 @@ pub enum Role {
     MainsEarth,
     /// The computer that runs the supervisor.
     Brain,
-    /// A module that measures something outside the bench.
+    /// A module that measures something outside the S.A.W.
     MeasuringModule,
     /// A shared bus (I2C, SPI, a serial line) rather than a ground. Masters
     /// are declared with [`BusMaster`]; see [`IsolationMap::check`].
@@ -238,7 +238,7 @@ pub struct BusMaster {
     pub switch: Option<SwitchId>,
 }
 
-/// The plain description of a bench: what a JSON map file holds, and what the
+/// The plain description of a unit: what a JSON map file holds, and what the
 /// builder methods assemble. Nothing in it has been checked yet; call
 /// [`MapSpec::build`] to get an [`IsolationMap`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

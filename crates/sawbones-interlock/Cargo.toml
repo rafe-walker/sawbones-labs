@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-interlock"
-description = "PROVISIONAL interlock state machine for the Sawbones test bench, as a pure function with no hardware in it. The design is under review."
+description = "PROVISIONAL interlock state machine for the S.A.W., as a pure function with no hardware in it. The design is under review."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

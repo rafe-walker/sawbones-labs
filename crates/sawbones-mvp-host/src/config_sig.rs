@@ -21,7 +21,7 @@
 //! any directory above it, that is not owned by root or the daemon's own user
 //! or is writable by group or others ([`UnsignedReason::AllowedSignersNotOwnerOnly`]).
 //!
-//! A good signature counts only for this bench and this point in its history
+//! A good signature counts only for this unit and this point in its history
 //! (#497): the signed `unit_id` must equal the daemon's `--unit-id`, and the
 //! signed `config_serial` must not be lower than the highest one the daemon
 //! accepted before, which it keeps in `config.serial` in the state directory.
@@ -73,7 +73,7 @@ const SIG_BEGIN: &str = "-----BEGIN SSH SIGNATURE-----";
 /// Why the configuration is not signed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UnsignedReason {
-    /// The daemon was given no allowed-signers file (or the bench is not the
+    /// The daemon was given no allowed-signers file (or the S.A.W. is not the
     /// daemon).
     NoAllowedSigners,
     /// The allowed-signers file, or a directory above it, is not owned by
@@ -99,7 +99,7 @@ pub enum UnsignedReason {
     /// The signature verified, but the signed text names no `unit_id`, or the
     /// daemon was started without `--unit-id`.
     NoUnitId,
-    /// The signature verified, for another bench's id.
+    /// The signature verified, for another unit's id.
     OtherUnit,
     /// The signature verified, but its `config_serial` is lower than the
     /// highest one accepted before: an older signed configuration.
@@ -229,7 +229,7 @@ fn allowed_signers_ok(text: &str) -> bool {
 #[cfg(target_os = "linux")]
 const READ_FLAGS: i32 =
     rustix::fs::OFlags::NOFOLLOW.bits() as i32 | rustix::fs::OFlags::NONBLOCK.bits() as i32;
-/// `O_NOFOLLOW | O_NONBLOCK` on macOS, where the bench is developed.
+/// `O_NOFOLLOW | O_NONBLOCK` on macOS, where the S.A.W. is developed.
 #[cfg(target_os = "macos")]
 const READ_FLAGS: i32 = 0x100 | 0x4;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -520,7 +520,7 @@ pub fn signature_path(config_path: &Path) -> PathBuf {
 }
 
 /// What a check is given: the text, where the signature and the trust anchor
-/// are, the state directory and the bench binding.
+/// are, the state directory and the S.A.W. binding.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
     /// The canonical text that was signed.
@@ -669,7 +669,7 @@ pub fn verify_with(
     let Some(key) = good_line_key(&stdout) else {
         return no(R::VerifyOutputUnexpected);
     };
-    // Bound to this bench and not older than the last accepted: checked
+    // Bound to this unit and not older than the last accepted: checked
     // after the signature, and the serial kept only on acceptance.
     let (Some(signed_id), Some(daemon_id)) = (signed_unit_id, daemon_unit_id) else {
         return no(R::NoUnitId);
@@ -1159,7 +1159,7 @@ mod tests {
         assert!(!owner_only_chain(Path::new("/"), &[]));
     }
 
-    // ---- #497: one bench, and never an older configuration ---------------
+    // ---- #497: one unit, and never an older configuration ---------------
 
     #[test]
     fn regression_497_a_signature_for_another_bench_or_no_bench_is_unsigned() {

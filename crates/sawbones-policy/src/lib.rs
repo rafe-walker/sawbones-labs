@@ -15,8 +15,8 @@
 //!   unit, with its register, its class, its [`SettingKind`], whether it is
 //!   energy-relevant and the [`Trust`](sawbones_reading::Trust) tier of the
 //!   entry itself.
-//! - the [`BusFacts`]: one fact per port, saying which bench port it is wired
-//!   to and whether the bench is the only master on that bus.
+//! - the [`BusFacts`]: one fact per port, saying which unit port it is wired
+//!   to and whether the S.A.W. is the only master on that bus.
 //!
 //! The answer is a [`Decision`]: a [`HazardClass`] and the [`Requirement`]
 //! that class carries: nothing, armed rail A, a rail B lease bound to one

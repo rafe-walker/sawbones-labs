@@ -1,6 +1,6 @@
 //! # sawbones-serial: PROVISIONAL
 //!
-//! The one place in the bench MVP that opens real serial ports. Readers
+//! The one place in the S.A.W. MVP that opens real serial ports. Readers
 //! never open a device themselves: they take a
 //! [`sawbones_instrument::ListenLink`] or [`sawbones_instrument::Link`], and
 //! this crate supplies the real ones on Linux.
@@ -134,7 +134,7 @@
 //! - That each adapter's `/dev/serial/by-id` link resolves to its
 //!   `/dev/ttyUSBn` or `/dev/ttyACMn` node, so the endpoint never carries
 //!   the by-id name.
-//! - That the bench service (not root, in the `dialout` group) can read its
+//! - That the S.A.W. service (not root, in the `dialout` group) can read its
 //!   own `/proc/<pid>/fd`, and that a second program holding a port is
 //!   refused as `Busy`.
 //!

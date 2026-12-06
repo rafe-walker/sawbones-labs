@@ -6,11 +6,11 @@
 //! stops being true, the fact is stale. This module holds:
 //!
 //! - [`FactScope`]: what a fact applies to: the exact device (model, serial,
-//!   firmware), the interface (port, bench port, unit), the conditions it
+//!   firmware), the interface (port, unit port, unit), the conditions it
 //!   holds under, and the method that earned it, with the instrument, its
 //!   firmware, the procedure and the uncertainty for a measured fact.
 //! - [`FactLedger`]: the facts a write rests on, each with its scope and a
-//!   version, and the current state of the bench as the host has observed
+//!   version, and the current state of the S.A.W. as the host has observed
 //!   it: which device is at each port and unit, which measuring modules are
 //!   qualified, and which conditions hold.
 //! - [`FactEvent`]: what makes facts stale. A firmware, serial or model
@@ -180,7 +180,7 @@ impl From<ScopeLabel> for String {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceIdentity {
-    /// The model, as the bench names it.
+    /// The model, as the S.A.W. names it.
     pub model: ScopeName,
     /// The serial number.
     pub serial: ScopeLabel,
@@ -194,7 +194,7 @@ pub struct DeviceIdentity {
 pub struct Interface {
     /// The port.
     pub port: PortId,
-    /// The bench port number the port was wired to.
+    /// The unit port number the port was wired to.
     pub bench_port: u8,
     /// The Modbus unit, for a fact about one device. `None` for a fact about
     /// the bus as a whole, such as mastership.
@@ -217,7 +217,7 @@ pub struct Uncertainty {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
-    /// Measured by one of the bench's own instruments.
+    /// Measured by one of the S.A.W.'s own instruments.
     Measured {
         /// The measuring module.
         instrument: ScopeName,
@@ -243,12 +243,12 @@ pub enum Validity {
         ticks: Tick,
     },
     /// Good until an event invalidates it. Not allowed for mastership: a
-    /// second master can start polling without any event the bench sees.
+    /// second master can start polling without any event the S.A.W. sees.
     UntilInvalidated,
 }
 
 /// What a fact applies to (#110). Preflight checks every part of it against
-/// the request and the bench's current state, not only the trust tier.
+/// the request and the S.A.W.'s current state, not only the trust tier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FactScope {
@@ -382,7 +382,7 @@ pub enum Reference {
 }
 
 /// Something the host observed that may make facts stale, or that changes
-/// what the bench knows about its devices, modules and conditions.
+/// what the S.A.W. knows about its devices, modules and conditions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum FactEvent {
@@ -412,7 +412,7 @@ pub enum FactEvent {
         /// The port.
         port: PortId,
     },
-    /// A request the bench did not send was heard on a port: another master
+    /// A request the S.A.W. did not send was heard on a port: another master
     /// is active. The port's mastership fact is invalidated.
     ForeignMasterObserved {
         /// The port.
@@ -510,7 +510,7 @@ pub enum ScopeField {
     Port,
     /// The unit.
     Unit,
-    /// The bench port number the port is wired to.
+    /// The unit port number the port is wired to.
     BenchPort,
     /// A write-map entry fact that names no device.
     DeviceNotStated,
@@ -587,7 +587,7 @@ pub enum FactProblem {
         /// For how long it was good.
         valid_for: Tick,
     },
-    /// Part of its scope does not match the request or the bench.
+    /// Part of its scope does not match the request or the S.A.W.
     #[error("out of scope: {field:?}")]
     OutOfScope {
         /// Which part.
@@ -735,7 +735,7 @@ struct ModuleState {
 }
 
 /// The facts a write rests on, with their scope and versions, and the
-/// bench's current state as the host observed it.
+/// unit's current state as the host observed it.
 ///
 /// It has no clock: every call takes the current [`Tick`]. A tick earlier
 /// than the latest one seen is a clock discontinuity. It cannot be cloned or
@@ -1378,7 +1378,7 @@ impl PreflightToken {
 /// actionable tier with a method that agrees; measured, if it was, by an
 /// instrument qualified now with the same firmware; earned in the current
 /// clock epoch and not expired at `now`, with `now` not behind the ledger;
-/// in scope for the request's port, unit and bench port and for the device
+/// in scope for the request's port, unit and unit port and for the device
 /// known there now; and earned under conditions that all still hold. The
 /// first fact that fails is named in the refusal.
 ///

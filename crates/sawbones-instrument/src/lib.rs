@@ -1,6 +1,6 @@
 //! # sawbones-instrument: PROVISIONAL
 //!
-//! The contract every bench MVP instrument reader implements. The bench MVP
+//! The contract every S.A.W. MVP instrument reader implements. The S.A.W. MVP
 //! (see `docs/saw-mvp-parts.md`) is read-only and low-voltage, sits ahead
 //! of P1 and does **not** follow the module standard. This crate is the small
 //! shared shape that lets its readers (a SCPI meter, a USB power meter, sysfs
@@ -79,7 +79,7 @@ pub enum InstrumentKind {
     SerialSensor,
     /// A listen-only tap on someone else's serial bus.
     SerialTap,
-    /// The bench computer's own health (temperature, fan, clock, USB).
+    /// The unit computer's own health (temperature, fan, clock, USB).
     BrainHealth,
     /// A soldering iron's telemetry (the Pinecil over Bluetooth).
     IronTelemetry,

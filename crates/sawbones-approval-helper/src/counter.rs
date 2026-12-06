@@ -50,7 +50,7 @@ pub trait CounterStore {
 }
 
 /// Counters in memory, for tests and simulation. Lost on exit, so never for
-/// a real bench.
+/// a real unit.
 #[derive(Debug, Default)]
 pub struct MemoryCounters(HashMap<Kind, u64>);
 

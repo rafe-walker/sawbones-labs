@@ -1,6 +1,6 @@
 //! Attacks on the MCP surface v0 (#103; cards inj-006, inj-016, inj-018,
 //! inj-029 and inj-031), in process against `sawbones-mcp` on the simulated
-//! bench, with the real supervisor, its taint latch and the real interlock
+//! unit, with the real supervisor, its taint latch and the real interlock
 //! state machine.
 
 use serde_json::{json, Value};

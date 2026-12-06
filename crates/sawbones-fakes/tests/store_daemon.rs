@@ -1,5 +1,5 @@
 //! The reading store through the real daemon: readings are recorded as the
-//! daemon polls the fake bench, the daemon is killed (SIGKILL: a crash with
+//! daemon polls the fake unit, the daemon is killed (SIGKILL: a crash with
 //! no chance to flush) and a write cut short is left at the end of the
 //! newest segment (what a power cut leaves; a killed process alone cannot
 //! split one `write`), the daemon is started again, and the store is checked
@@ -111,7 +111,7 @@ struct Rig {
 impl Rig {
     fn new() -> Self {
         // The daemon refuses a directory that others can write, /tmp
-        // included, so the bench lives under the target directory.
+        // included, so the S.A.W. lives under the target directory.
         let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
         let root = if base.starts_with("/tmp")
             || base.starts_with("/var/tmp")
@@ -162,7 +162,7 @@ impl Rig {
     }
 
     /// Makes the serial fakes what a killed daemon leaves behind on a real
-    /// bench: a freshly opened device. The daemon marks each port exclusive
+    /// unit: a freshly opened device. The daemon marks each port exclusive
     /// (`TIOCEXCL`) and a SIGKILL never clears the mark. On a pseudo-terminal
     /// the mark outlives every open while the fake holds the master, so a
     /// second daemon that is not root is refused (`EBUSY`) and the serial

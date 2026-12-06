@@ -1,6 +1,6 @@
 //! Line settings: baud rate and framing. Pure data, no I/O.
 //!
-//! Data bits are always 8. Every device on the bench MVP that this crate
+//! Data bits are always 8. Every device on the S.A.W. MVP that this crate
 //! is for (the XDM1241, the LD2410C, the EG4 inverter and the JBD battery
 //! management system) is documented as 8-bit; that is still *to verify*
 //! on each device from a capture.

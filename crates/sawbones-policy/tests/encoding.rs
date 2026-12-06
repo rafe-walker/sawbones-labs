@@ -53,7 +53,7 @@ fn canonical_bytes_and_digest_are_pinned() {
     assert_eq!(hex(&read.canonical_bytes()), expected);
 
     // The lease digest: write 4600 to the signal's register of unit 1 on the
-    // port's bench port, as the test facts wire them.
+    // port's unit port, as the test facts wire them.
     let action = expected_action(&request);
     assert_eq!(
         hex(&action.encode()),

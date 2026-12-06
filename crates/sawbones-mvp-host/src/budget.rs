@@ -17,7 +17,7 @@
 //!
 //! **A restart refills it.** The budget is in memory only: a daemon restart
 //! gives every principal a full budget. Only the owner restarts the daemon,
-//! and a budget is a pacing rule for readers of the bench, not a record.
+//! and a budget is a pacing rule for readers of the S.A.W., not a record.
 
 use std::collections::{BTreeMap, VecDeque};
 

@@ -37,7 +37,7 @@ impl KernelVersion {
     /// (<https://github.com/torvalds/linux/blob/v6.13/drivers/net/wireless/realtek/rtw88/rtw8812au.c>).
     /// The Raspberry Pi tree has it from `rpi-6.13.y`, not in `rpi-6.12.y`.
     /// Whether the driver works on this adapter, and whether it can do
-    /// monitor mode, is **to verify** on the bench.
+    /// monitor mode, is **to verify** on the S.A.W.
     pub fn has_in_kernel_rtl8812au_driver(self) -> bool {
         self.at_least(RTW88_RTL8812AU_MIN_KERNEL.0, RTW88_RTL8812AU_MIN_KERNEL.1)
     }

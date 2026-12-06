@@ -1,6 +1,6 @@
 # sawbones-netcheck (PROVISIONAL)
 
-Network, cable and Wi-Fi checks for the bench MVP. Typed command lines and pure
+Network, cable and Wi-Fi checks for the S.A.W. MVP. Typed command lines and pure
 parsers for `ethtool`, `iperf3` and `iw`, plus sysfs link state. Nothing here
 has been run against real hardware.
 
@@ -61,7 +61,7 @@ time plus 5 s, Wi-Fi survey 10 s.
 - `speed`, `duplex` and `carrier` read errors while the link is down, and `-1`
   speed, on the CM4 and Pi 5 ports.
 - The driver's `ethtool -S` counter names (error counters are matched by words).
-- `ethtool --cable-test` is supported by the bench PHY; its JSON shape, code
+- `ethtool --cable-test` is supported by the S.A.W. PHY; its JSON shape, code
   names and stderr text for unsupported or not permitted.
 - iperf3 holds a TCP rate to `-b` closely enough for the consent bound.
 - iperf3 JSON field names on the installed version.

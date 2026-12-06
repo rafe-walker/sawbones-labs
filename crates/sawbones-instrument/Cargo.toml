@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-instrument"
-description = "PROVISIONAL contract for the bench MVP's read-only instruments: identity, health, polling into observations, instrument configuration classed by its effect, and the cross-check that lets two agreeing instruments earn the measured tier. Not the module standard."
+description = "PROVISIONAL contract for the S.A.W. MVP's read-only instruments: identity, health, polling into observations, instrument configuration classed by its effect, and the cross-check that lets two agreeing instruments earn the measured tier. Not the module standard."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

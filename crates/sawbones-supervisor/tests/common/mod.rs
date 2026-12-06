@@ -475,7 +475,7 @@ pub fn record_facts(s: &mut Supervisor, class: HazardClass, now: Tick) {
     .unwrap();
 }
 
-/// The owner's bench config for the fake bench: the brain, a hub, the
+/// The owner's unit config for the fake unit: the brain, a hub, the
 /// meter and the pod each behind a USB isolator, a pack bus tied to the
 /// pack domain and a truck chassis tied to the chassis domain.
 pub fn bench_config(mac: sawbones_isolation::MacPower) -> sawbones_isolation::UnitConfig {
@@ -533,7 +533,7 @@ pub fn declare_all(s: &mut Supervisor) {
     }
 }
 
-/// A bench: the supervisor, a hub with the pod and the meter plugged in,
+/// A unit: the supervisor, a hub with the pod and the meter plugged in,
 /// the real interlock and a bus.
 pub struct Bench {
     pub s: Supervisor,

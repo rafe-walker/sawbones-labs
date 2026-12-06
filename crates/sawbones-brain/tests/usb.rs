@@ -45,7 +45,7 @@ fn interface(t: &Tree, device: &str, iface: &str, nodes: &[&str]) {
     t.link(&format!("sys/bus/usb/devices/{iface}"), &dir);
 }
 
-/// The bench's hub tree. All ids and strings are synthetic.
+/// The S.A.W.'s hub tree. All ids and strings are synthetic.
 ///
 /// ```text
 /// usb1 (root, 480)

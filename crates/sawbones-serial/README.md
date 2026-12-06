@@ -1,6 +1,6 @@
 # sawbones-serial (PROVISIONAL)
 
-Real serial ports for the bench MVP, on Linux. Readers never open a device
+Real serial ports for the S.A.W. MVP, on Linux. Readers never open a device
 themselves: they take a `ListenLink` or `Link`, and this crate supplies the
 real ones. It reads nothing by itself and makes no readings, so it has no
 channels. Tested only against pseudo-terminals; not yet run against a real
@@ -48,5 +48,5 @@ passed is `opened_as()`, as outside text, for the host's own records.
 - Whether opening an ESP32's port (DTR and RTS raised) resets the board.
 - Unplugging an adapter mid-read gives a hang-up error, not endless timeouts.
 - Each by-id link resolves to a `/dev/ttyUSBn` or `/dev/ttyACMn` node.
-- The bench service (not root) can read its own `/proc/<pid>/fd`, and a second
+- The S.A.W. service (not root) can read its own `/proc/<pid>/fd`, and a second
   program holding a port is refused as `Busy`.

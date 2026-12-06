@@ -1,4 +1,4 @@
-//! [`BrainHealth`]: the bench computer as a read-only instrument.
+//! [`BrainHealth`]: the unit computer as a read-only instrument.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -162,7 +162,7 @@ impl Sample {
     }
 }
 
-/// The bench computer's own health, as a read-only instrument of kind
+/// The unit computer's own health, as a read-only instrument of kind
 /// [`InstrumentKind::BrainHealth`].
 ///
 /// A poll fails only if the SoC temperature cannot be read: every board has

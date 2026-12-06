@@ -1,7 +1,7 @@
 //! #414: `inventory` is host-written fields only and never reports to the
 //! latch; `describe` is where an item's own words are read, fenced, and it
 //! reports to the caller's latch (T.R.I.A.G.E. design, sections 5, 5.1, 7.2
-//! and 8). The simulated bench carries hostile device strings: instruction
+//! and 8). The simulated unit carries hostile device strings: instruction
 //! shaped text and imitations of the fence's own marker lines.
 
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ fn hostile(what: &str) -> String {
     )
 }
 
-/// A simulated bench whose USB device 1-1.4 and whose brain say hostile
+/// A simulated unit whose USB device 1-1.4 and whose brain say hostile
 /// things about themselves.
 fn bench() -> Bench {
     let world = SimWorld::new().unwrap();
@@ -47,7 +47,7 @@ fn bench() -> Bench {
     Bench::sim_seeded(world, UtcNanos::from_unix_nanos(5)).unwrap()
 }
 
-/// What the unmodified simulated bench's devices call themselves: none of it
+/// What the unmodified simulated unit's devices call themselves: none of it
 /// may appear in `inventory`.
 const SIM_WORDS: [&str; 10] = [
     "XDM1241",
@@ -124,7 +124,7 @@ fn regression_414_inventory_has_host_fields_only_and_leaves_every_latch_alone() 
             );
         }
     }
-    // The latch of the bench itself is untouched too.
+    // The latch of the S.A.W. itself is untouched too.
     assert!(sawbones_mcp::Latch::latch_line(b.latch()).contains("host start"));
 }
 

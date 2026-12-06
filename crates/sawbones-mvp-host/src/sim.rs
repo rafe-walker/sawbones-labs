@@ -1,4 +1,4 @@
-//! The simulated bench behind `sawd --sim`: the real readers and the
+//! The simulated unit behind `sawd --sim`: the real readers and the
 //! real host, against a simulated meter ([`SimMeter`]), a simulated radar
 //! link, and fake `/sys` and `/proc` trees built in a temporary directory.
 //! Nothing here touches a device. Every value, id and string in the trees
@@ -217,10 +217,10 @@ fn link(root: &Path, link: &str, target: &str) -> io::Result<()> {
     std::os::unix::fs::symlink(root.join(target), link)
 }
 
-/// Writes the fake `/sys` and `/proc` trees of the simulated bench under
+/// Writes the fake `/sys` and `/proc` trees of the simulated unit under
 /// `root` (the power meter, the climate sensors, the brain and the USB
 /// tree). Every value is synthetic. [`SimWorld`] and the OS-level fake
-/// bench in `sawbones-fakes` both build their trees with this one
+/// unit in `sawbones-fakes` both build their trees with this one
 /// function.
 ///
 /// # Errors
@@ -392,7 +392,7 @@ impl SimWorld {
         self.root.join("state")
     }
 
-    /// The configuration file text of the simulated bench.
+    /// The configuration file text of the simulated unit.
     #[must_use]
     pub fn config_text(&self) -> String {
         let r = self.root.display();
@@ -499,7 +499,7 @@ max_skew_ms = 2000
         )
     }
 
-    /// The simulated bench's configuration, validated by the same parser
+    /// The simulated unit's configuration, validated by the same parser
     /// as a real file.
     ///
     /// # Errors
@@ -509,7 +509,7 @@ max_skew_ms = 2000
         config::parse(&self.config_text())
     }
 
-    /// The opener for one instrument of the simulated bench: the simulated
+    /// The opener for one instrument of the simulated unit: the simulated
     /// meter and radar for the serial kinds, the real readers on the tree
     /// for everything else.
     #[must_use]
@@ -589,7 +589,7 @@ max_skew_ms = 2000
         }
     }
 
-    /// A host on the simulated bench.
+    /// A host on the simulated unit.
     ///
     /// # Errors
     ///

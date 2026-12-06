@@ -6,7 +6,7 @@
 //! and later, and no other principal's (owner's decision 9, design section
 //! 3). What a restart does is stated on [`PrincipalLatches`].
 //!
-//! The bench MVP has no actions, so nothing waits on this latch today. It is
+//! The S.A.W. MVP has no actions, so nothing waits on this latch today. It is
 //! kept so every result says, in the same host line `sawbones-mcp` writes,
 //! whether outside content has reached the agent, and so the first action
 //! added later inherits a latch that is already tripped. It starts tripped

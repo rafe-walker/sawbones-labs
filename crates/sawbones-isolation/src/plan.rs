@@ -1,9 +1,9 @@
-//! Building the connection plan's map (#111): from the bench config (fixed
+//! Building the connection plan's map (#111): from the unit config (fixed
 //! wiring, the Mac's power state) and what each enrolled module declares
 //! about its terminals, plus the connections being proposed.
 //!
 //! The rule that shapes everything here: **a module's declaration is a
-//! claim, and the owner's bench config is the other side of it.** Where the
+//! claim, and the owner's unit config is the other side of it.** Where the
 //! two disagree the stricter wins, and where either is missing the plan is
 //! refused, because an unknown terminal is not a safe one.
 //!
@@ -125,7 +125,7 @@ impl TerminalSpec {
 }
 
 /// What a module says about its own terminals: a claim, believed no further
-/// than the bench config backs it.
+/// than the unit config backs it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleDeclaration {
@@ -172,7 +172,7 @@ pub enum MacPower {
     OnBattery,
 }
 
-/// The owner's description of the fixed bench: what is wired, what each
+/// The owner's description of the fixed unit: what is wired, what each
 /// enrolled module's terminals are, and the Mac's state. Read from a JSON
 /// file with [`UnitConfig::from_json`] or assembled with the builder
 /// methods.
@@ -189,7 +189,7 @@ pub struct UnitConfig {
     pub schema: String,
     /// Whether the Mac is on its charger.
     pub mac: MacPower,
-    /// The fixed points of the bench besides modules, the Mac, mains earth
+    /// The fixed points of the S.A.W. besides modules, the Mac, mains earth
     /// and the ground domains: the brain, the hub, a truck chassis. At
     /// least one has [`Role::Brain`].
     pub nodes: Vec<Node>,
@@ -281,7 +281,7 @@ impl UnitConfig {
     }
 }
 
-/// One proposed galvanic connection between two nodes of the bench: a lead,
+/// One proposed galvanic connection between two nodes of the S.A.W.: a lead,
 /// a clip, a USB cable's ground. An endpoint is a node name from the config
 /// or the builder (`mac`, `mains-earth`, `domain:pack`) or a module terminal
 /// written `module/terminal`.
@@ -356,7 +356,7 @@ pub enum PlanProblem {
         /// The terminal.
         terminal: String,
     },
-    /// A proposed connection names something that is not on the bench.
+    /// A proposed connection names something that is not on the S.A.W.
     #[error("connection endpoint {endpoint} is not on the bench")]
     UnknownEndpoint {
         /// The endpoint as written.
@@ -431,7 +431,7 @@ fn duplicate_terminal(module: &str, specs: &[TerminalSpec], out: &mut Vec<PlanPr
     found
 }
 
-/// Builds the map of the connection plan from the bench config, the
+/// Builds the map of the connection plan from the unit config, the
 /// modules' declarations (by module id: pass only the modules whose
 /// declaration is currently vouched for) and the proposed connections.
 ///

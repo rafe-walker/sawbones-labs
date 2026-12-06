@@ -2,7 +2,7 @@
 //!
 //! This file includes `write_checker.rs` unchanged; the rig in `common`
 //! recognises this test binary by its name and starts `sawd daemon` on
-//! the fake bench, speaking MCP to it through `sawd front`. So the
+//! the fake unit, speaking MCP to it through `sawd front`. So the
 //! checker judges the path the brain will run, not only the single-process
 //! development mode.
 

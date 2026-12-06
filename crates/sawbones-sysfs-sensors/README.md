@@ -1,6 +1,6 @@
 # sawbones-sysfs-sensors
 
-Read-only readers for the sensors on the bench computer's 40-pin header: the Sensirion SHT45, DS18B20 probes, a DHT22, and a Kionix KXTJ3-1057 accelerometer. Each uses a stock Linux driver and reads its attribute files under `/sys` through `sawbones_instrument::sysfs`. There is no I2C, GPIO or 1-Wire code in this crate, and it never writes to a sysfs file.
+Read-only readers for the sensors on the unit computer's 40-pin header: the Sensirion SHT45, DS18B20 probes, a DHT22, and a Kionix KXTJ3-1057 accelerometer. Each uses a stock Linux driver and reads its attribute files under `/sys` through `sawbones_instrument::sysfs`. There is no I2C, GPIO or 1-Wire code in this crate, and it never writes to a sysfs file.
 
 **Status: provisional, and not yet run against real hardware.** The parts arrive 8 to 12 December 2026. Each fact below is marked:
 
