@@ -471,6 +471,9 @@ impl Instrument for DriverTap {
 }
 
 impl DriverFacts for DriverTap {
+    fn capabilities(&self) -> &[sawbones_driver_protocol::manifest::Capability] {
+        &self.remote.driver().manifest.capabilities
+    }
     fn dial_effect(&self) -> Option<sawbones_instrument::ConfigEffect> {
         // No dial: a sensor without settings, or a listen-only tap.
         Some(sawbones_instrument::ConfigEffect::InstrumentOnly)

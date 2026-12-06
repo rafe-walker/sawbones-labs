@@ -49,6 +49,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use sawbones_driver_host::{SwapTo, Widening};
+use sawbones_driver_protocol::manifest::Capability;
 use sawbones_instrument::{
     corroborate_fresh, Agreement, Clock, ConfigChange, ConfigEffect, ConfigOutcome, Configurable,
     Health, HealthCounters, HealthState, Identity, Instrument, InstrumentError, NotComparable,
@@ -99,6 +100,15 @@ pub const JOINTS_MAX: usize = 64;
 /// current, and in a current function it changes the shunt (#332). The
 /// reader's per-setting answer cannot know that, so the host asks here.
 pub trait DriverFacts: Instrument {
+    /// What the reader's driver declares it can do (its admitted manifest's
+    /// capabilities; an in-process reader returns the same list its manifest
+    /// declares). The host keys a behaviour on these, not on the configured
+    /// kind. Empty by default: a reader that declares nothing gets no
+    /// capability-keyed behaviour.
+    fn capabilities(&self) -> &[Capability] {
+        &[]
+    }
+
     /// The reader's settings, for a reader whose own settings can be changed;
     /// `None` for a read-only reader (the host then refuses a configure).
     fn configurable(&mut self) -> Option<&mut dyn Configurable> {
@@ -577,11 +587,41 @@ pub struct Slot {
     crash_new: u64,
     /// When a reload detached it.
     detached_at: Option<UtcNanos>,
+    /// What the last attached driver declared (before any driver has
+    /// attached: what the configured kind's first-party family declares).
+    caps: Vec<Capability>,
     /// The last time the meter was seen on a current function.
     last_current: Option<UtcNanos>,
 }
 
 /// `carried` plus `current`'s counters, with `current`'s state.
+/// The capabilities the first-party driver of a configured kind declares in
+/// its manifest, for a slot that has no driver yet. The one place the host
+/// reads the kind to answer a capability question, so that a check made
+/// before the first open is never more permissive than one made after.
+/// Energy is not here: the power meter's driver is shared with other sensors
+/// and declares it per instrument, so energy stays keyed on the kind.
+fn kind_capabilities(kind: Kind) -> Vec<Capability> {
+    match kind {
+        Kind::Xdm1241 => vec![Capability::Dial {}],
+        Kind::Ld2410 => vec![Capability::ListenQuiet {}],
+        Kind::SerialTap => vec![Capability::Capture {}],
+        Kind::Pinecil => vec![joint_capability()],
+        _ => Vec::new(),
+    }
+}
+
+/// The joint capability of the first-party iron driver and the in-process
+/// iron: the channel names the iron's manifest declares.
+#[must_use]
+pub fn joint_capability() -> Capability {
+    Capability::Joint {
+        tip: crate::joints::TIP_CHANNEL.to_owned(),
+        setpoint: crate::joints::SETPOINT_CHANNEL.to_owned(),
+        heater: crate::joints::POWER_CHANNEL.to_owned(),
+    }
+}
+
 fn merged_health(carried: &Health, current: Health) -> Health {
     Health {
         ok: carried.ok.saturating_add(current.ok),
@@ -609,6 +649,7 @@ impl std::fmt::Debug for Slot {
 
 impl Slot {
     fn fresh(config: InstrumentConfig, opener: Opener, now: UtcNanos) -> Slot {
+        let caps = kind_capabilities(config.kind);
         Slot {
             config,
             opener,
@@ -632,7 +673,48 @@ impl Slot {
             crashes_seen: 0,
             crash_new: 0,
             detached_at: None,
+            caps,
         }
+    }
+
+    /// What this instrument's driver declares it can do. While a driver is
+    /// attached and answers [`DriverFacts`] this is that driver's own list;
+    /// otherwise it is the list the last such driver declared, and before one
+    /// has attached (or for a reader that answers no facts) the list the
+    /// configured kind's first-party family declares, so a check made before
+    /// the first open (a wait or a capture plan) is never more permissive
+    /// than one made after.
+    #[must_use]
+    pub fn capabilities(&self) -> &[Capability] {
+        match &self.driver {
+            Some(Driver::Facts(f)) => f.capabilities(),
+            _ => &self.caps,
+        }
+    }
+
+    /// Whether the driver declares `want` (by its name, ignoring channel
+    /// names).
+    #[must_use]
+    pub fn has_capability(&self, name: &str) -> bool {
+        self.capabilities().iter().any(|c| c.name() == name)
+    }
+
+    /// The tip, setpoint and heater channel names a joint-capable driver
+    /// declares.
+    #[must_use]
+    pub fn joint_channels(&self) -> Option<crate::joints::JointChannels<'_>> {
+        self.capabilities().iter().find_map(|c| match c {
+            Capability::Joint {
+                tip,
+                setpoint,
+                heater,
+            } => Some(crate::joints::JointChannels {
+                tip,
+                setpoint,
+                heater,
+            }),
+            _ => None,
+        })
     }
 
     /// Where its driver program is in its life: `None` when it is not a
@@ -875,7 +957,9 @@ impl Slot {
     /// a `Timeout`, and only rejected frames are `Malformed`; none of these
     /// says the link went away (that is an `Absent` error from the link).
     fn radar_hold(&self) -> Option<Withheld> {
-        if self.config.kind != Kind::Ld2410 || self.driver.is_none() || self.health.identity_changed
+        if !self.has_capability("listen_quiet")
+            || self.driver.is_none()
+            || self.health.identity_changed
         {
             return None;
         }
@@ -1260,16 +1344,6 @@ impl Host {
             .filter(|(_, s)| s.config.kind == Kind::Km003c)
             .map(|(i, s)| (i, Energy::new(s.config.poll_ms)))
             .collect();
-        let watches = slots
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.config.kind == Kind::Pinecil)
-            .filter_map(|(i, _)| {
-                JointWatch::new(JointThresholds::default())
-                    .ok()
-                    .map(|w| (i, w))
-            })
-            .collect();
         let pairs = config
             .pairs
             .iter()
@@ -1293,7 +1367,7 @@ impl Host {
             slots,
             pairs,
             energy,
-            watches,
+            watches: BTreeMap::new(),
             joints: VecDeque::new(),
             joint_samples_refused: 0,
             held: Vec::new(),
@@ -1607,6 +1681,9 @@ impl Host {
                             slot.capture = Some(state);
                         }
                     }
+                    if let Driver::Facts(f) = &d {
+                        slot.caps = f.capabilities().to_vec();
+                    }
                     slot.driver = Some(d);
                     slot.crashes_seen = 0;
                     slot.opens = slot.opens.saturating_add(1);
@@ -1619,7 +1696,7 @@ impl Host {
                     // A tap that a check refused is not retried: the check
                     // would refuse again, and every try is one more look at
                     // a line the bench does not own.
-                    if slot.config.kind == Kind::SerialTap
+                    if slot.has_capability("capture")
                         && matches!(e, InstrumentError::Unsupported(_))
                     {
                         slot.refused = true;
@@ -1720,8 +1797,18 @@ impl Host {
         if let Ok(observations) = polled {
             // The joint watch reads the iron's declared channels from what the
             // poll returned, whichever program made them.
-            if self.watches.contains_key(&i) {
-                joint = Some(crate::joints::sample(now, &slot.config.id, &observations));
+            if let Some(channels) = slot.joint_channels() {
+                if !self.watches.contains_key(&i) {
+                    if let Ok(w) = JointWatch::new(JointThresholds::default()) {
+                        self.watches.insert(i, w);
+                    }
+                }
+                joint = Some(crate::joints::sample_on(
+                    now,
+                    &slot.config.id,
+                    &observations,
+                    &channels,
+                ));
             }
             let prefix = format!("{}/", slot.config.id);
             for o in observations {

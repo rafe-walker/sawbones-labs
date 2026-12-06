@@ -49,7 +49,6 @@ use sawbones_mcp::{Envelope, Progress, ToolResult};
 use sawbones_reading::{Unit, UtcNanos};
 use sawbones_supervisor::Origin;
 
-use crate::config::Kind;
 use crate::host::Host;
 use crate::shape::Vocab;
 use crate::store::decimal::{cmp_dec, parse as parse_dec};
@@ -483,7 +482,7 @@ fn sample(host: &Host, source: &str, since: Option<i64>) -> Option<Sample> {
     let slot = host.slot(instrument)?;
     // A tap serves counters, not measurements of the S.A.W.; what it hears
     // never reaches a condition.
-    if slot.config().kind == Kind::SerialTap {
+    if slot.has_capability("capture") {
         return None;
     }
     let poll_ms = slot.config().poll_ms;

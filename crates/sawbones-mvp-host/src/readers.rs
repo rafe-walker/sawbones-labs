@@ -49,6 +49,7 @@ use sawbones_driver_host::{
     LinkSet, ProcessExec, RemoteConfig, RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec,
     SubscribeSpec, SwapError, SwapTo, SysfsLink, Widening, WriteCheck,
 };
+use sawbones_driver_protocol::manifest::Capability;
 use sawbones_instrument::InstrumentKind;
 
 #[cfg(feature = "in-process-meter")]
@@ -127,6 +128,10 @@ fn serial(endpoint: &Endpoint) -> Result<(PathBuf, SerialSettings), InstrumentEr
 
 #[cfg(feature = "in-process-meter")]
 impl<L: Link> DriverFacts for Xdm1241<L> {
+    fn capabilities(&self) -> &[Capability] {
+        &[Capability::Dial {}]
+    }
+
     fn configurable(&mut self) -> Option<&mut dyn Configurable> {
         Some(self)
     }
@@ -163,6 +168,10 @@ impl<L: Link> DriverFacts for Xdm1241<L> {
 /// driver reported at its last poll, but only when the daemon's own parse of
 /// the meter's raw `FUNC?` reply agrees (#586); otherwise it is unknown.
 impl DriverFacts for RemoteInstrument {
+    fn capabilities(&self) -> &[Capability] {
+        &self.driver().manifest.capabilities
+    }
+
     fn configurable(&mut self) -> Option<&mut dyn Configurable> {
         Some(self)
     }
@@ -189,6 +198,65 @@ impl DriverFacts for RemoteInstrument {
 
     fn swap_driver(&mut self, to: SwapTo) -> Result<(), SwapFailure> {
         self.swap(to).map_err(swap_failure_of)
+    }
+}
+
+/// The in-process radar declares what the radar driver's manifest declares.
+#[cfg(feature = "in-process-radar")]
+impl<L: ListenLink> DriverFacts for Ld2410<L> {
+    fn capabilities(&self) -> &[Capability] {
+        &[Capability::ListenQuiet {}]
+    }
+
+    fn dial_effect(&self) -> Option<ConfigEffect> {
+        // No dial: a listen-only radar.
+        Some(ConfigEffect::InstrumentOnly)
+    }
+}
+
+/// The in-process iron declares what the iron driver's manifest declares.
+#[cfg(feature = "in-process-iron")]
+pub struct InProcessIron<G: GattSource> {
+    iron: Pinecil<G>,
+    caps: [Capability; 1],
+}
+
+#[cfg(feature = "in-process-iron")]
+impl<G: GattSource> Instrument for InProcessIron<G> {
+    fn id(&self) -> &sawbones_reading::Ident {
+        self.iron.id()
+    }
+
+    fn kind(&self) -> InstrumentKind {
+        self.iron.kind()
+    }
+
+    fn identify(&mut self) -> Result<Identity, InstrumentError> {
+        self.iron.identify()
+    }
+
+    fn poll(&mut self) -> Result<Vec<sawbones_reading::Observation>, InstrumentError> {
+        self.iron.poll()
+    }
+
+    fn health(&self) -> Health {
+        self.iron.health()
+    }
+
+    fn refused_identity(&self) -> Option<Identity> {
+        self.iron.refused_identity()
+    }
+}
+
+#[cfg(feature = "in-process-iron")]
+impl<G: GattSource> DriverFacts for InProcessIron<G> {
+    fn capabilities(&self) -> &[Capability] {
+        &self.caps
+    }
+
+    fn dial_effect(&self) -> Option<ConfigEffect> {
+        // No dial: a soldering iron.
+        Some(ConfigEffect::InstrumentOnly)
     }
 }
 
@@ -244,6 +312,10 @@ impl Instrument for NoSettings {
 }
 
 impl DriverFacts for NoSettings {
+    fn capabilities(&self) -> &[Capability] {
+        &self.0.driver().manifest.capabilities
+    }
+
     fn dial_effect(&self) -> Option<ConfigEffect> {
         // No dial: a sensor without settings, or a listen-only tap.
         Some(ConfigEffect::InstrumentOnly)
@@ -538,7 +610,7 @@ pub fn radar<L: ListenLink + 'static>(
     link: L,
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
-    Ok(Driver::Plain(Box::new(Ld2410::new(
+    Ok(Driver::Facts(Box::new(Ld2410::new(
         config.id.clone(),
         endpoint,
         link,
@@ -930,12 +1002,15 @@ pub fn iron<G: GattSource + 'static>(
     gatt: G,
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
-    Ok(Driver::Plain(Box::new(Pinecil::new(
-        config.id.clone(),
-        config.label.as_str(),
-        gatt,
-        Arc::clone(clock),
-    )?)))
+    Ok(Driver::Facts(Box::new(InProcessIron {
+        iron: Pinecil::new(
+            config.id.clone(),
+            config.label.as_str(),
+            gatt,
+            Arc::clone(clock),
+        )?,
+        caps: [crate::host::joint_capability()],
+    })))
 }
 
 /// A sysfs or brain reader for `config`, its directory found afresh.

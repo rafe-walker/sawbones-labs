@@ -305,6 +305,9 @@ impl<L: ListenLink, W: Write> HostTap<L, W> {
 }
 
 impl<L: ListenLink, W: Write> DriverFacts for HostTap<L, W> {
+    fn capabilities(&self) -> &[sawbones_driver_protocol::manifest::Capability] {
+        &[sawbones_driver_protocol::manifest::Capability::Capture {}]
+    }
     fn dial_effect(&self) -> Option<sawbones_instrument::ConfigEffect> {
         // No dial: a sensor without settings, or a listen-only tap.
         Some(sawbones_instrument::ConfigEffect::InstrumentOnly)

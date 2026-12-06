@@ -33,7 +33,6 @@ use sawbones_reading::{Ident, UtcNanos};
 use super::{Driver, Energy, Host, Kind, Slot, SlotState, SwapFailure};
 use crate::config::{Config, DriverEntry, InstrumentConfig};
 use sawbones_driver_host::Widening;
-use sawbones_joint::{JointThresholds, JointWatch};
 
 /// What happened to a driver, for the journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -403,11 +402,6 @@ impl Host {
         self.watches.remove(&i);
         if config.kind == Kind::Km003c {
             self.energy.insert(i, Energy::new(config.poll_ms));
-        }
-        if config.kind == Kind::Pinecil {
-            if let Ok(w) = JointWatch::new(JointThresholds::default()) {
-                self.watches.insert(i, w);
-            }
         }
         self.bump_epoch();
         self.events.push(LifecycleEvent {
