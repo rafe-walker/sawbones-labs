@@ -253,6 +253,7 @@
    "deadline_ms": 10000
   }
  ],
+ "safety": "passive_net",
  "failure_modes": [
   {
    "symptom": "no readings and the instrument is withheld as absent",

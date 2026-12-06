@@ -206,6 +206,7 @@
    "heater": "heater"
   }
  ],
+ "safety": "bluez_gatt",
  "failure_modes": [
   {
    "symptom": "no readings and the instrument is withheld as absent",

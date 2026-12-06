@@ -529,6 +529,12 @@ pub struct Manifest {
     /// out again on serialising, so such a manifest keeps its bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<Capability>,
+    /// The name of the write-safety table for this driver's family. The
+    /// tables are built into the daemon from reviewed files; the name only
+    /// picks one. Absent, or a name the daemon does not know, means no writes
+    /// and no commands at all. Left out again on serialising when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<String>,
 }
 
 /// A piece of a write template.
@@ -898,6 +904,11 @@ impl Manifest {
         {
             return rule("failure modes are too many or too long");
         }
+        if let Some(name) = &self.safety {
+            if !valid_name(name) {
+                return rule("safety table name is not [a-z0-9_.]{1,32}");
+            }
+        }
         unique(self.capabilities.iter().map(Capability::name), "capability")?;
         for cap in &self.capabilities {
             let chans = cap.channels();
@@ -1003,6 +1014,29 @@ mod tests {
             &format!("\"capabilities\": {list}, \"links\""),
             1,
         )
+    }
+
+    #[test]
+    fn regression_534_safety_table_manifest_without_safety_parses_and_keeps_its_bytes() {
+        let m = sample();
+        assert_eq!(m.safety, None);
+        assert!(!serde_json::to_string(&m).unwrap().contains("safety"));
+    }
+
+    #[test]
+    fn regression_534_safety_table_manifest_name_round_trips_and_a_bad_name_is_refused() {
+        let with = |name: &str| {
+            SAMPLE.replacen(
+                "\"links\"",
+                &format!("\"safety\": \"{name}\", \"links\""),
+                1,
+            )
+        };
+        let m = Manifest::parse(with("scpi_meter").as_bytes()).unwrap();
+        assert_eq!(m.safety.as_deref(), Some("scpi_meter"));
+        for bad in ["", "Scpi", "a/b", "../x", "a-b", "x y", &"a".repeat(33)] {
+            assert!(Manifest::parse(with(bad).as_bytes()).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

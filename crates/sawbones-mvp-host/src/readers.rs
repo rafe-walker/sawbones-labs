@@ -44,12 +44,13 @@ use sawbones_sysfs_sensors::{Dht22, Ds18b20, KionixAccel, Sht45};
 #[cfg(feature = "in-process-meter")]
 use sawbones_xdm1241::{ChannelStatus, Function, Settings, Xdm1241};
 
+use sawbones_driver_host::safety::safety_table;
 use sawbones_driver_host::{
-    widening, Admission, AdmittedDriver, CommandLink, CommandTable, DenyAllWrites, HostLink,
-    LinkSet, ProcessExec, RemoteConfig, RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec,
-    SubscribeSpec, SwapError, SwapTo, SysfsLink, Widening, WriteCheck,
+    widening, Admission, AdmittedDriver, CommandLink, DenyAllWrites, HostLink, LinkSet,
+    ProcessExec, RemoteConfig, RemoteInstrument, RemoteState, SpawnSpec, SubscribeSpec, SwapError,
+    SwapTo, SysfsLink, Widening, WriteCheck,
 };
-use sawbones_driver_protocol::manifest::Capability;
+use sawbones_driver_protocol::manifest::{Capability, Manifest};
 use sawbones_instrument::InstrumentKind;
 
 #[cfg(feature = "in-process-meter")]
@@ -350,22 +351,26 @@ pub const DRIVER_SPAWNER_SOCKET: &str = "/run/saw-driver-spawn/spawn.sock";
 /// # Errors
 ///
 /// A host-written reason: a file is missing, a hash is not the signed one, the
-/// manifest is not valid, or the safety table does not load.
+/// manifest is not valid, the safety table does not load, or the table is not
+/// one for a link the manifest declares.
 pub fn admit_meter_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
-    admit_driver(entry, Kind::Xdm1241)
+    admit_driver(entry)
 }
 
-/// Admits the driver `entry` names for an instrument of kind `kind`, as
-/// [`admit_meter_driver`] does. The meter's driver gets the SCPI safety table
-/// and the iron's the BlueZ command table (reads and one connect, never a
-/// write); every other kind has no table, and **a family with no table gets
-/// no writes and runs no commands at all** (`docs/driver-contract.md`, 3.2),
-/// which is right for the read-only sensors.
+/// Admits the driver `entry` names, as [`admit_meter_driver`] does. The safety
+/// table is the one the driver's manifest names (`safety`, #534 step 9b),
+/// looked up in the daemon's closed registry of built-in tables; the owner
+/// sees the name through the signed manifest hash. **A manifest with no
+/// `safety`, or one the registry does not know, gets no writes and runs no
+/// commands at all** (`docs/driver-contract.md`, 3.2), which is right for the
+/// read-only sensors. A table is only used for the link kind it was written
+/// for: a manifest that names a table but does not declare that link is
+/// refused.
 ///
 /// # Errors
 ///
 /// As [`admit_meter_driver`].
-pub fn admit_driver(entry: &DriverEntry, kind: Kind) -> Result<SwapTo, String> {
+pub fn admit_driver(entry: &DriverEntry) -> Result<SwapTo, String> {
     let admitted = AdmittedDriver::load(&Admission {
         name: entry.name.clone(),
         version: entry.version.clone(),
@@ -375,18 +380,7 @@ pub fn admit_driver(entry: &DriverEntry, kind: Kind) -> Result<SwapTo, String> {
         manifest_sha256: entry.manifest_sha256.clone(),
     })
     .map_err(|e| format!("driver not admitted: {e}"))?;
-    let write_check: Box<dyn WriteCheck> = match kind {
-        Kind::Xdm1241 => {
-            Box::new(ScpiMeterTable::builtin().map_err(|e| format!("driver safety table: {e}"))?)
-        }
-        Kind::Pinecil => {
-            Box::new(CommandTable::bluez_gatt().map_err(|e| format!("driver safety table: {e}"))?)
-        }
-        Kind::Netcheck => {
-            Box::new(CommandTable::passive_net().map_err(|e| format!("driver safety table: {e}"))?)
-        }
-        _ => Box::new(DenyAllWrites),
-    };
+    let write_check = write_check_for(&admitted.manifest)?;
     Ok(SwapTo {
         driver: Arc::new(admitted),
         spawn: SpawnSpec {
@@ -398,6 +392,23 @@ pub fn admit_driver(entry: &DriverEntry, kind: Kind) -> Result<SwapTo, String> {
         },
         write_check,
     })
+}
+
+/// The write check the manifest's `safety` name gives: the registry's table,
+/// or [`DenyAllWrites`] for no name or an unknown one. A table written for a
+/// link kind the manifest does not declare is refused (fail closed).
+pub(crate) fn write_check_for(manifest: &Manifest) -> Result<Box<dyn WriteCheck>, String> {
+    let Some(name) = manifest.safety.as_deref() else {
+        return Ok(Box::new(DenyAllWrites));
+    };
+    match safety_table(name)? {
+        None => Ok(Box::new(DenyAllWrites)),
+        Some(t) if manifest.links.contains(&t.link) => Ok(t.check),
+        Some(t) => Err(format!(
+            "driver not admitted: safety table {name} is for a {:?} link, which the manifest does not declare",
+            t.link
+        )),
+    }
 }
 
 /// What the daemon's host reloads with: the real openers, and the drivers
@@ -426,7 +437,7 @@ impl Attacher for RealAttacher {
             .driver
             .as_ref()
             .ok_or_else(|| "the instrument names no driver".to_owned())?;
-        admit_driver(entry, config.kind)
+        admit_driver(entry)
     }
 }
 
@@ -483,7 +494,7 @@ pub fn driver_sensor(
     entry: &DriverEntry,
     dir: &SysfsDir,
 ) -> Result<Driver, InstrumentError> {
-    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let to = admit_driver(entry).map_err(InstrumentError::Io)?;
     let kind = if config.kind == Kind::Km003c {
         InstrumentKind::UsbPowerMeter
     } else {
@@ -562,7 +573,7 @@ pub fn driver_radar<L: ListenLink + Send + 'static>(
     link: L,
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
-    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let to = admit_driver(entry).map_err(InstrumentError::Io)?;
     let channels: Vec<sawbones_reading::Ident> = to
         .driver
         .manifest
@@ -643,7 +654,7 @@ pub fn driver_brain(
     sys: &Path,
     proc: &Path,
 ) -> Result<Driver, InstrumentError> {
-    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let to = admit_driver(entry).map_err(InstrumentError::Io)?;
     let mut remote = RemoteConfig::new(
         config.id.clone(),
         InstrumentKind::BrainHealth,
@@ -702,7 +713,7 @@ pub fn driver_netcheck_with(
     exec: impl sawbones_driver_host::CommandExec + 'static,
     ethtool: &str,
 ) -> Result<Driver, InstrumentError> {
-    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let to = admit_driver(entry).map_err(InstrumentError::Io)?;
     let command = CommandLink::new(exec)
         .program("ethtool", ethtool)
         .fixed("interface", interface.as_str());
@@ -769,7 +780,7 @@ pub fn driver_iron_with(
     exec: impl sawbones_driver_host::CommandExec + 'static,
     busctl: &str,
 ) -> Result<Driver, InstrumentError> {
-    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let to = admit_driver(entry).map_err(InstrumentError::Io)?;
     let link = CommandLink::new(exec)
         .program("busctl", busctl)
         .fixed("device", adapter.device_path(address));
@@ -839,7 +850,7 @@ pub fn driver_tap<L: ListenLink + Send + 'static, W: std::io::Write + Send + 'st
     clock: &Arc<dyn Clock>,
 ) -> Result<Driver, InstrumentError> {
     let settings = tap_settings(&config.endpoint)?;
-    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let to = admit_driver(entry).map_err(InstrumentError::Io)?;
     let (capturing, capture) = TapCapture::new(&config.label, &settings, link, out, clock)?;
     let mut remote = RemoteConfig::new(
         config.id.clone(),
@@ -1278,6 +1289,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn manifest_with(safety: Option<&str>, links: &str) -> Manifest {
+        const OWON: &str = include_str!("../../saw-driver-owon-xdm/manifest.json");
+        let mut text = OWON.to_owned();
+        text = text.replace("\"safety\": \"scpi_meter\",", "");
+        let links_at = text.find("\"links\": [").unwrap();
+        let end = links_at + text[links_at..].find(']').unwrap() + 1;
+        text.replace_range(links_at..end, &format!("\"links\": {links}"));
+        if let Some(name) = safety {
+            text = text.replacen(
+                "\"links\"",
+                &format!("\"safety\": \"{name}\", \"links\""),
+                1,
+            );
+        }
+        Manifest::parse(text.as_bytes()).unwrap()
+    }
+
+    fn denies_everything(check: &dyn WriteCheck) -> bool {
+        check
+            .check(&sawbones_driver_host::WriteRequest {
+                family: "owon.xdm",
+                frame: "f",
+                bytes: b"*IDN?\n",
+                claimed_effect: sawbones_instrument::ConfigEffect::InstrumentOnly,
+            })
+            .is_err()
+    }
+
+    #[test]
+    fn regression_534_safety_table_absent_or_unknown_name_denies_all_writes_at_admission() {
+        for safety in [None, Some("no_such_table"), Some("scpi_meter_v2")] {
+            let m = manifest_with(safety, "[\"serial\"]");
+            let check = write_check_for(&m).unwrap();
+            assert!(denies_everything(check.as_ref()), "{safety:?}");
+            assert!(check.dial_table().is_none());
+        }
+        // The named table, on its link, does allow the meter's own query.
+        let m = manifest_with(Some("scpi_meter"), "[\"serial\"]");
+        assert!(!denies_everything(write_check_for(&m).unwrap().as_ref()));
+    }
+
+    #[test]
+    fn regression_534_safety_table_on_the_wrong_link_kind_is_refused() {
+        // The SCPI table is for a serial link; a manifest that names it and
+        // declares only a command link (or none) is not admitted.
+        for links in ["[\"command\"]", "[\"sysfs\"]", "[\"none\"]"] {
+            let m = manifest_with(Some("scpi_meter"), links);
+            assert!(write_check_for(&m).is_err(), "{links}");
+        }
+        // The command tables on a serial link.
+        for name in ["bluez_gatt", "passive_net"] {
+            let m = manifest_with(Some(name), "[\"serial\"]");
+            assert!(write_check_for(&m).is_err(), "{name}");
+        }
     }
 
     fn clock() -> Arc<dyn Clock> {

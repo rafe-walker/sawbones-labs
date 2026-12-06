@@ -477,6 +477,7 @@
    "kind": "dial"
   }
  ],
+ "safety": "scpi_meter",
  "failure_modes": [
   {
    "symptom": "no readings and the instrument is withheld as absent",

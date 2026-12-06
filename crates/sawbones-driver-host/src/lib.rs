@@ -39,6 +39,7 @@ pub mod dial;
 pub mod launch;
 pub mod process;
 pub mod remote;
+pub mod safety;
 pub mod sandbox;
 pub mod scpi;
 pub mod simkit;
