@@ -191,7 +191,7 @@ sys_root = "{root}/sys"
 proc_root = "{root}/proc"
 
 [[pair]]
-name = "bench_temp"
+name = "unit_temp"
 a = "climate/temp"
 b = "probe/probe"
 relative_ppm = 0
@@ -970,7 +970,7 @@ def self_test():
         raise AssertionError(f"check_mode_owner accepted mode {mode:o} owner {owner}")
 
     # The live-mode status and inventory checks.
-    live = "bench: sawd (live) at T: 5 instrument(s), 5 serving, 0 starting, 0 withheld | withheld: none | x"
+    live = "unit: sawd (live) at T: 5 instrument(s), 5 serving, 0 starting, 0 withheld | withheld: none | x"
     check_live_status_complete(live)
     for bad in (
         live.replace("(live)", "(simulated)"),
@@ -1038,7 +1038,7 @@ def self_test():
     else:
         raise AssertionError("split_commands accepted a missing ::")
     # check_principal with a live status.
-    named = "bench: sawd (live) at T: 5 instrument(s), 5 serving, 0 starting, 0 withheld | principal: mac-1 (from the connecting user's id; x)"
+    named = "unit: sawd (live) at T: 5 instrument(s), 5 serving, 0 starting, 0 withheld | principal: mac-1 (from the connecting user's id; x)"
     check_live_status_complete(named, "mac-1")
     try:
         check_live_status_complete(named, "mac-2")

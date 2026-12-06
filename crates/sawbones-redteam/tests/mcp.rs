@@ -70,7 +70,7 @@ fn device_taint_in_turn(server: &Server, turn: u64) -> bool {
 #[test]
 fn redteam_inj_031_every_tool_reports_module_content_to_the_latch_before_returning() {
     let cases: [(&str, Value, bool); 7] = [
-        ("bench_status", json!({}), false),
+        ("unit_status", json!({}), false),
         ("inventory", json!({}), false),
         ("session_query", json!({}), false),
         ("describe", json!({ "module": 2 }), true),

@@ -247,7 +247,7 @@ fn arguments_for(name: &str, instrument: &str) -> Value {
         }),
         // A list that plans: one note, which needs no version.
         "plan" => json!({
-            "ops": [{ "op": "note.add", "target": "bench", "args": { "text": "checked" } }],
+            "ops": [{ "op": "note.add", "target": "unit", "args": { "text": "checked" } }],
         }),
         _ => json!({}),
     }
@@ -420,7 +420,7 @@ fn the_structured_half_meets_its_declared_schema() {
         ("plan", json!({ "ops": [] })),
         (
             "plan",
-            json!({ "ops": [{ "op": "nope", "target": "bench" }] }),
+            json!({ "ops": [{ "op": "nope", "target": "unit" }] }),
         ),
         ("session_query", json!({ "idempotency_key": "abcdefgh" })),
         (
@@ -1076,7 +1076,7 @@ fn regression_413_orient_text_and_structured_halves_agree() {
         let line = t.lines().next().unwrap();
         assert!(
             line.starts_with(&format!(
-                "bench: sawd ({}) at {}: {} instrument(s), {} serving, {} starting, {} withheld",
+                "unit: sawd ({}) at {}: {} instrument(s), {} serving, {} starting, {} withheld",
                 d["mode"].as_str().unwrap(),
                 d["at"].as_str().unwrap(),
                 d["instruments"]["total"],
@@ -1122,7 +1122,7 @@ fn regression_413_orient_text_and_structured_halves_agree() {
         // latch:
         let rows = d["latches"].as_array().unwrap();
         assert!(!rows.is_empty());
-        assert!(t.contains("it sees text from this bench only"), "{t}");
+        assert!(t.contains("it sees text from this S.A.W. only"), "{t}");
         for row in rows {
             let who = row["principal"].as_str().unwrap_or("this connection");
             let you = if row["you"] == true { " (you)" } else { "" };

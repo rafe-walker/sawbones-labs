@@ -305,7 +305,7 @@ pub const CHANNELS: [&str; 55] = [
 
 /// The subjects of versions that are not instruments.
 pub const SUBJECTS: [&str; 8] = [
-    "bench",
+    "unit",
     "crosscheck",
     "energy",
     "joints",

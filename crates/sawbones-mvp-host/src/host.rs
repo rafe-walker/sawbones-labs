@@ -1765,7 +1765,7 @@ impl Host {
     /// `allow_stimulus = true` (decision #311). Every request is logged with
     /// its effect, refused or not.
     ///
-    /// Not served as an MCP tool: the bench MVP's tool list is read class
+    /// Not served as an MCP tool: the S.A.W. MVP's tool list is read class
     /// only (see the crate docs and #272).
     ///
     /// # Errors
@@ -1929,7 +1929,7 @@ mod tests {
         assert!(text.contains("#311"));
         assert!(text.contains("the person turns the dial"));
         // On purpose (#332 review): no refusal an agent reads points it at
-        // the override, which stays off on the bench MVP.
+        // the override, which stays off on the S.A.W. MVP.
         assert!(!text.contains("allow_stimulus"));
         let on = ConfigureRefusal::DialOnStimulusFunction.to_string();
         assert!(!on.contains("allow_stimulus"));

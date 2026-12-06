@@ -125,7 +125,7 @@ pub enum Guarantee {
     /// Steps run in order and stop at the first failure; nothing is undone.
     OrderedStop,
     /// Every step lands, or each landed step's inverse runs in reverse
-    /// order. On paper only for the bench MVP.
+    /// order. On paper only for the S.A.W. MVP.
     Compensated,
 }
 
@@ -351,7 +351,7 @@ pub struct ObjectRef {
     pub kind: String,
     /// Its id (`pl-7`).
     pub id: String,
-    /// Its scope (`bench/dmm1`).
+    /// Its scope (`unit/dmm1`).
     pub scope: String,
 }
 
@@ -788,7 +788,7 @@ mod tests {
             object: ObjectRef {
                 kind: "plan".into(),
                 id: "pl-7".into(),
-                scope: "bench/dmm1".into(),
+                scope: "unit/dmm1".into(),
             },
             changed: Vec::new(),
             items: outcomes

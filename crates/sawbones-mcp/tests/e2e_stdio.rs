@@ -140,7 +140,7 @@ fn initialize_list_and_call_every_tool_over_stdio() {
     assert_eq!(
         names,
         [
-            "bench_status",
+            "unit_status",
             "inventory",
             "describe",
             "read",
@@ -148,10 +148,10 @@ fn initialize_list_and_call_every_tool_over_stdio() {
         ]
     );
 
-    let (status, err) = c.call("bench_status", json!({}));
+    let (status, err) = c.call("unit_status", json!({}));
     assert!(!err);
     assert_eq!(status.lines().count(), 1, "one status line: {status}");
-    assert!(status.starts_with("bench (simulated)"));
+    assert!(status.starts_with("unit (simulated)"));
     assert!(status.contains("3 enrolled, 3 available"), "{status}");
     assert!(status.contains("rail A off, rail B off, fault none"));
     assert!(status.contains("latch: tripped by supervisor start"));
@@ -204,7 +204,7 @@ fn initialize_list_and_call_every_tool_over_stdio() {
     assert!(manifest.contains("call describe for the text"));
     assert!(!manifest.contains("UNTRUSTED_DATA"));
 
-    let (status, _) = c.call("bench_status", json!({}));
+    let (status, _) = c.call("unit_status", json!({}));
     assert!(status.contains("2 stored handle(s)"), "{status}");
     assert!(status.contains("latch: tripped by device input"));
 
@@ -235,7 +235,7 @@ fn only_read_class_tools_exist_and_the_invoke_names_are_not_callable() {
         assert_eq!(reply["error"]["message"], "unknown tool");
     }
     // The server still answers afterwards.
-    let (_, err) = c.call("bench_status", json!({}));
+    let (_, err) = c.call("unit_status", json!({}));
     assert!(!err);
 }
 

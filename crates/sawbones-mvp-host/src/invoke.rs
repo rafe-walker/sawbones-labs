@@ -242,7 +242,7 @@ pub trait UnitFacts {
     ) -> Result<capture::Spec, capture::Refusal> {
         Err(capture::Refusal {
             code: "not_in_this_phase",
-            reason: "this bench keeps no captures here",
+            reason: "this S.A.W. keeps no captures here",
         })
     }
 }
@@ -503,7 +503,7 @@ impl Shape {
 
     /// A plan's shape: every step not applied.
     fn of_plan(id: &str, steps: &[PlannedStep], g: journal::Guarantee) -> Shape {
-        let mut s = Shape::bare("plan", id, "bench");
+        let mut s = Shape::bare("plan", id, "unit");
         s.guarantee = rguarantee(g);
         s.items = steps
             .iter()
@@ -527,7 +527,7 @@ impl Shape {
         let mut s = Shape::bare(
             kind.map_or("operation", object_word),
             target.as_ref().map_or("none", Target::as_str),
-            "bench",
+            "unit",
         );
         s.items.push(Item {
             index: 0,
@@ -659,7 +659,7 @@ fn refusal_parts(r: &PlanRefusal) -> (&'static str, &'static str) {
             .unwrap_or(("invalid_arguments", "check the operation")),
         PlanRefusal::Guarantee { .. } => (
             "guarantee_unavailable",
-            "the bench cannot meet the guarantee asked for",
+            "the S.A.W. cannot meet the guarantee asked for",
         ),
     }
 }
@@ -700,7 +700,7 @@ pub struct Call<'a> {
 pub struct SafeLane {
     holds: HoldStore,
     notes: NoteLog,
-    /// The requests made to the person at the bench (`operator.request`).
+    /// The requests made to the person at the S.A.W. (`operator.request`).
     jobs: OperatorJobs,
     /// The captures (`capture.start`, `capture.stop`, `job.cancel`).
     captures: CaptureLane,
@@ -811,7 +811,7 @@ fn precheck(
 fn unit_proof() -> Effect {
     Effect::Proof {
         verdict: Verdict::VerifiedSelfReported,
-        source: Target::new("bench").ok(),
+        source: Target::new("unit").ok(),
         age_ms: 0,
         from: None,
         to: None,
@@ -1066,7 +1066,7 @@ fn execute(
             proof.push(Proof {
                 step: *i,
                 verdict: ProofVerdict::VerifiedSelfReported,
-                source: "bench".to_owned(),
+                source: "unit".to_owned(),
                 age_ms: Some(0),
             });
         }
@@ -1162,7 +1162,7 @@ impl SafeLane {
         &self.notes
     }
 
-    /// The requests made to the person at the bench.
+    /// The requests made to the person at the S.A.W..
     #[must_use]
     pub fn jobs(&self) -> &OperatorJobs {
         &self.jobs
@@ -1203,7 +1203,7 @@ impl SafeLane {
         let tripped = latch != JLatch::Clear;
         let bare = |code: &str, fix: &str| {
             refused(
-                Shape::bare("none", "none", "bench"),
+                Shape::bare("none", "none", "unit"),
                 tripped,
                 code,
                 fix,
@@ -1272,7 +1272,7 @@ impl SafeLane {
         let Some(journal) = journal.filter(|j| !j.is_poisoned()) else {
             return bare(
                 "journal_unavailable",
-                "the intent journal cannot be written, so the bench makes no change",
+                "the intent journal cannot be written, so the S.A.W. makes no change",
             );
         };
 
@@ -1308,7 +1308,7 @@ impl SafeLane {
         };
         let shape_now = match &request {
             Request::Plan(id) => {
-                Shape::bare("plan", if is_plan_id(id) { id } else { "none" }, "bench")
+                Shape::bare("plan", if is_plan_id(id) { id } else { "none" }, "unit")
             }
             Request::Direct(op) => Shape::of_op(op),
         };
@@ -1496,7 +1496,7 @@ impl SafeLane {
                     ),
                     _ => (
                         "journal_unavailable",
-                        "the intent journal cannot be written, so the bench makes no change",
+                        "the intent journal cannot be written, so the S.A.W. makes no change",
                     ),
                 };
                 return refused(
@@ -1541,13 +1541,13 @@ impl SafeLane {
                     .map_or("operation", object_word)
                     .to_owned(),
                 id,
-                scope: "bench".to_owned(),
+                scope: "unit".to_owned(),
             }
         } else {
             ObjectRef {
                 kind: "plan".to_owned(),
                 id: record.id(),
-                scope: "bench".to_owned(),
+                scope: "unit".to_owned(),
             }
         };
         let touched = matches!(ex.situation, Situation::Refused { .. });
@@ -1587,7 +1587,7 @@ impl SafeLane {
                 // What the person is to be asked, written by the host. The
                 // agent carries it to the bench in chat.
                 for t in &notices {
-                    r.line.push_str(" Ask the person at the bench: ");
+                    r.line.push_str(" Ask the person at the S.A.W.: ");
                     r.line.push_str(t);
                 }
                 r
@@ -1697,7 +1697,7 @@ fn revalidate(
 fn in_flight(journal: &Journal, intent: u64, tripped: bool) -> Reply {
     let Some(input) = in_flight_input(journal, intent, tripped) else {
         return refused(
-            Shape::bare("none", "none", "bench"),
+            Shape::bare("none", "none", "unit"),
             tripped,
             "journal_unavailable",
             "the intent journal has no such intent",
@@ -1768,7 +1768,7 @@ fn base_input(
         object: ObjectRef {
             kind: "intent".to_owned(),
             id: e.handle(),
-            scope: "bench".to_owned(),
+            scope: "unit".to_owned(),
         },
         changed: Vec::new(),
         items,
@@ -1878,7 +1878,7 @@ fn reconstruct(
         .map(|it| Proof {
             step: it.index,
             verdict: ProofVerdict::VerifiedSelfReported,
-            source: "bench".to_owned(),
+            source: "unit".to_owned(),
             age_ms: None,
         })
         .collect();

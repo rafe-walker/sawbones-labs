@@ -1,6 +1,6 @@
 //! # sawbones-fakes: TEST ONLY
 //!
-//! Device fakes for the bench MVP at the operating-system level, with fault
+//! Device fakes for the S.A.W. MVP at the operating-system level, with fault
 //! injection (issue #335).
 //!
 //! **The fakes are built from the same unverified vendor documents as the

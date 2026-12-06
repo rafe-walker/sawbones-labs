@@ -75,7 +75,7 @@ fn op(kind: &str, target: &str, args: Value) -> OpRequest {
 }
 
 fn note(text: &str) -> OpRequest {
-    op("note.add", "bench", serde_json::json!({ "text": text }))
+    op("note.add", "unit", serde_json::json!({ "text": text }))
 }
 
 fn hold(target: &str) -> OpRequest {
@@ -170,7 +170,7 @@ fn any_refused_step_means_no_plan_id_and_every_step_says_why() {
                 op("rail.set", "rail-a", serde_json::json!({})),
                 op(
                     "note.add",
-                    "bench",
+                    "unit",
                     serde_json::json!({ "text": "x", "extra": 1 }),
                 ),
             ],
