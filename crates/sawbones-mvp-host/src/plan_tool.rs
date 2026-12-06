@@ -1437,13 +1437,13 @@ mod tests {
             assert!(!r.text.contains(echoed), "{}", r.text);
         }
         // The step is named by its position and kind; a resolved target
-        // (`bench`) is still shown.
+        // (`unit`) is still shown.
         assert!(
             r.text.contains("step 1: note.add (target not shown)"),
             "{}",
             r.text
         );
-        assert!(r.text.contains("step 5: note.add bench:"), "{}", r.text);
+        assert!(r.text.contains("step 5: note.add unit:"), "{}", r.text);
     }
 
     #[test]
