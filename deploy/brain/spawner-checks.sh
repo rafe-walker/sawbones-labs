@@ -143,19 +143,37 @@ fi
 # 8. prlimit64: the launcher sets RLIMIT_CORE to 0 before its seccomp filters,
 #    and a refusal stops the driver. The unit denies ~@resources and others;
 #    prlimit64 (and setrlimit) must not be in a denied set on this systemd.
-denied=''
-for set in @resources @mount @swap @reboot @raw-io @module @debug; do
-    if systemd-analyze syscall-filter --no-pager "$set" 2>/dev/null | grep -qwE 'prlimit64'; then
-        denied="$denied $set"
-    fi
-done
+#    The sets come from the installed unit's SystemCallFilter=~ line, so
+#    they cannot drift from it. A positive control (@known must list
+#    prlimit64, and every set must print something) stops an empty or failed
+#    systemd-analyze from reading as a pass.
+PR_ROW="prlimit64 is not in a set the unit denies"
+sets=$(systemctl cat --no-pager "$UNIT" 2>/dev/null \
+    | sed -n 's/^SystemCallFilter=~//p' | tr ' ' '\n' | grep '^@' | sort -u | tr '\n' ' ')
+[ -n "$sets" ] || sets='@resources @mount @swap @reboot @raw-io @module @debug'
 sdver=$(systemd-analyze --version 2>/dev/null | awk 'NR == 1 { print $2 }')
 if ! command -v systemd-analyze >/dev/null 2>&1; then
-    row SPAWN_PRLIMIT "prlimit64 is not in a set the unit denies" "not present" "no systemd-analyze"
-elif [ -z "$denied" ]; then
-    row SPAWN_PRLIMIT "prlimit64 is not in a set the unit denies" pass "systemd $sdver"
+    row SPAWN_PRLIMIT "$PR_ROW" "not present" "no systemd-analyze"
+elif ! systemd-analyze syscall-filter --no-pager @known 2>/dev/null | grep -qw 'prlimit64'; then
+    row SPAWN_PRLIMIT "$PR_ROW" fail "systemd $sdver: syscall-filter @known does not list prlimit64, so its sets cannot be trusted"
 else
-    row SPAWN_PRLIMIT "prlimit64 is not in a set the unit denies" fail "systemd $sdver puts prlimit64 in:$denied; the launcher's RLIMIT_CORE call will be refused"
+    denied=''
+    unknown=''
+    for set in $sets; do
+        out=$(systemd-analyze syscall-filter --no-pager "$set" 2>/dev/null)
+        if [ -z "$out" ]; then
+            unknown="$unknown $set"
+        elif printf '%s\n' "$out" | grep -qw 'prlimit64'; then
+            denied="$denied $set"
+        fi
+    done
+    if [ -n "$denied" ]; then
+        row SPAWN_PRLIMIT "$PR_ROW" fail "systemd $sdver puts prlimit64 in:$denied; the launcher's RLIMIT_CORE call will be refused"
+    elif [ -n "$unknown" ]; then
+        row SPAWN_PRLIMIT "$PR_ROW" fail "systemd $sdver printed nothing for:$unknown"
+    else
+        row SPAWN_PRLIMIT "$PR_ROW" pass "systemd $sdver; checked $sets"
+    fi
 fi
 
 # 9. The sandbox score, for a person to read.
