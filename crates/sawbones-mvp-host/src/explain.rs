@@ -133,7 +133,7 @@ pub struct Refusal {
 /// Every refusal code this host emits, from `failure(` and `error_coded(`
 /// in `src/` (`tests/explain.rs` checks that none is missing). Host-written
 /// text; nothing here comes from a device, a file or a client.
-pub const REFUSALS: [Refusal; 36] = [
+pub const REFUSALS: [Refusal; 41] = [
     Refusal {
         code: "invalid_arguments",
         tools: &[
@@ -432,6 +432,46 @@ pub const REFUSALS: [Refusal; 36] = [
         rule_word: "cursor_not_in_build",
         passes_when: "wait on a numeric condition for now; the cursor condition arrives with orient",
         needs_word: "cursor_is_built",
+    },
+    Refusal {
+        code: "invalid_band",
+        tools: &["plan"],
+        rule: "the request's band has no two sides: low is not below high",
+        rule_word: "band_has_no_two_sides",
+        passes_when: "send expect.low below expect.high",
+        needs_word: "band_has_two_sides",
+    },
+    Refusal {
+        code: "no_such_node",
+        tools: &["plan"],
+        rule: "the target of operator.request is not a node of the owner's signed configuration",
+        rule_word: "target_not_a_node",
+        passes_when: "target a node name that orient lists",
+        needs_word: "target_is_a_node",
+    },
+    Refusal {
+        code: "source_not_on_node",
+        tools: &["plan"],
+        rule: "expect.source is not the source the signed configuration gives the node",
+        rule_word: "source_not_the_nodes",
+        passes_when: "use the node's own source, which orient lists beside it",
+        needs_word: "source_is_the_nodes",
+    },
+    Refusal {
+        code: "band_reaches_noise",
+        tools: &["plan"],
+        rule: "the band includes zero or the source's noise floor, which an open circuit or a probe lying on the bench could satisfy",
+        rule_word: "band_reaches_noise_floor",
+        passes_when: "choose a band wholly above the noise floor or wholly below its negative",
+        needs_word: "band_clears_noise_floor",
+    },
+    Refusal {
+        code: "not_permitted",
+        tools: &["plan"],
+        rule: "the meter is on, or may be on, a function that applies a stimulus, so no placement request is made",
+        rule_word: "stimulus_function_possible",
+        passes_when: "the person turns the meter's dial to a measuring function and the host sees it on its next poll",
+        needs_word: "meter_on_measuring_function",
     },
 ];
 
