@@ -1,0 +1,75 @@
+[
+  {
+    "call": "before_restart",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Applied: 1 step landed and were shown.",
+    "outcome": "applied",
+    "repeat": "no",
+    "applied_count": 1,
+    "items": [
+      {
+        "step": "note.add",
+        "outcome": "applied"
+      }
+    ],
+    "guarantee": "all_or_nothing",
+    "lane": "safe",
+    "journal_entry": "<jr#1>",
+    "world": {
+      "holds": 0,
+      "notes": 1
+    }
+  },
+  {
+    "call": "replay_after_restart",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Same key, same request: the original call ran at <time>; no new effect",
+    "outcome": "applied",
+    "repeat": "no",
+    "replayed": true,
+    "applied_count": 1,
+    "world": {
+      "holds": 0,
+      "notes": 0
+    }
+  },
+  {
+    "call": "replay_with_a_dead_plan_id",
+    "principal": "agent-1",
+    "error": false,
+    "line": "Same key, same request: the original call ran at <time>; no new effect",
+    "outcome": "applied",
+    "repeat": "no",
+    "replayed": true,
+    "applied_count": 1,
+    "world": {
+      "holds": 0,
+      "notes": 0
+    }
+  },
+  {
+    "call": "query_after_restart",
+    "principal": "agent-1",
+    "error": false,
+    "view": "key",
+    "bound": true,
+    "intent": "<jr#1>",
+    "settled": true,
+    "outcome": {
+      "handle": "<jr#2>",
+      "word": "applied",
+      "code": null,
+      "settlement": "live"
+    },
+    "key_released": false
+  },
+  {
+    "call": "query_never_used",
+    "principal": "agent-1",
+    "error": false,
+    "view": "key",
+    "bound": false
+  }
+]

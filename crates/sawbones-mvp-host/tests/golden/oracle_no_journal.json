@@ -1,0 +1,8 @@
+[
+  {
+    "call": "query_no_journal",
+    "principal": "agent-1",
+    "error": true,
+    "code": "journal_unavailable"
+  }
+]

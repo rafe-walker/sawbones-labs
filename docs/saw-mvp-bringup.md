@@ -125,6 +125,8 @@ First boot is over **wired Ethernet**. Wi-Fi is set up later, on the brain itsel
 | **Agent records** | The `*IDN?` answer (model and firmware in the log; the serial stays out of the repo). Which hub port the meter is on, and its `ID_PATH`, filled into the udev rules (steps are in the rules file). Whether function changes answer `OK` or `nOK`. The resistor readings. |
 | **STOP if** | Nothing answers after the agent tries the documented flat commands (`*IDN?`, `MEAS1?`, `FUNC?`). Any lead in a current jack while measuring ohms. |
 
+**The meter through `sawd` (the driver).** The Pi build of `sawd` has no meter inside it: the meter runs as the driver program `saw-driver-owon-xdm`, which a small root service, the spawner, starts as the user `saw-driver` in its own cgroup. Once the meter answers `*IDN?` and its `ID_PATH` is in the udev rules, run the short command list in the [kit README, "First power-up: drivers and the meter"](../deploy/brain/README.md#first-power-up-drivers-and-the-meter-after-order-of-use): `install-drivers.sh` (spawner, drivers and the six `driver_*` lines for `saw.toml`), `spawner-checks.sh`, the meter entry in `/etc/sawbones/saw.toml` (start from `deploy/brain/saw.toml.first-power`), `systemctl restart sawd`, and `spawner-checks.sh` again. The agent records both tables (the `SPAWN_*` and `DRIVER_*` rows of the [tick-list](#arrival-checks-tick-list)) and an `orient` that shows the meter serving. **STOP if** `DRIVER_RUNNING` shows a driver with any capability, without `NoNewPrivs 1` or `Seccomp 2`, or outside the spawner's cgroup: stop `sawd` and report it (#586).
+
 The meter's USB-C port is for charging only and carries no data. Whether it can stay plugged in while measuring without adding noise is **to verify**: the agent compares readings with and without it.
 
 ### Step 7. KM003C in the PinePower chain, cross-checked against the meter
@@ -227,6 +229,17 @@ Every row has a stable KEY. `arrival-checks.sh` prints the same keys, so a resul
 | `TOOL_IW` | `/usr/sbin/iw` exists at that path | script | `sawbones-netcheck` |  |
 | `TOOL_BUSCTL` | `/usr/bin/busctl` exists at that path | script | `sawbones-pinecil` |  |
 | `METER_IDN` | Meter answers `*IDN?` through the isolator | person + agent | Step 6 |  |
+| `SPAWN_CONTROLLERS` | cgroup v2 with the memory, pids and cpu controllers (`cgroup_enable=memory` in `cmdline.txt`) | `spawner-checks.sh` | Step 6, #586 |  |
+| `SPAWN_ACTIVE` | `saw-driver-spawn.service` is active | `spawner-checks.sh` | Step 6, #586 |  |
+| `SPAWN_DELEGATE` | The spawner's cgroup delegates memory, pids and cpu (`Delegate=`, `DelegateSubgroup=`) | `spawner-checks.sh` | #586 |  |
+| `SPAWN_CGROUP_KILL` | `cgroup.kill` exists (kernel 5.14 or later) | `spawner-checks.sh` | #586 |  |
+| `SPAWN_CAPS` | The spawner holds only `CAP_CHOWN`, `CAP_KILL`, `CAP_SETGID`, `CAP_SETUID`, with no new privileges | `spawner-checks.sh` | #586 |  |
+| `SPAWN_SOCKET` | Spawner socket: folder root 0711, socket `sawbones` 0600 | `spawner-checks.sh` | #586 |  |
+| `SPAWN_USER` | `saw-driver` is not root, not `sawbones`, and in its own group only | `spawner-checks.sh` | #586 |  |
+| `SPAWN_PRLIMIT` | `prlimit64` is not in a system call set the spawner's unit denies (the launcher sets `RLIMIT_CORE`) | `spawner-checks.sh` | #586 |  |
+| `SPAWN_SECURITY` | `systemd-analyze security saw-driver-spawn` score, read by a person | `spawner-checks.sh` + person | #586 |  |
+| `DRIVER_RUNNING` | The meter's driver runs as `saw-driver` with no capabilities, `NoNewPrivs 1`, `Seccomp 2`, in a child cgroup of the spawner's | `spawner-checks.sh` | Step 6, #586 |  |
+| `DRIVER_KILLED` | Stopping `sawd` leaves no `saw-driver` process | person | #586 |  |
 | `METER_GROUND` | Meter data ground against its COM terminal | person | Step 6 |  |
 | `S2PI_FAN_FIT` | S2Pi fan plug and voltage against the 5 V header (before power) | person | Step 2 |  |
 | `PD_TRIGGER_OUT` | PD trigger output: screw terminals or solder pads | person | Step 8 |  |
@@ -242,7 +255,7 @@ Every row has a stable KEY. `arrival-checks.sh` prints the same keys, so a resul
 | `PINECIL_KNOWN` | Pinecil known to BlueZ (manual scan, pairing by the owner if needed), then one telemetry read through `busctl` | person + agent | `sawbones-pinecil` |  |
 | `PINECIL_LONG_READ` | One `ReadValue` returns all 56 bytes with no offset option | agent | `sawbones-pinecil` |  |
 | `BUS_GROUP` | Which group lets the service user call `org.bluez` on the system bus (Debian: `bluetooth`) | agent | `sawbones-pinecil`, `sawd.service` |  |
-| `ESP32_RESET` | Opening an ESP32's port (DTR and RTS rise) resets the board or not. Test each adapter: open its port with the device attached and watch whether it resets, then write `open_resets_device = "no"` or `"yes"` on that instrument in the host's file (default `untested`; `inventory` shows it and `bench_status` counts the untested ports). A port still `untested` is not sendable. | person + agent | `sawbones-serial` |  |
+| `ESP32_RESET` | Opening an ESP32's port (DTR and RTS rise) resets the board or not. Test each adapter: open its port with the device attached and watch whether it resets, then write `open_resets_device = "no"` or `"yes"` on that instrument in the host's file (default `untested`; `inventory` shows it and `orient` counts the untested ports). A port still `untested` is not sendable. | person + agent | `sawbones-serial` |  |
 | `SERIAL_8N1` | Each serial adapter accepts 8N1 at the rates used, and reports back within 2 % of 256000 | agent | `sawbones-serial` |  |
 | `SERIAL_HANGUP` | Unplugging an adapter mid-read gives a hang-up error, not a stream of timeouts | person + agent | `sawbones-serial` |  |
 | `ESP32_CHIPS` | Which USB chip each ESP32 board uses (`lsusb`) | agent | udev rules |  |

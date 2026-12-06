@@ -286,10 +286,10 @@ fn a_driver_with_no_command_link_does_not_open() {
 }
 
 #[test]
-fn regression_534_the_table_refuses_a_write_even_if_the_driver_could_ask_for_one() {
-    // The manifest lists no write and no command line with `WriteValue`, so
-    // the driver has no way to name one; the table is the second lock. With
-    // a script that would answer anything, no call but the two reads is run.
+fn the_honest_iron_driver_only_ever_asks_for_the_two_reads() {
+    // The honest driver, with a script that would answer anything, asks only
+    // for the two reads. Refusal of a write by the table is covered in
+    // commands.rs and broker.rs (the regression_534 tests named in 534.md).
     let exec = busctl(true);
     let (_dir, mut inst) = rig(&[], exec.clone(), true);
     inst.identify().unwrap();

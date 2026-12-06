@@ -25,7 +25,13 @@
 #      boot is over Ethernet. No Wi-Fi is set up and no Wi-Fi password is taken.
 #   4. Appends config.txt.fragment to config.txt between marker lines. Running
 #      the script again replaces that block instead of adding a second copy.
-#   The first time it changes user-data, network-config or config.txt it keeps
+#   5. Adds cgroup_enable=memory to the end of cmdline.txt's one line, once.
+#      The driver spawner gives each instrument driver a memory limit, and
+#      Raspberry Pi kernels can turn the memory controller off from the device
+#      tree (cgroup_disable=memory); the later word wins.
+#      Source: https://github.com/raspberrypi/linux/issues/6980
+#   The first time it changes user-data, network-config, config.txt or
+#   cmdline.txt it keeps
 #   the original beside it as <name>.sawbones-orig (written through a temporary
 #   file; it refuses to run if a backup name is a symbolic link).
 #
@@ -132,7 +138,7 @@ done
 [ -r "$FRAGMENT" ] || die "config.txt.fragment not found next to this script"
 
 # Every file we write must be a plain file (or absent) directly in $BOOT.
-for f in config.txt user-data network-config; do
+for f in config.txt cmdline.txt user-data network-config; do
     if [ -L "$BOOT/$f" ]; then die "$f is a symbolic link; refusing"; fi
     if [ -e "$BOOT/$f" ] && [ ! -f "$BOOT/$f" ]; then die "$f is not a plain file; refusing"; fi
 done
@@ -141,7 +147,7 @@ done
 # plain file. A symbolic link there (a dangling one reads as "absent" to
 # `[ -e ]`) could send the copy outside the card on a file system that has
 # links, so refuse before anything is written. #323.
-for f in config.txt user-data network-config; do
+for f in config.txt cmdline.txt user-data network-config; do
     if [ -L "$BOOT/$f.sawbones-orig" ]; then die "$f.sawbones-orig is a symbolic link; refusing"; fi
     if [ -e "$BOOT/$f.sawbones-orig" ] && [ ! -f "$BOOT/$f.sawbones-orig" ]; then
         die "$f.sawbones-orig is not a plain file; refusing"
@@ -219,6 +225,16 @@ fi
 CONFIG_TEXT=$(printf '%s\n' "$CONFIG_TEXT" | awk 'NF { for (i = 0; i < blank; i++) print ""; blank = 0; print; next } { blank++ }')
 CONFIG_TEXT=$(printf '%s\n\n%s' "$CONFIG_TEXT" "$FRAG_TEXT")
 
+# cmdline.txt is one line of kernel arguments. Add cgroup_enable=memory at the
+# end once; keep every other word as it is.
+CMDLINE_LINES=$(tr -d '\r' <"$BOOT/cmdline.txt" | awk 'NF' | wc -l | tr -d ' ')
+[ "$CMDLINE_LINES" -le 1 ] || die "cmdline.txt has more than one line; fix it by hand"
+CMDLINE_TEXT=$(tr -d '\r' <"$BOOT/cmdline.txt" | awk 'NF { sub(/[ \t]+$/, ""); print; exit }')
+case " $CMDLINE_TEXT " in
+    *" cgroup_enable=memory "*) ;;
+    *) CMDLINE_TEXT="${CMDLINE_TEXT:+$CMDLINE_TEXT }cgroup_enable=memory" ;;
+esac
+
 # ---- write -------------------------------------------------------------------
 
 # write_file NAME CONTENT: replace $BOOT/NAME atomically, keeping the first
@@ -253,6 +269,7 @@ write_file() {
 write_file user-data "$USER_DATA"
 write_file network-config "$NETWORK_CONFIG"
 write_file config.txt "$CONFIG_TEXT"
+write_file cmdline.txt "$CMDLINE_TEXT"
 
 if [ "$DRY_RUN" = 0 ]; then
     sync

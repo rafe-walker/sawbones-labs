@@ -369,7 +369,7 @@ pub struct Planner {
     lapsed: BTreeMap<u64, Principal>,
 }
 
-const fn strength(g: Guarantee) -> u8 {
+pub(crate) const fn strength(g: Guarantee) -> u8 {
     match g {
         Guarantee::OrderedStop => 0,
         Guarantee::Compensated => 1,
@@ -469,7 +469,7 @@ fn check_args(kind: OpKind, args: &Map<String, Value>) -> Result<Map<String, Val
 }
 
 /// Checks one step against the S.A.W. Returns the step with its verdict.
-fn check_step(
+pub(crate) fn check_step(
     index: usize,
     op: &OpRequest,
     principal: &Principal,
@@ -706,7 +706,7 @@ fn check_step(
 
 /// The strongest guarantee the steps allow, and whether an irreversible step
 /// breaks the ordering rule.
-fn strongest(kinds: &[OpKind]) -> Result<Guarantee, (&'static str, &'static str)> {
+pub(crate) fn strongest(kinds: &[OpKind]) -> Result<Guarantee, (&'static str, &'static str)> {
     let undo: Vec<UndoKind> = kinds.iter().map(|k| k.declaration().undo).collect();
     let irreversible = undo
         .iter()

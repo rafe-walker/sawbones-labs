@@ -116,6 +116,7 @@ fn intent_for(p: &Principal, key: &str) -> Intent {
         plan_id: None,
         steps: vec![json!({"op": "conformance"})],
         at_ms: 1,
+        meta: None,
     }
 }
 
