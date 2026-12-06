@@ -35,6 +35,15 @@ class Checkers(unittest.TestCase):
         with self.assertRaises(smoke.Broken):
             smoke.check_read("invalid arguments for read: it takes instrument")
 
+    def test_regression_629_a_driver_version_in_inventory_is_accepted(self):
+        # #629: an instrument run by a driver names its version ("0.1.0") in the
+        # inventory row; the shape check took it for a v:/pv: version token.
+        smoke._sterile("inventory", {"instruments": [{"driver": {"name": "sysfs.sensors", "version": "0.1.0"}}]})
+        with self.assertRaises(smoke.Broken):
+            smoke._sterile("inventory", {"instruments": [{"driver": {"version": "0.1.0 rm"}}]})
+        with self.assertRaises(smoke.Broken):
+            smoke._sterile("orient", {"version": "0.1.0"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -318,6 +318,9 @@ SOURCE = re.compile(r"[A-Za-z0-9_.-]{1,32}/[a-z0-9_]{1,31}", re.ASCII)
 WORD = re.compile(r"[A-Za-z0-9_./-]{1,128}", re.ASCII)
 TIME = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+Z", re.ASCII)
 HASH = re.compile(r"[0-9a-f]{64}", re.ASCII)
+# A driver's version as its signed configuration entry names it (#534):
+# the same rule as install-drivers.sh and the daemon's config check.
+DRIVER_VERSION = re.compile(r"[0-9a-z.+-]{1,32}", re.ASCII)
 
 
 def _sterile(tool, node, path="saw", key=None):
@@ -353,6 +356,8 @@ def _sterile(tool, node, path="saw", key=None):
             ok = TIME.fullmatch(node)
         elif key == "content_hash":
             ok = HASH.fullmatch(node)
+        elif key == "version" and path.endswith(".driver.version"):
+            ok = DRIVER_VERSION.fullmatch(node)
         elif key in ("token", "version"):
             ok = VERSION.fullmatch(node)
         else:

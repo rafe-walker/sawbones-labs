@@ -573,7 +573,7 @@ jobs:
             echo
             echo "## Install to working: the sudo commands of \`deploy/brain/README.md\` steps 4 and 6, run as written"
             echo
-            echo "The job follows \`deploy/brain/README.md\` (the bring-up runbook points to its step 6 for the service install). It runs only the README's \`sudo\` lines; it does not run \`./arrival-checks.sh\`."
+            echo "The job follows \`deploy/brain/README.md\` (the bring-up runbook points to its step 6 for the service install). It runs the README's \`sudo\` lines, and in the leg that reads instruments it then follows the \"First power-up\" section: \`install-drivers.sh\` (the \`saw-driver\` user, the driver spawner and the drivers) and the \`driver_*\` lines in \`saw.toml\`. It does not run \`./arrival-checks.sh\`."
             echo
             cat "$RUNNER_TEMP/install-to-working.md" 2>/dev/null || echo "The job stopped before it wrote a table (see the log: it prints the unit's journal at the first failure)."
             echo

@@ -103,14 +103,17 @@ fi
 # 5. The spawner's capabilities: exactly the four, and no new privileges.
 if [ -n "$pid" ] && [ "$pid" != 0 ] && [ -r "$PROC/$pid/status" ]; then
     bnd=$(status_field "$pid" CapBnd)
+    eff=$(status_field "$pid" CapEff)
     nnp=$(status_field "$pid" NoNewPrivs)
-    if [ "$bnd" = "$WANT_CAPS" ] && [ "$nnp" = 1 ]; then
-        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" pass "CapBnd $bnd, NoNewPrivs $nnp"
+    # CapEff too (#629): with the right bounding set but no setuid in the
+    # effective set the launcher cannot drop to saw-driver (it exits 78).
+    if [ "$bnd" = "$WANT_CAPS" ] && [ "$eff" = "$WANT_CAPS" ] && [ "$nnp" = 1 ]; then
+        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid (bounding and effective); no new privileges" pass "CapBnd $bnd, CapEff $eff, NoNewPrivs $nnp"
     else
-        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" fail "CapBnd ${bnd:-?} (want $WANT_CAPS; capsh --decode=$bnd), NoNewPrivs ${nnp:-?}"
+        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid (bounding and effective); no new privileges" fail "CapBnd ${bnd:-?}, CapEff ${eff:-?} (want $WANT_CAPS for both; capsh --decode=VALUE), NoNewPrivs ${nnp:-?}"
     fi
 else
-    row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" "not present" "no main process to read (run with sudo, service active?)"
+    row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid (bounding and effective); no new privileges" "not present" "no main process to read (run with sudo, service active?)"
 fi
 
 # 6. The socket: root's 0711 folder, a 0600 socket owned by the daemon's user.
@@ -173,6 +176,60 @@ else
         row SPAWN_PRLIMIT "$PR_ROW" fail "systemd $sdver printed nothing for:$unknown"
     else
         row SPAWN_PRLIMIT "$PR_ROW" pass "systemd $sdver; checked $sets"
+    fi
+fi
+
+# 8b. Every syscall the launcher needs before its own filters (#629): the
+#    launcher and the drivers inherit the unit's SystemCallFilter, so each
+#    must be in the allow list (its sets expanded on this systemd) and in no
+#    deny entry. seccomp(2) is in @sandbox, which is in neither
+#    @system-service nor @privileged: a unit without it refuses every driver
+#    (launcher exit 74). Same positive control as 8.
+SC_ROW="the launcher's syscalls (seccomp, setresuid, setresgid, setgroups, prlimit64) are allowed by the unit"
+need='seccomp setresuid setresgid setgroups prlimit64'
+filters=$(systemctl cat --no-pager "$UNIT" 2>/dev/null | sed -n 's/^SystemCallFilter=//p')
+SEEN_SETS=' '
+expand() { # expand TOKEN...: syscall names; sets, and the sets inside them, expanded by systemd-analyze
+    local t inner
+    for t in "$@"; do
+        case $t in
+            @*)
+                case $SEEN_SETS in *" $t "*) continue ;; esac
+                SEEN_SETS="$SEEN_SETS$t "
+                inner=$(SYSTEMD_COLORS=0 systemd-analyze syscall-filter --no-pager "$t" 2>/dev/null \
+                    | sed 's/\x1b\[[0-9;]*m//g' | sed -n '2,$s/^ *\([@a-z0-9_-]*\)$/\1/p')
+                # shellcheck disable=SC2086 # one token per word
+                expand $inner
+                ;;
+            *) printf '%s\n' "$t" ;;
+        esac
+    done
+}
+if ! command -v systemd-analyze >/dev/null 2>&1; then
+    row SPAWN_SYSCALLS "$SC_ROW" "not present" "no systemd-analyze"
+elif [ -z "$filters" ]; then
+    row SPAWN_SYSCALLS "$SC_ROW" "not present" "no SystemCallFilter= read from the installed unit (run with sudo; is the unit installed?)"
+elif ! { SEEN_SETS=' '; expand @known; } | grep -x 'seccomp' >/dev/null; then
+    row SPAWN_SYSCALLS "$SC_ROW" fail "systemd $sdver: syscall-filter @known does not list seccomp, so its sets cannot be trusted"
+else
+    allow_tokens=$(printf '%s\n' "$filters" | grep -v '^~' | tr ' ' '\n')
+    deny_tokens=$(printf '%s\n' "$filters" | sed -n 's/^~//p' | tr ' ' '\n')
+    SEEN_SETS=' '
+    # shellcheck disable=SC2086 # one token per word is intended
+    allow=$(expand $allow_tokens | sort -u)
+    SEEN_SETS=' '
+    # shellcheck disable=SC2086
+    deny=$(expand $deny_tokens | sort -u)
+    missing=''
+    denied2=''
+    for c in $need; do
+        if [ -n "$allow" ] && ! grep -qx "$c" <<<"$allow"; then missing="$missing $c"; fi
+        if grep -qx "$c" <<<"$deny"; then denied2="$denied2 $c"; fi
+    done
+    if [ -n "$missing$denied2" ]; then
+        row SPAWN_SYSCALLS "$SC_ROW" fail "systemd $sdver: not allowed:${missing:- none}; denied:${denied2:- none} (add them to the unit's SystemCallFilter)"
+    else
+        row SPAWN_SYSCALLS "$SC_ROW" pass "systemd $sdver; all of: $need"
     fi
 fi
 

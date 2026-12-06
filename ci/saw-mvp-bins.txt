@@ -7,3 +7,16 @@
 
 # The S.A.W. host (sawd), in crates/sawbones-mvp-host.
 sawbones-mvp-host
+
+# The driver spawner and its launcher (saw-driver-spawn, saw-driver-launch), in
+# crates/sawbones-driver-host. Its sim and *-under-test binaries need test
+# features and are not built (#534, #611).
+sawbones-driver-host
+# The driver programs deploy/brain/install-drivers.sh installs.
+saw-driver-owon-xdm
+saw-driver-sysfs-sensors
+saw-driver-brain
+saw-driver-ld2410
+saw-driver-serial-tap
+saw-driver-pinecil
+saw-driver-netcheck

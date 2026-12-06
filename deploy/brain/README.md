@@ -48,7 +48,7 @@ Files for setting up the S.A.W. brain: a CM4 (taken from a spare PiKVM V4 Mini) 
 
 ## First power-up: drivers and the meter (after "Order of use")
 
-`sawd` runs after step 6, but the Pi build has no meter inside it: the meter is a driver program that the root spawner starts as `saw-driver`. Until these steps are done the meter shows as withheld. Bring the release binaries `saw-driver-spawn`, `saw-driver-launch`, `saw-driver-owon-xdm` and `saw-driver-sysfs-sensors` into one folder (the CI artifact `saw-mvp-bins-aarch64-<sha>` from the `arm64` job on `main`, checked with `sha256sum --check SHA256SUMS`, or `cargo build --release --locked -p sawbones-driver-host -p saw-driver-owon-xdm -p saw-driver-sysfs-sensors` on the brain, then `target/release`), and keep a checkout of this repository on the brain for the manifests.
+`sawd` runs after step 6, but the Pi build has no meter inside it: the meter, the sensors and the brain's own health are driver programs that the root spawner starts as `saw-driver`. Until these steps are done the meter shows as withheld. Bring the release binaries `saw-driver-spawn`, `saw-driver-launch` and the seven drivers (`saw-driver-owon-xdm`, `saw-driver-sysfs-sensors`, `saw-driver-brain`, `saw-driver-ld2410`, `saw-driver-serial-tap`, `saw-driver-pinecil`, `saw-driver-netcheck`) into one folder (the CI artifact `saw-mvp-bins-aarch64-<sha>` from the `arm64` job on `main`, checked with `sha256sum --check SHA256SUMS`, or `cargo build --release --locked --no-default-features -p sawbones-driver-host -p saw-driver-owon-xdm -p saw-driver-sysfs-sensors -p saw-driver-brain -p saw-driver-ld2410 -p saw-driver-serial-tap -p saw-driver-pinecil -p saw-driver-netcheck` on the brain, then `target/release`), and keep a checkout of this repository on the brain for the manifests.
 
 ```sh
 cd ~/sawbones-labs/deploy/brain
@@ -85,7 +85,7 @@ Build both binaries with `cargo build --release --locked -p sawbones-driver-host
 | `/run/saw-driver-spawn` | directory | `root` | `0711` |
 | `/run/saw-driver-spawn/spawn.sock` | socket | `sawbones` (the daemon's user) | `0600` |
 
-The spawner also checks each caller's user id, accepts only a sealed memory file as the executable, and refuses to start if the driver user is root or the daemon's user. These lines are not part of "Order of use" above, so `ci/install_to_working.sh` does not run them. **Not yet proved on the real Pi:** the cgroup delegation (`Delegate=`, `DelegateSubgroup=`), the user switch and the capability list; the unit's own header says what CI does and does not prove.
+The spawner also checks each caller's user id, accepts only a sealed memory file as the executable, and refuses to start if the driver user is root or the daemon's user. These lines are not part of "Order of use" above. `ci/install_to_working.sh` runs them through `install-drivers.sh` in its MCP-session leg (step 3b), after the README's commands, on a hosted aarch64 runner. **Not yet proved on the real Pi:** the cgroup delegation (`Delegate=`, `DelegateSubgroup=`), the user switch and the capability list; the unit's own header says what CI does and does not prove.
 
 ## How an MCP client reaches the S.A.W.
 

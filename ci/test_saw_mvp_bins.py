@@ -22,10 +22,26 @@ METADATA = {
         package("sawbones-host", ("sawbones_host", "lib"), ("sawd", "bin"), ("saw-tool", "bin")),
         package("sawbones-lib-only", ("sawbones_lib_only", "lib")),
         package("outside", ("outside", "bin"), pid="registry+outside#1.0.0"),
+        {
+            "name": "driver-host",
+            "id": "path+file:///driver-host#0.0.0",
+            "targets": [
+                {"name": "spawn", "kind": ["bin"]},
+                {"name": "sim", "kind": ["bin"], "required-features": ["sim-driver"]},
+                {"name": "under-test", "kind": ["bin"], "required-features": ["tests"]},
+            ],
+        },
+        {
+            "name": "tests-only",
+            "id": "path+file:///tests-only#0.0.0",
+            "targets": [{"name": "t", "kind": ["bin"], "required-features": ["tests"]}],
+        },
     ],
     "workspace_members": [
         "path+file:///sawbones-host#0.0.0",
         "path+file:///sawbones-lib-only#0.0.0",
+        "path+file:///driver-host#0.0.0",
+        "path+file:///tests-only#0.0.0",
     ],
 }
 
@@ -69,6 +85,20 @@ class Plan(unittest.TestCase):
     def test_a_package_without_binaries_fails_the_run(self):
         build, skipped = bmb.plan(["sawbones-lib-only", "sawbones-host"], METADATA)
         self.assertEqual(len(bmb.problems(build, skipped)), 1)
+
+    def test_regression_629_binaries_that_need_a_feature_are_not_built(self):
+        build, skipped = bmb.plan(["driver-host"], METADATA)
+        self.assertEqual(build, [("driver-host", ["spawn"])])
+        self.assertEqual(skipped, [])
+
+    def test_a_package_with_only_feature_binaries_fails_the_run(self):
+        build, skipped = bmb.plan(["tests-only"], METADATA)
+        self.assertEqual(skipped, [("tests-only", "has no binary target")])
+
+    def test_regression_629_the_shipped_list_has_the_spawner_and_the_drivers(self):
+        names = bmb.read_list(Path(__file__).with_name("saw-mvp-bins.txt").read_text())
+        for name in ["sawbones-driver-host", "saw-driver-owon-xdm", "saw-driver-sysfs-sensors"]:
+            self.assertIn(name, names)
 
     def test_nothing_to_build_fails_the_run(self):
         self.assertEqual(len(bmb.problems([], [])), 1)

@@ -190,7 +190,12 @@ impl StartError {
         let refused = |why: &str| InstrumentError::Rejected(WorldText::new(why, 160));
         match self {
             StartError::Spawn(e) => {
-                InstrumentError::Io(format!("cannot start the driver: {}", e.kind()))
+                // The error is ours or the spawner's fixed refusal text,
+                // never the driver's; still bounded.
+                InstrumentError::Io(format!(
+                    "cannot start the driver: {}",
+                    bounded(&e.to_string(), 160)
+                ))
             }
             StartError::Call(c) => call_error(&c),
             StartError::Probe(ProbeResult::Absent, reason) => InstrumentError::Absent(bounded(
@@ -826,7 +831,9 @@ impl RemoteInstrument {
     /// "the driver exited", with the last line it wrote to stderr if one
     /// arrives within a moment.
     fn exit_detail(&self) -> String {
-        for _ in 0..5 {
+        // Up to half a second: the launcher's last word (a sandbox or exec
+        // failure) is the operator's only clue, and it races the exit.
+        for _ in 0..50 {
             if let Some(line) = self.log.lines().last() {
                 return format!("the driver exited: {}", bounded(line, 120));
             }

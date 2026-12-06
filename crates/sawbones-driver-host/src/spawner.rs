@@ -303,30 +303,61 @@ struct Cgroup {
 static NEXT_GROUP: AtomicU64 = AtomicU64::new(0);
 
 impl Cgroup {
-    fn create(root: &Path, limits: &ProcLimits) -> std::io::Result<Self> {
+    /// Makes the driver's cgroup and writes its limits. The error names the
+    /// step that failed (fixed text, for the refusal and the journal).
+    fn create(root: &Path, limits: &ProcLimits) -> Result<Self, String> {
         let leaf = format!(
             "driver-{}-{}",
             std::process::id(),
             NEXT_GROUP.fetch_add(1, Ordering::Relaxed)
         );
+        // systemd can rewrite the delegated group's controllers after we
+        // started (a daemon-reload, a unit restart): turn them on again for
+        // every new group, so its limit files exist.
+        write_existing(&root.join("cgroup.subtree_control"), "+memory +pids +cpu")
+            .map_err(|e| cgroup_step("cgroup.subtree_control", &e))?;
         let dir = root.join(&leaf);
-        std::fs::create_dir(&dir)?;
+        std::fs::create_dir(&dir).map_err(|e| cgroup_step("mkdir", &e))?;
+        // The spawner's umask (0177, for its socket) leaves a new folder at
+        // 0600, and root without CAP_DAC_OVERRIDE cannot enter that: its
+        // limit files then refuse with EACCES. chmod ignores the umask.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(
+                |e| {
+                    let _ = std::fs::remove_dir(&dir);
+                    cgroup_step("chmod", &e)
+                },
+            )?;
+        }
         let made = Cgroup {
             dir,
             leaf,
             slot: None,
         };
-        let put = |file: &str, text: String| std::fs::write(made.dir.join(file), text);
-        put("memory.max", limits.memory_max_bytes.to_string())?;
-        // No swap: a driver over its memory is killed, not slowed.
-        put("memory.swap.max", "0".into())?;
-        put("memory.oom.group", "1".into())?;
-        put("pids.max", limits.pids_max.to_string())?;
+        let put = |file: &str, text: String| write_existing(&made.dir.join(file), &text);
+        put("memory.max", limits.memory_max_bytes.to_string()).map_err(|e| {
+            format!(
+                "{}; {}",
+                cgroup_step("memory.max", &e),
+                ownership(&made.dir, "memory.max")
+            )
+        })?;
+        // No swap: a driver over its memory is killed, not slowed. A kernel
+        // without swap accounting has no such file, and then no swap to give.
+        match put("memory.swap.max", "0".into()) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(cgroup_step("memory.swap.max", &e)),
+        }
+        put("memory.oom.group", "1".into()).map_err(|e| cgroup_step("memory.oom.group", &e))?;
+        put("pids.max", limits.pids_max.to_string()).map_err(|e| cgroup_step("pids.max", &e))?;
         // cpu.max is "quota period" in microseconds.
         put(
             "cpu.max",
             format!("{} 100000", u64::from(limits.cpu_percent) * 1000),
-        )?;
+        )
+        .map_err(|e| cgroup_step("cpu.max", &e))?;
         Ok(made)
     }
 
@@ -383,6 +414,9 @@ fn kill_and_reap(child: &mut std::process::Child, cgroup: Option<&Cgroup>) {
 }
 
 fn refuse(stream: &UnixStream, reason: &str) {
+    // The reasons are our own fixed text; the journal is where the operator
+    // looks when a driver does not start.
+    eprintln!("saw-driver-spawn: refused: {reason}");
     let _ = send_msg(
         stream,
         &ServerMsg::Refused {
@@ -394,6 +428,12 @@ fn refuse(stream: &UnixStream, reason: &str) {
 
 fn exit_info(status: std::process::ExitStatus) -> ServerMsg {
     use std::os::unix::process::ExitStatusExt;
+    // Numbers only: the operator's journal says how each driver ended.
+    eprintln!(
+        "saw-driver-spawn: a driver ended: code {:?}, signal {:?}",
+        status.code(),
+        status.signal()
+    );
     ServerMsg::Exited {
         code: status.code(),
         signal: status.signal(),
@@ -475,7 +515,7 @@ pub fn serve_connection_within(
                 c.hold(slot);
                 Some(c)
             }
-            Err(_) => return refuse(&stream, "the cgroup could not be made"),
+            Err(why) => return refuse(&stream, &why),
         },
         None => {
             bare_slot = Some(slot);
@@ -636,6 +676,59 @@ fn watch(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
+    }
+}
+
+/// Numbers only, for a refusal: who owns the group and the file, and who
+/// we are, so a permission refusal can be read from the journal.
+fn ownership(dir: &Path, file: &str) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let stat = |p: &Path| {
+        std::fs::metadata(p).map_or_else(
+            |e| format!("missing ({})", e.raw_os_error().unwrap_or(0)),
+            |m| {
+                format!(
+                    "uid {} gid {} mode {:o}",
+                    m.uid(),
+                    m.gid(),
+                    m.mode() & 0o7777
+                )
+            },
+        )
+    };
+    let me = std::fs::read_to_string("/proc/thread-self/status").unwrap_or_default();
+    let field = |name: &str| {
+        me.lines()
+            .find_map(|l| l.strip_prefix(name))
+            .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default()
+    };
+    format!(
+        "group {}; file {}; Uid {}; CapEff {}",
+        stat(dir),
+        stat(&dir.join(file)),
+        field("Uid:"),
+        field("CapEff:")
+    )
+}
+
+/// Writes to a file that must already exist (cgroup files cannot be made:
+/// `std::fs::write` asks to create and gets EACCES for a missing one, which
+/// hides the real cause, a controller that is off).
+fn write_existing(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .write_all(text.as_bytes())
+}
+
+/// "the cgroup could not be made (<step>, os error <n>)": our own words and
+/// a number, never outside text.
+fn cgroup_step(what: &str, e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(n) => format!("the cgroup could not be made ({what}, os error {n})"),
+        None => format!("the cgroup could not be made ({what})"),
     }
 }
 

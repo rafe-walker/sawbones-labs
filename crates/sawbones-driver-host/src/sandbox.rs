@@ -188,23 +188,46 @@ mod linux {
     /// Applies stage 1 to the calling thread (the launcher is single
     /// threaded). Returns the descriptors beyond 0, 1 and 2 that are open.
     pub fn apply() -> Result<Vec<u32>, SandboxError> {
+        apply_listed(None)
+    }
+
+    /// [`apply`], with the descriptors already listed. A launcher that
+    /// switches user must list them before the switch: a change of user
+    /// makes the process not dumpable, so its /proc/self entries belong to
+    /// root and the driver user cannot read /proc/self/fd.
+    pub fn apply_listed(listed: Option<Vec<u32>>) -> Result<Vec<u32>, SandboxError> {
         process::set_parent_process_death_signal(Some(Signal::KILL))
             .map_err(|e| err("parent death signal", e))?;
         // If the daemon died before the line above, init adopted us: stop.
         if process::getppid().is_none_or(|p| p.is_init()) {
             return Err(SandboxError("the daemon is gone".into()));
         }
+        // List the open descriptors while /proc/self/fd is still ours: once
+        // the process is not dumpable, /proc/self/* belongs to root, and a
+        // driver user cannot list it.
+        let leaked = match listed {
+            Some(l) => l,
+            None => extra_descriptors()?,
+        };
         process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
             .map_err(|e| err("dumpable", e))?;
-        process::setrlimit(
-            Resource::Core,
-            Rlimit {
-                current: Some(0),
-                maximum: Some(0),
-            },
-        )
-        .map_err(|e| err("RLIMIT_CORE", e))?;
-        let leaked = extra_descriptors()?;
+        let no_core = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        if let Err(e) = process::setrlimit(Resource::Core, no_core) {
+            // A service with `SystemCallFilter=~@resources` (the spawner's
+            // unit) refuses any change of limit, and the launcher inherits
+            // that filter. Its unit sets `LimitCORE=0` instead; accept only
+            // a limit that is already zero, soft and hard. Read from
+            // /proc/self/limits, not prlimit64, which such a filter may
+            // also refuse.
+            let limits =
+                std::fs::read_to_string("/proc/self/limits").map_err(|_| err("RLIMIT_CORE", e))?;
+            if !super::core_limit_is_zero(&limits) {
+                return Err(err("RLIMIT_CORE", e));
+            }
+        }
         // apply_filter sets no_new_privs first.
         seccompiler::apply_filter(&clone3_program()?).map_err(|e| err("seccomp install", e))?;
         seccompiler::apply_filter(&deny_list_program()?).map_err(|e| err("seccomp install", e))?;
@@ -217,7 +240,8 @@ mod linux {
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use linux::{
-    apply as apply_stage1, clone3_program, deny_list_program, extra_descriptors, DENIED_SYSCALLS,
+    apply as apply_stage1, apply_listed as apply_stage1_listed, clone3_program, deny_list_program,
+    extra_descriptors, DENIED_SYSCALLS,
 };
 
 /// On other targets there is no sandbox, so the launcher refuses to run.
@@ -229,6 +253,15 @@ pub fn apply_stage1() -> Result<Vec<u32>, SandboxError> {
     Err(SandboxError(
         "no sandbox for this target: refusing to run drivers".into(),
     ))
+}
+
+/// On other targets there is no sandbox, so the launcher refuses to run.
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+pub fn apply_stage1_listed(_listed: Option<Vec<u32>>) -> Result<Vec<u32>, SandboxError> {
+    apply_stage1()
 }
 
 /// What `/proc/<pid>/status` says about seccomp: the mode (2 is a filter)
@@ -252,6 +285,16 @@ pub fn parse_seccomp_status(status: &str) -> Option<SeccompStatus> {
     Some(SeccompStatus {
         mode: field("Seccomp:")?,
         filters: field("Seccomp_filters:")?,
+    })
+}
+
+/// Whether `/proc/<pid>/limits` text says the core file size limit is zero,
+/// soft and hard. Pure, for tests.
+pub fn core_limit_is_zero(limits: &str) -> bool {
+    limits.lines().any(|l| {
+        l.strip_prefix("Max core file size")
+            .map(|rest| rest.split_whitespace().take(2).collect::<Vec<_>>() == ["0", "0"])
+            .unwrap_or(false)
     })
 }
 
@@ -308,6 +351,25 @@ pub fn stage2_active(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_534_a_zero_core_limit_is_read_from_proc_limits() {
+        let zero = "Limit                     Soft Limit           Hard Limit           Units     \n\
+                    Max cpu time              unlimited            unlimited            seconds   \n\
+                    Max core file size        0                    0                    bytes     \n";
+        assert!(core_limit_is_zero(zero));
+        let soft_only = zero.replace(
+            "0                    0                    bytes",
+            "0                    unlimited            bytes",
+        );
+        assert!(!core_limit_is_zero(&soft_only));
+        let open = zero.replace(
+            "0                    0                    bytes",
+            "unlimited            unlimited            bytes",
+        );
+        assert!(!core_limit_is_zero(&open));
+        assert!(!core_limit_is_zero(""));
+    }
 
     #[test]
     fn status_lines_are_read() {

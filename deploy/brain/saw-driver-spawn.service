@@ -64,7 +64,7 @@ ConditionPathExists=/usr/local/bin/saw-driver-spawn
 Type=simple
 # --daemon-user is the user of sawd.service; --driver-user is the user the
 # drivers run as (README creates it with its own group and no other).
-ExecStart=/usr/local/bin/saw-driver-spawn --socket /run/saw-driver-spawn/spawn.sock --daemon-user sawbones --driver-user saw-driver --launcher /usr/local/bin/saw-driver-launch --work-dir /var/empty --cgroup-root auto --max-children 16
+ExecStart=/usr/local/bin/saw-driver-spawn --socket /run/saw-driver-spawn/spawn.sock --daemon-user sawbones --driver-user saw-driver --launcher /usr/local/bin/saw-driver-launch --work-dir /run/saw-driver-spawn/empty --cgroup-root auto --max-children 16
 Restart=on-failure
 RestartSec=5s
 
@@ -76,16 +76,26 @@ Delegate=memory pids cpu
 DelegateSubgroup=spawner
 UMask=0077
 LimitNOFILE=1024
+# No core files from drivers. ~@resources below stops the launcher from
+# setting this itself, so the unit sets it and every child inherits it.
+LimitCORE=0
 
 # The socket's directory: root's, mode 0711, so only a path through it is
 # possible; the socket itself is 0600 and the daemon's user's.
-RuntimeDirectory=saw-driver-spawn
+# The second is the drivers' empty working folder (root's, 0711: a driver
+# can enter it, not list or write it). Debian has no /var/empty.
+RuntimeDirectory=saw-driver-spawn saw-driver-spawn/empty
 RuntimeDirectoryMode=0711
 
 # Privileges
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL
-AmbientCapabilities=
+# The same four as ambient: on the runner (systemd 255) the service started
+# with CAP_SETUID in its bounding set but not in its permitted set (CapPrm
+# 0x61), so the launcher could not switch to the driver user. Ambient
+# capabilities are raised into the permitted and effective sets, and the
+# kernel clears them when the launcher drops to the driver user.
+AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
@@ -120,7 +130,10 @@ IPAddressDeny=any
 # System calls. @privileged stays allowed: setuid, setgroups and chown are in
 # it, and the launcher the spawner starts needs them.
 SystemCallArchitectures=native
-SystemCallFilter=@system-service @privileged
+# seccomp: every driver installs its own two filters (stage 1 in the
+# launcher, stage 2 in the driver), and children inherit this filter, so the
+# call must be allowed here. It is in neither set above (@sandbox).
+SystemCallFilter=@system-service @privileged seccomp
 SystemCallFilter=~@resources @mount @swap @reboot @raw-io @module @debug
 SystemCallErrorNumber=EPERM
 
