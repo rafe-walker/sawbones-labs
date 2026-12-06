@@ -5,7 +5,10 @@ Usage: ci/saw_mvp_bins.py LIST_FILE OUT_DIR
 
 Reads the package names in LIST_FILE (see ci/saw-mvp-bins.txt), asks
 `cargo metadata` which of them are in the workspace and what binaries each
-has, builds those with `cargo build --release --locked`, copies the binaries
+has, builds those with `cargo build --release --locked --no-default-features`
+(default features are for tests and the simulated world, never the brain; a
+binary that needs a feature, `required-features`, is a test or sim binary and
+is not built), copies the binaries
 to OUT_DIR, writes OUT_DIR/SHA256SUMS and prints a markdown summary table.
 A listed package that is not in the workspace, or has no binary target, is an
 error: the job fails (the summary still prints a row saying why), so a rename
@@ -63,7 +66,9 @@ def plan(names, metadata):
             skipped.append((name, "not in the workspace yet"))
             continue
         bins = sorted(
-            t["name"] for t in package.get("targets", []) if "bin" in t.get("kind", [])
+            t["name"]
+            for t in package.get("targets", [])
+            if "bin" in t.get("kind", []) and not t.get("required-features")
         )
         if not bins:
             skipped.append((name, "has no binary target"))
@@ -130,9 +135,10 @@ def main(argv):
     release = Path(metadata["target_directory"]) / "release"
     rows, sums = [], []
     for package, bins in build:
-        subprocess.run(
-            ["cargo", "build", "--release", "--locked", "-p", package, "--bins"], check=True
-        )
+        command = ["cargo", "build", "--release", "--locked", "--no-default-features", "-p", package]
+        for binary in bins:
+            command += ["--bin", binary]
+        subprocess.run(command, check=True)
         for binary in bins:
             dest = out_dir / binary
             shutil.copy2(release / binary, dest)
