@@ -746,8 +746,9 @@ impl RemoteInstrument {
             self.dial = reported.and_then(manifest_effect);
             return false;
         };
-        let replies = self.links.take_dial_replies();
-        let verdict = crate::dial::judge(table, reported, &replies, manifest_effect);
+        let seen = self.links.take_dial();
+        let verdict =
+            crate::dial::judge(table, reported, &seen.replies, seen.clean, manifest_effect);
         self.dial = verdict.effect;
         verdict.disagreed
     }
@@ -801,11 +802,13 @@ impl Instrument for RemoteInstrument {
         // dial position standing.
         self.dial = None;
         self.ensure_running()?;
+        // Only a FUNC? exchange that starts after this point counts (#586).
+        // The reset comes before the drain, so a FUNC? the drain lets the
+        // driver write is still this poll's, and an old reply is not.
+        self.links.reset_dial();
         if let Err(e) = self.drain_events() {
             return Err(self.fail(e));
         }
-        // Only a FUNC? reply the meter sends during this read counts (#586).
-        self.links.reset_dial();
         let deadline = self.limits.request_deadline;
         let reply = match self.rpc(Request::Read {}, deadline, false) {
             Ok(r) => r,

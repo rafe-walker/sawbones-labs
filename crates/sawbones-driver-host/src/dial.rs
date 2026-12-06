@@ -172,13 +172,15 @@ pub struct DialVerdict {
 }
 
 /// Judges the dial a driver reported against the raw replies the daemon
-/// saw. `manifest_effect` is the admitted manifest's class for a function
+/// saw. `clean` is false if the exchange was ambiguous (see the broker's
+/// track). `manifest_effect` is the admitted manifest's class for a function
 /// name (`None` if the name is not a value of the setting); the higher of
 /// it and the table's class is used.
 pub fn judge(
     table: &DialTable,
     reported: Option<&str>,
     replies: &[Vec<u8>],
+    clean: bool,
     manifest_effect: impl Fn(&str) -> Option<ConfigEffect>,
 ) -> DialVerdict {
     let unknown = |disagreed| DialVerdict {
@@ -189,13 +191,16 @@ pub fn judge(
         // The driver itself does not know (a failed read, a moved dial).
         return unknown(false);
     };
+    if !clean {
+        // The exchange was ambiguous: unknown, and the driver is not accused.
+        return unknown(false);
+    }
     let Some(host) = table.from_replies(replies) else {
-        // The daemon saw no usable reply: unknown. If it saw replies that it
-        // cannot read, or that disagree, a driver claiming a dial is
-        // claiming more than the bytes show.
-        return unknown(!replies.is_empty());
+        // No reply, or one the table cannot read: unknown, no accusation.
+        return unknown(false);
     };
     if host.name != reported {
+        // A clean, unambiguous reading that contradicts the driver.
         return unknown(true);
     }
     let Some(manifest) = manifest_effect(host.name) else {
@@ -280,6 +285,7 @@ mod tests {
             &t,
             Some("volt_dc"),
             &[b"VOLT DC\r\n".to_vec()],
+            true,
             manifest_says,
         );
         assert_eq!(
@@ -289,7 +295,7 @@ mod tests {
                 disagreed: false
             }
         );
-        let v = judge(&t, Some("res"), &[b"RES\r\n".to_vec()], manifest_says);
+        let v = judge(&t, Some("res"), &[b"RES\r\n".to_vec()], true, manifest_says);
         assert_eq!(v.effect, Some(ConfigEffect::AppliesStimulus));
         assert!(!v.disagreed);
     }
@@ -297,7 +303,13 @@ mod tests {
     #[test]
     fn disagreement_and_missing_replies_are_unknown() {
         let t = table();
-        let lie = judge(&t, Some("volt_dc"), &[b"RES\r\n".to_vec()], manifest_says);
+        let lie = judge(
+            &t,
+            Some("volt_dc"),
+            &[b"RES\r\n".to_vec()],
+            true,
+            manifest_says,
+        );
         assert_eq!(
             lie,
             DialVerdict {
@@ -306,7 +318,7 @@ mod tests {
             }
         );
         // No reply seen: unknown, and not an accusation.
-        let none = judge(&t, Some("volt_dc"), &[], manifest_says);
+        let none = judge(&t, Some("volt_dc"), &[], true, manifest_says);
         assert_eq!(
             none,
             DialVerdict {
@@ -315,16 +327,23 @@ mod tests {
             }
         );
         // The driver says unknown: unknown.
-        let honest = judge(&t, None, &[b"VOLT DC\r\n".to_vec()], manifest_says);
+        let honest = judge(&t, None, &[b"VOLT DC\r\n".to_vec()], true, manifest_says);
         assert_eq!(honest.effect, None);
         // Garbage, or two replies that differ: unknown.
         assert_eq!(
-            judge(&t, Some("volt_dc"), &[b"???\r\n".to_vec()], manifest_says).effect,
+            judge(
+                &t,
+                Some("volt_dc"),
+                &[b"???\r\n".to_vec()],
+                true,
+                manifest_says
+            )
+            .effect,
             None
         );
         let moved = [b"VOLT DC\r\n".to_vec(), b"RES\r\n".to_vec()];
         assert_eq!(
-            judge(&t, Some("volt_dc"), &moved, manifest_says).effect,
+            judge(&t, Some("volt_dc"), &moved, true, manifest_says).effect,
             None
         );
     }
@@ -332,14 +351,43 @@ mod tests {
     #[test]
     fn a_manifest_can_raise_the_class_and_never_lower_it() {
         let t = table();
-        let raised = judge(&t, Some("volt_dc"), &[b"VOLT\r\n".to_vec()], |_| {
+        let raised = judge(&t, Some("volt_dc"), &[b"VOLT\r\n".to_vec()], true, |_| {
             Some(ConfigEffect::AppliesStimulus)
         });
         assert_eq!(raised.effect, Some(ConfigEffect::AppliesStimulus));
-        let not_lowered = judge(&t, Some("res"), &[b"RES\r\n".to_vec()], manifest_says);
+        let not_lowered = judge(&t, Some("res"), &[b"RES\r\n".to_vec()], true, manifest_says);
         assert_eq!(not_lowered.effect, Some(ConfigEffect::AppliesStimulus));
         // A name the manifest does not have is unknown.
-        let none = judge(&t, Some("volt_dc"), &[b"VOLT\r\n".to_vec()], |_| None);
+        let none = judge(&t, Some("volt_dc"), &[b"VOLT\r\n".to_vec()], true, |_| None);
         assert_eq!(none.effect, None);
+    }
+
+    #[test]
+    fn an_ambiguous_exchange_is_unknown_and_accuses_nobody() {
+        let t = table();
+        // The same reply that would be a lie on a clean track.
+        let v = judge(
+            &t,
+            Some("volt_dc"),
+            &[b"RES\r\n".to_vec()],
+            false,
+            manifest_says,
+        );
+        assert_eq!(
+            v,
+            DialVerdict {
+                effect: None,
+                disagreed: false
+            }
+        );
+        // An unreadable reply on a clean track is unknown, not a parse.
+        let v = judge(
+            &t,
+            Some("volt_dc"),
+            &[b"???\r\n".to_vec()],
+            true,
+            manifest_says,
+        );
+        assert!(!v.disagreed);
     }
 }
