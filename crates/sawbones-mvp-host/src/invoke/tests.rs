@@ -1528,6 +1528,19 @@ fn regression_451_a_second_capture_on_the_same_instrument_is_refused() {
 }
 
 #[test]
+fn regression_451_two_capture_starts_on_one_instrument_in_one_plan_are_refused() {
+    let (mut l, _d) = lane("cap-same-plan");
+    let f = facts();
+    let mut both = cap_start("dmm1", 1, "key-00000001");
+    let again = both["ops"][0].clone();
+    both["ops"].as_array_mut().unwrap().push(again);
+    let r = run(&mut l, "agent-1", &f, both);
+    assert!(r.is_error, "{}", r.line);
+    assert_eq!(l.lane.captures().jobs().all().count(), 0);
+    assert_eq!(entries(&l), 0, "no intent was journaled");
+}
+
+#[test]
 fn regression_451_a_capture_outside_the_limits_is_refused_before_any_effect() {
     let (mut l, _d) = lane("cap-limits");
     let f = facts();

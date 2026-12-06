@@ -858,11 +858,25 @@ impl Planner {
         // first changes. Such a list is refused: one hold step per
         // instrument per plan.
         let mut seen: Vec<String> = Vec::new();
+        // The same for captures: a second `capture.start` on one instrument
+        // would be judged as free, since the first has not started (#451).
+        let mut capturing: Vec<String> = Vec::new();
         for (s, op) in steps.iter_mut().zip(ops) {
             // A refused step keeps its own refusal, and only the caller's own
             // hold names an instrument, so this pass cannot reveal another
             // principal's hold.
             if matches!(s.verdict, StepVerdict::Refused { .. }) {
+                continue;
+            }
+            if s.kind == Some(OpKind::CaptureStart) {
+                if capturing.contains(&op.target) {
+                    s.verdict = refused(
+                        "conflicting_steps",
+                        "one capture.start per instrument in a plan; plan the next after this one commits",
+                    );
+                } else {
+                    capturing.push(op.target.clone());
+                }
                 continue;
             }
             let instrument = match s.kind {
