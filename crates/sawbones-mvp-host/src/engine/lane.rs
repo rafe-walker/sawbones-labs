@@ -5,8 +5,8 @@
 //!
 //! [`SawDomain`](super::SawDomain) owns one [`Lane`] and runs it from the
 //! engine's `apply`. Everything here lives in memory: a restart forgets it.
-
-use std::collections::BTreeMap;
+//! The holds (`hd-N`) are the engine's own hold store ([`SawHolds`]); the lane
+//! only holds a handle to read them, and the domain runs their effects.
 
 use sawbones_policy::ops::OpKind;
 use sawbones_reading::UtcNanos;
@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 
 use super::check::HoldInfo;
 use super::domain::SawFacts;
+use super::holds::SawHolds;
 use crate::capture::{self, CaptureLane};
 use crate::jobs::JobIds;
 use crate::journal::Principal;
@@ -21,64 +22,6 @@ use crate::operator::{self, OperatorJobs};
 
 /// The most notes the unit log holds (in memory).
 pub const MAX_NOTES: usize = 1000;
-/// The most holds the daemon keeps at once.
-pub const MAX_HOLDS: usize = 256;
-
-/// The daemon's holds. A hold's id, `hd-N`, is never reused.
-#[derive(Debug, Default)]
-pub struct HoldStore {
-    next: u64,
-    holds: BTreeMap<u64, HoldInfo>,
-}
-
-fn number(id: &str, prefix: &str) -> Option<u64> {
-    id.strip_prefix(prefix)?.parse().ok()
-}
-
-impl HoldStore {
-    /// The hold on an instrument, if any.
-    #[must_use]
-    pub fn on(&self, instrument: &str) -> Option<&HoldInfo> {
-        self.holds.values().find(|h| h.instrument == instrument)
-    }
-
-    /// The hold with id `hd-N`.
-    #[must_use]
-    pub fn get(&self, id: &str) -> Option<&HoldInfo> {
-        self.holds.get(&number(id, "hd-")?)
-    }
-
-    /// Every hold, oldest first.
-    #[must_use]
-    pub fn list(&self) -> Vec<&HoldInfo> {
-        self.holds.values().collect()
-    }
-
-    pub(crate) fn acquire(&mut self, instrument: &str, who: &Principal) -> Option<HoldInfo> {
-        if self.holds.len() >= MAX_HOLDS {
-            return None;
-        }
-        self.next += 1;
-        let h = HoldInfo {
-            id: format!("hd-{}", self.next),
-            instrument: instrument.to_owned(),
-            principal: who.clone(),
-        };
-        self.holds.insert(self.next, h.clone());
-        Some(h)
-    }
-
-    pub(crate) fn release(&mut self, id: &str) -> Option<HoldInfo> {
-        self.holds.remove(&number(id, "hd-")?)
-    }
-
-    /// Puts a released hold back under its own id (the undo of a release).
-    fn restore(&mut self, h: HoldInfo) {
-        if let Some(n) = number(&h.id, "hd-") {
-            self.holds.insert(n, h);
-        }
-    }
-}
 
 /// One note of the unit log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,7 +101,7 @@ pub struct Landed {
 /// The holds, the notes, the requests and the captures, with the one
 /// allocator of `job-N` handles.
 pub struct Lane {
-    pub(crate) holds: HoldStore,
+    pub(crate) holds: SawHolds,
     pub(crate) notes: NoteLog,
     pub(crate) jobs: OperatorJobs,
     pub(crate) captures: CaptureLane,
@@ -175,11 +118,12 @@ impl std::fmt::Debug for Lane {
 }
 
 impl Lane {
-    /// An empty lane whose job handles start above `job_start`.
+    /// An empty lane whose job handles start above `job_start`, reading the
+    /// engine's holds through `holds`.
     #[must_use]
-    pub fn new(job_start: u64) -> Self {
+    pub fn new(job_start: u64, holds: SawHolds) -> Self {
         Lane {
-            holds: HoldStore::default(),
+            holds,
             notes: NoteLog::default(),
             jobs: OperatorJobs::default(),
             captures: CaptureLane::default(),
@@ -189,7 +133,7 @@ impl Lane {
 
     /// The holds.
     #[must_use]
-    pub fn holds(&self) -> &HoldStore {
+    pub fn holds(&self) -> &SawHolds {
         &self.holds
     }
 
@@ -261,34 +205,6 @@ impl Lane {
         facts: &dyn SawFacts,
     ) -> Result<Landed, &'static str> {
         match kind {
-            Some(OpKind::HoldAcquire) => match self.holds.on(target) {
-                Some(h) if &h.principal == who => Ok(Landed {
-                    id: Some(h.id.clone()),
-                    undo: Undo::None,
-                    notice: None,
-                }),
-                Some(_) => Err("held"),
-                None => match self.holds.acquire(target, who) {
-                    None => Err("store_full"),
-                    Some(h) => Ok(Landed {
-                        undo: Undo::ReleaseHold(h.id.clone()),
-                        notice: None,
-                        id: Some(h.id),
-                    }),
-                },
-            },
-            Some(OpKind::HoldRelease) => match self.holds.get(target) {
-                None => Err("no_such_hold"),
-                Some(h) if &h.principal != who => Err("not_permitted"),
-                Some(_) => match self.holds.release(target) {
-                    None => Err("no_such_hold"),
-                    Some(h) => Ok(Landed {
-                        id: Some(h.id.clone()),
-                        undo: Undo::RestoreHold(h),
-                        notice: None,
-                    }),
-                },
-            },
             Some(OpKind::NoteAdd) => {
                 let text = args.get("text").and_then(Value::as_str).unwrap_or("");
                 match self.notes.add(who, text, tripped) {
@@ -372,7 +288,10 @@ impl Lane {
                     }
                 }
             }
-            Some(OpKind::TimemarkAdd) | None => Err("not_in_this_phase"),
+            // Holds run in the domain, on the engine's hold store.
+            Some(OpKind::HoldAcquire | OpKind::HoldRelease | OpKind::TimemarkAdd) | None => {
+                Err("not_in_this_phase")
+            }
         }
     }
 
@@ -380,10 +299,8 @@ impl Lane {
     pub fn undo(&mut self, undo: Undo, at: UtcNanos) {
         match undo {
             Undo::None => {}
-            Undo::ReleaseHold(id) => {
-                self.holds.release(&id);
-            }
-            Undo::RestoreHold(h) => self.holds.restore(h),
+            // The domain takes these back on the engine's hold store.
+            Undo::ReleaseHold(_) | Undo::RestoreHold(_) => {}
             Undo::RemoveNote(id) => self.notes.remove(&id),
             Undo::CancelJob(id) => self.jobs.cancel(&id),
             Undo::CancelCapture(id) => self.captures.cancel(&id, at.as_unix_nanos()),

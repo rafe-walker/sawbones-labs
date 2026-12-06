@@ -57,8 +57,8 @@ fn the_config_is_pinned_to_the_saw_limits() {
     assert_eq!(c.max_live_plans, 256);
     assert_eq!(c.max_lapsed_ids, 1024);
     assert_eq!(c.max_key_len, 128);
-    assert_eq!(c.hold_max_ttl_ms, 900_000);
-    assert_eq!(c.max_holds_per_principal, 4);
+    assert_eq!(c.hold_max_ttl_ms, u64::MAX, "holds have no time to live");
+    assert_eq!(c.max_holds_per_principal, crate::engine::MAX_HOLDS);
     assert_eq!(c.commit_tool, "invoke_safe");
     assert_eq!(c.max_steps, crate::engine::MAX_STEPS);
     assert_eq!(c.plan_ttl_ms, crate::engine::PLAN_TTL_MS);
@@ -384,7 +384,7 @@ fn what_a_step_relies_on_is_what_the_domain_reads_back() {
     let mark_request = op("timemark.add", "rd-1", json!({ "label": "x" }));
     struct V<'a> {
         f: &'a MemoryFacts,
-        h: &'a crate::engine::HoldStore,
+        h: &'a crate::engine::SawHolds,
     }
     impl UnitView for V<'_> {
         fn latch_clear(&self, w: &SawPrincipal) -> bool {
@@ -400,10 +400,10 @@ fn what_a_step_relies_on_is_what_the_domain_reads_back() {
             self.f.handle_version(w, h)
         }
         fn hold_on(&self, i: &str) -> Option<crate::engine::HoldInfo> {
-            self.h.on(i).cloned()
+            self.h.on(i)
         }
         fn hold(&self, id: &str) -> Option<crate::engine::HoldInfo> {
-            self.h.get(id).cloned()
+            self.h.get(id)
         }
         fn outcome_unknown(&self, _: &str) -> bool {
             false

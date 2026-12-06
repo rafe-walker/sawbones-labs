@@ -1728,3 +1728,87 @@ fn regression_501_stdio_and_sim_plan_ids_start_above_zero() {
     let p = e.plan(&who("agent-1"), 0, &[note("x")], None).unwrap();
     assert_ne!(p.id(), "pl-1");
 }
+
+// ---- #538 stage 6: holds in the engine's hold store -------------------------------
+
+/// #538: a hold the S.A.W. takes is an engine hold, so the engine's own check
+/// at commit refuses another principal's plan on the held target (`locked`,
+/// naming the holder), lets and lets the holder's through with its fence.
+#[test]
+fn regression_538_a_hold_taken_through_saw_blocks_another_principals_commit_in_the_engine() {
+    let (mut e, _f) = mem();
+    let (a, b) = (who("agent-1"), who("agent-2"));
+    // The plan is made while dmm1 is free; the hold comes after.
+    let p = e.plan(&b, 0, &[cap("dmm1", 1)], None).unwrap();
+    let hd = item_id(&e.invoke_direct(&a, 1, &hold("dmm1"), KEY));
+    // The hold is in the engine's store, with a fence.
+    let h = mws_engine::hold::HoldStore::on(e.engine().holds(), "dmm1", 1).expect("an engine hold");
+    assert_eq!(h.id, hd);
+    assert_eq!(h.holder.agent, "agent-1");
+    let r = e.commit_plan(&b, 2, &p.id(), KEY2);
+    assert!(r.is_error, "{}", r.line);
+    assert_eq!(refusal_code(&r), "locked");
+    assert_eq!(
+        r.receipt.as_ref().unwrap()["engine"]["refusal"]["held_by"],
+        "agent-1"
+    );
+    assert!(e.lane().captures().on("dmm1").is_none(), "nothing ran");
+    // The holder's own plan carries its fence and goes through.
+    let own = e.plan(&a, 3, &[cap("dmm1", 1)], None).unwrap();
+    let r = e.commit_plan(&a, 4, &own.id(), KEY3);
+    assert!(!r.is_error, "{}", r.line);
+    // A target nobody holds is free for the other principal.
+    let free = e.plan(&b, 5, &[cap("dmm2", 1)], None).unwrap();
+    assert!(
+        !e.commit_plan(&b, 6, &free.id(), "unit-test-key-04")
+            .is_error
+    );
+}
+
+/// #538: the S.A.W.'s own limits survive the move: 256 holds in all (across
+/// principals), a hold id is never reused, and a hold never lapses however
+/// late it is.
+#[test]
+fn regression_538_saw_hold_limit_is_256_and_holds_never_expire() {
+    let (mut e, f) = mem();
+    let (a, b) = (who("agent-1"), who("agent-2"));
+    for n in 0..crate::engine::MAX_HOLDS {
+        f.base.enrol(&format!("inst{n}"));
+    }
+    f.base.enrol("one-too-many");
+    let mut first = String::new();
+    for n in 0..crate::engine::MAX_HOLDS {
+        // Two principals share the 256.
+        let p = if n % 2 == 0 { &a } else { &b };
+        let r = e.invoke_direct(
+            p,
+            0,
+            &hold(&format!("inst{n}")),
+            &format!("unit-key-{n:05}"),
+        );
+        assert_eq!(mws(&r)["outcome"], "applied", "{n}: {}", r.line);
+        if n == 0 {
+            first = item_id(&r);
+        }
+    }
+    assert_eq!(first, "hd-1");
+    assert_eq!(e.world().0, crate::engine::MAX_HOLDS);
+    let r = e.invoke_direct(&a, 0, &hold("one-too-many"), "unit-key-over");
+    assert_eq!(mws(&r)["outcome"], "not_applied", "{}", r.line);
+    assert_eq!(e.world().0, crate::engine::MAX_HOLDS);
+    // No time to live: far in the future the hold is still there and still holds.
+    let late = u64::MAX - 1;
+    assert!(mws_engine::hold::HoldStore::on(e.engine().holds(), "inst0", late).is_some());
+    let w = W::default();
+    assert_eq!(
+        e.plan_for(&w, "agent-2", late, &[hold("inst0")], None)
+            .unwrap_err()
+            .code(),
+        "held"
+    );
+    // A release makes room; the new id is the next number, not a reused one.
+    let r = e.invoke_direct(&a, late, &release(&first), "unit-key-rel");
+    assert_eq!(mws(&r)["outcome"], "applied", "{}", r.line);
+    let r = e.invoke_direct(&a, late, &hold("one-too-many"), "unit-key-fit");
+    assert_eq!(item_id(&r), format!("hd-{}", crate::engine::MAX_HOLDS + 1));
+}
