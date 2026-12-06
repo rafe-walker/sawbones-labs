@@ -305,14 +305,14 @@ static NEXT_GROUP: AtomicU64 = AtomicU64::new(0);
 impl Cgroup {
     /// Makes the driver's cgroup and writes its limits. The error names the
     /// step that failed (fixed text, for the refusal and the journal).
-    fn create(root: &Path, limits: &ProcLimits) -> Result<Self, &'static str> {
+    fn create(root: &Path, limits: &ProcLimits) -> Result<Self, String> {
         let leaf = format!(
             "driver-{}-{}",
             std::process::id(),
             NEXT_GROUP.fetch_add(1, Ordering::Relaxed)
         );
         let dir = root.join(&leaf);
-        std::fs::create_dir(&dir).map_err(|_| "the cgroup could not be made (mkdir)")?;
+        std::fs::create_dir(&dir).map_err(|e| cgroup_step("mkdir", &e))?;
         let made = Cgroup {
             dir,
             leaf,
@@ -320,24 +320,22 @@ impl Cgroup {
         };
         let put = |file: &str, text: String| std::fs::write(made.dir.join(file), text);
         put("memory.max", limits.memory_max_bytes.to_string())
-            .map_err(|_| "the cgroup could not be made (memory.max)")?;
+            .map_err(|e| cgroup_step("memory.max", &e))?;
         // No swap: a driver over its memory is killed, not slowed. A kernel
         // without swap accounting has no such file, and then no swap to give.
         match put("memory.swap.max", "0".into()) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err("the cgroup could not be made (memory.swap.max)"),
+            Err(e) => return Err(cgroup_step("memory.swap.max", &e)),
         }
-        put("memory.oom.group", "1".into())
-            .map_err(|_| "the cgroup could not be made (memory.oom.group)")?;
-        put("pids.max", limits.pids_max.to_string())
-            .map_err(|_| "the cgroup could not be made (pids.max)")?;
+        put("memory.oom.group", "1".into()).map_err(|e| cgroup_step("memory.oom.group", &e))?;
+        put("pids.max", limits.pids_max.to_string()).map_err(|e| cgroup_step("pids.max", &e))?;
         // cpu.max is "quota period" in microseconds.
         put(
             "cpu.max",
             format!("{} 100000", u64::from(limits.cpu_percent) * 1000),
         )
-        .map_err(|_| "the cgroup could not be made (cpu.max)")?;
+        .map_err(|e| cgroup_step("cpu.max", &e))?;
         Ok(made)
     }
 
@@ -489,7 +487,7 @@ pub fn serve_connection_within(
                 c.hold(slot);
                 Some(c)
             }
-            Err(why) => return refuse(&stream, why),
+            Err(why) => return refuse(&stream, &why),
         },
         None => {
             bare_slot = Some(slot);
@@ -650,6 +648,15 @@ fn watch(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
+    }
+}
+
+/// "the cgroup could not be made (<step>, os error <n>)": our own words and
+/// a number, never outside text.
+fn cgroup_step(what: &str, e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(n) => format!("the cgroup could not be made ({what}, os error {n})"),
+        None => format!("the cgroup could not be made ({what})"),
     }
 }
 
