@@ -2503,7 +2503,7 @@ fn more_text(more: usize) -> String {
 /// An id the text half may print: a member of the names vocabulary (the
 /// operator's ids and the compiled subjects), so the text agrees with the
 /// typed half, which is `null` for anything else.
-fn id_text(v: &Vocab, s: &str) -> String {
+pub(crate) fn id_text(v: &Vocab, s: &str) -> String {
     if v.names.contains(s) {
         s.to_owned()
     } else {
@@ -5138,6 +5138,11 @@ fn render(bench: &mut Bench, arguments: Value) -> Envelope {
 /// caller's store and the vocabularies, and reports to the latch only for
 /// the lines a device's report shapes.
 fn explain(bench: &mut Bench, arguments: Value) -> Envelope {
+    let jobs = crate::explain::Jobs {
+        who: bench.principal.as_deref(),
+        operator: bench.safe.jobs(),
+        captures: bench.safe.captures(),
+    };
     crate::explain::run(
         &bench.host,
         &mut bench.latch,
@@ -5145,6 +5150,7 @@ fn explain(bench: &mut Bench, arguments: Value) -> Envelope {
         &*bench.ledger,
         &bench.vocab,
         bench.config_signed.is_signed(),
+        jobs,
         arguments,
     )
 }

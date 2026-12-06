@@ -79,6 +79,12 @@ impl Sterile {
         Sterile(Value::String(h.to_string()))
     }
 
+    /// A job handle: `job-` and a number the host minted.
+    #[must_use]
+    pub fn job_handle(n: u64) -> Self {
+        Sterile(Value::String(format!("job-{n}")))
+    }
+
     /// A number as a decimal string in the design's grammar. Anything else
     /// is `None`.
     #[must_use]

@@ -4326,6 +4326,51 @@
                 ],
                 "type": "object"
               },
+              "job": {
+                "additionalProperties": false,
+                "properties": {
+                  "handle": {
+                    "pattern": "^job-[1-9][0-9]{0,17}$",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "operator_request",
+                      "capture"
+                    ],
+                    "type": "string"
+                  },
+                  "rd": {
+                    "pattern": "^rd-[1-9][0-9]{0,8}$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "waiting",
+                      "completed",
+                      "already_plausible",
+                      "timed_out",
+                      "cancelled",
+                      "running",
+                      "stop_condition",
+                      "stopped",
+                      "changed_at_panel",
+                      "instrument_lost"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "handle",
+                  "kind",
+                  "state",
+                  "rd"
+                ],
+                "type": "object"
+              },
               "latch": {
                 "additionalProperties": false,
                 "properties": {
@@ -4563,7 +4608,8 @@
                       "handle",
                       "source",
                       "instrument",
-                      "refusal"
+                      "refusal",
+                      "job"
                     ],
                     "type": "string"
                   }
