@@ -197,6 +197,10 @@ finish() {
     if [ "$status" -ne 0 ] && [ "$CLEAN_CHECKED" = 1 ]; then
         echo "---- the first failure: the unit's journal ----" >&2
         journal 120 >&2
+        if [ -e "/etc/systemd/system/$SPAWN_UNIT.service" ]; then
+            echo "---- the driver spawner's journal (#611) ----" >&2
+            sudo journalctl -u "$SPAWN_UNIT" --no-pager -n 80 >&2 2>&1 || true
+        fi
         sudo systemctl status sawd --no-pager 2>&1 | head -n 30 >&2 || true
     fi
     cleanup || status=1
@@ -645,6 +649,11 @@ sudo systemctl restart sawd
 wait_for 20 "sawd to be active with the driver configuration" is_active
 stays_active 3
 journal 20
+# The #586 spawner checks, as the README has the operator run them on the Pi.
+# Shown for the record here: a hosted runner is not the Pi, so they do not gate.
+sleep 5
+sudo "$ROOT/deploy/brain/spawner-checks.sh" || true
+sudo journalctl -u "$SPAWN_UNIT" --no-pager -n 40 || true
 row "drivers" "pass" "install-drivers.sh ran on $(dirname "$BIN") (saw-driver user, $SPAWN_UNIT active, drivers under /usr/local/lib/sawbones/drivers); the sysfs sensors' six driver_* lines are in $CONFIG; sawd restarted and active"
 
 # ---- 4. an agent connects the way the runbook says ---------------------------
