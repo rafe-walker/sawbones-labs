@@ -158,6 +158,8 @@ The model is the one first-party drivers use. You implement the existing `Instru
 
 The model to copy is `crates/saw-driver-ld2410` (about 230 lines): `manifest.json` held with `include_str!`, `LINK_NAME = "port"`, strict operator-setting parsing (unknown keys refused), a `--sim` flag and a `--print-manifest` flag. `crates/saw-driver-sysfs-sensors` is the `sysfs` example. Build the listen-only reader so it works on a stream of bytes of any length: the daemon forwards what it read, in whatever chunks it got.
 
+**Build it static.** `sawd` admits only static executables: no program interpreter and no shared libraries. It reads the exact bytes it hashed and refuses anything else before the driver starts. The executable must also be a 64-bit little-endian ELF for the brain's machine (aarch64 on the Pi). A Rust driver on glibc builds static with `RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target aarch64-unknown-linux-gnu -p <your crate>` (the `--target` matters: without it the flag also reaches build scripts and proc macros). The reason is that the hash in the signed configuration covers only the executable file. A dynamic executable would load libraries the hash never saw.
+
 Keep observation values inside the manifest's `min` and `max`, use only the declared channel names, and make `poll()` return the newest observation per channel. A silent line is a quiet poll, not an error.
 
 ## 8. Testing
@@ -169,7 +171,15 @@ Per the project rule, tests run in GitHub CI, not on your machine. What exists t
 - **The daemon's side.** `crates/sawbones-driver-host/tests/` runs real drivers under the real supervisor (`radar.rs` and `sysfs_sensors.rs` are the closest to a third-party reader), and `crates/sawbones-driver-host/src/simkit.rs` holds a sim driver manifest and misbehaving modes (crash, hang, flood, oversize frame, wrong manifest). `crates/sawbones-fakes` runs the real `sawd --config` path against pseudo-terminals and fake `/sys` trees, with fault injection.
 - **Fuzzing.** The frame parser is fuzzed in CI; if your driver parses outside bytes, keep it total (no panics on any input).
 
-The conformance suite that the contract promises in section 8 (framing, deadlines, manifest checks, refusals, second seccomp filter, run against any driver in sim mode) is not in the tree yet. Until it lands, a third-party driver is exercised only by tests you write against the pieces above.
+- **The conformance suite.** `saw-driver-conformance` (built from `crates/sawbones-driver-host`) runs your driver as a plain child against the protocol: framing, deadlines, manifest checks, refusals, identity and close. Run it from a CI job:
+
+  ```text
+  saw-driver-conformance --driver target/release/saw-driver-acme-probe \
+      --manifest crates/saw-driver-acme-probe/manifest.json \
+      --link port:serial_listen --serial-bytes tests/sim-bytes.bin
+  ```
+
+  It prints one line per check and exits 0 only if all pass. It can offer only links that need no device: a `command` link with no program allowed, a `sysfs` link over a temporary directory holding every listed attribute empty, and a `serial_listen` link fed by the bytes file (or by nothing). If your driver needs real values, pass its own simulation flag with `--arg --sim`. Settings go in with `--setting K=V`. The library form is `sawbones_driver_host::conformance::run`, for a Rust test in the workspace.
 
 ## 9. Installing and admitting
 
@@ -250,5 +260,6 @@ Version your driver per `[0-9a-z.+-]{1,32}`; any change to the executable change
 3. `describe` returns the exact manifest bytes; `--print-manifest` prints the same.
 4. Stage 2 sandbox installed (the SDK does it).
 5. Silent and noisy lines are quiet polls and `health` counters, not errors.
-6. Install in the documented layout, hash the installed files, add the six `driver_*` keys and the endpoint key, raise `config_serial`, and have the owner sign.
-7. Tests and a sim mode run in CI, not locally.
+6. A static executable for the brain's machine, and `saw-driver-conformance` passes in your CI.
+7. Install in the documented layout, hash the installed files, add the six `driver_*` keys and the endpoint key, raise `config_serial`, and have the owner sign.
+8. Tests and a sim mode run in CI, not locally.
