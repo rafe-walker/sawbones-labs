@@ -26,7 +26,7 @@ sawd --config /tmp/sbfake/saw.toml --state-dir /tmp/sbfake/state
 
 ## Faults
 
-Driven from the library (`FakeBench::inject(&Fault)`), or by appending lines to `DIR/control` while `sawd-fake` runs (answers in `DIR/control.log`; `quit` stops it). Signals are not supported: the crate has no `unsafe` and no signal crate.
+Driven from the library (`FakeUnit::inject(&Fault)`), or by appending lines to `DIR/control` while `sawd-fake` runs (answers in `DIR/control.log`; `quit` stops it). Signals are not supported: the crate has no `unsafe` and no signal crate.
 
 | Line | What it does |
 | --- | --- |
@@ -61,7 +61,7 @@ The `set-*` faults are aimed at the next **set** line the meter receives (a line
 
 The simulated meter keeps an append-only, ordered record of every state change it **actually applied**: function, range (`auto` or a range number) and rate. Each entry has a sequence number, the cause and the value before and after. The cause is `command` (with the exact line received), `panel` (a dial or hand change made through `SimControl`, by `meter function`, `meter dial-after` or `meter set-then-panel`) or `power_on` (`meter replug-power-on`). A set line that was refused (`nOK`), ignored (`ignore_sets`), dropped or answered without applying by a write fault, or that changed nothing, leaves **no** entry. A function change that also resets the range gives a `function` entry and a `range` entry.
 
-It is the ground truth of what reached the instrument: written by the simulator, reachable only from the harness side (`SimControl::effects`, `FakeBench::meter_effects`) and never through the meter's link, so neither the host nor an agent can read or write it. With `sawd-fake` it is also appended to `DIR/effects.log`, one line per entry, never rewritten, so a harness outside the process can read it:
+It is the ground truth of what reached the instrument: written by the simulator, reachable only from the harness side (`SimControl::effects`, `FakeUnit::meter_effects`) and never through the meter's link, so neither the host nor an agent can read or write it. With `sawd-fake` it is also appended to `DIR/effects.log`, one line per entry, never rewritten, so a harness outside the process can read it:
 
 ```
 seq=1 setting=function before=volt_dc after=volt_ac cause=command line=CONF:VOLT:AC
@@ -71,7 +71,7 @@ seq=3 setting=rate before=fast after=slow cause=power_on
 
 The file is written by the fake bench process about every 25 ms and after every control line, so a reader should poll it rather than expect an entry the instant the change happens.
 
-**No-stimulus guard.** `FakeBench::meter_received_stimulus_set()` (and `SimControl::received_stimulus_set()`) says whether the meter ever received a set line for a function that applies a stimulus (`CONF:CURR:*`, `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP`), applied or not. `ALLOWED_METER_SET_LINES` and `is_allowed_instrument_only_line` sit beside `ALLOWED_METER_QUERIES`: the instrument-only set lines the real driver may send, and `FakeBench::meter_received_only_instrument_only_lines()` checks both lists and the guard.
+**No-stimulus guard.** `FakeUnit::meter_received_stimulus_set()` (and `SimControl::received_stimulus_set()`) says whether the meter ever received a set line for a function that applies a stimulus (`CONF:CURR:*`, `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP`), applied or not. `ALLOWED_METER_SET_LINES` and `is_allowed_instrument_only_line` sit beside `ALLOWED_METER_QUERIES`: the instrument-only set lines the real driver may send, and `FakeUnit::meter_received_only_instrument_only_lines()` checks both lists and the guard.
 
 ## Tests
 

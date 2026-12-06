@@ -24,6 +24,7 @@ use serde::Deserialize;
 use sawbones_instrument::ConfigEffect;
 
 use crate::broker::{WriteCheck, WriteClass, WriteRequest};
+use crate::dial::{DialFile, DialTable};
 
 /// The table, as reviewed.
 pub const SCPI_METER_TABLE: &str = include_str!("../../../standards/driver-safety-scpi-meter.toml");
@@ -55,6 +56,7 @@ struct File {
     drivers: Vec<String>,
     forbidden: Vec<Rule>,
     queries: Queries,
+    dial: DialFile,
 }
 
 /// The SCPI meter safety table.
@@ -63,6 +65,7 @@ pub struct ScpiMeterTable {
     drivers: Vec<String>,
     rules: Vec<Rule>,
     pure: Vec<String>,
+    dial: DialTable,
 }
 
 /// The words of a frame: upper case, split at every character that is not a
@@ -132,11 +135,29 @@ impl ScpiMeterTable {
         {
             return Err("safety table: entries must be non-empty and upper case".into());
         }
+        let dial = DialTable::from_file(file.dial)?;
+        // The dial query is read on the meter's link outside any invoke, so
+        // it must be a pure query the table lists.
+        if !file
+            .queries
+            .pure
+            .iter()
+            .any(|q| dial.is_query(format!("{q}\n").as_bytes()))
+        {
+            return Err("safety table: the dial query is not a pure query".into());
+        }
         Ok(Self {
             drivers: file.drivers,
             rules: file.forbidden,
             pure: file.queries.pure,
+            dial,
         })
+    }
+
+    /// The dial table (#586): how the daemon reads the dial position from
+    /// the meter's own reply.
+    pub fn dial(&self) -> &DialTable {
+        &self.dial
     }
 
     /// The table in `standards/`, compiled in.
@@ -194,6 +215,10 @@ fn one_line(bytes: &[u8]) -> Result<&str, String> {
 }
 
 impl WriteCheck for ScpiMeterTable {
+    fn dial_table(&self) -> Option<&DialTable> {
+        Some(&self.dial)
+    }
+
     fn check(&self, request: &WriteRequest<'_>) -> Result<WriteClass, String> {
         let body = one_line(request.bytes)?;
         if !self.governs(request.family) {

@@ -29,7 +29,7 @@ use sawbones_supervisor::{
 };
 
 use crate::envelope::Envelope;
-use crate::sim::SimBench;
+use crate::sim::SimUnit;
 use crate::store::{Handle, Record, Sample, Store};
 
 /// The hazard class a tool's name puts it in, so a client's per-tool
@@ -66,7 +66,7 @@ impl ToolClass {
 /// v0: listing does not show them and a call to one is an unknown tool.
 pub const RESERVED_INVOKE_NAMES: [&str; 3] = ["invoke_safe", "invoke_armed", "invoke_hazard"];
 
-type Run = fn(&mut SimBench, &mut Store, Value) -> Envelope;
+type Run = fn(&mut SimUnit, &mut Store, Value) -> Envelope;
 
 /// One tool: a constant definition and the code behind it.
 #[derive(Clone, Copy)]
@@ -100,7 +100,7 @@ pub const TOOLS: [ToolDef; 5] = [
         title: "S.A.W. status",
         description: "One status line for the simulated S.A.W.: modules by state, rails, fault, the taint latch and stored handles. Written by the host from its own state; it returns no module content. Call it first.",
         schema: no_args_schema,
-        run: bench_status,
+        run: unit_status,
     },
     ToolDef {
         name: "inventory",
@@ -151,7 +151,7 @@ const _: () = {
 /// read-class tools from it, and never one whose name is already taken.
 pub trait ToolSource: Sync {
     /// Its tools, for the bench as it is now.
-    fn tools(&self, bench: &SimBench) -> Vec<&'static ToolDef>;
+    fn tools(&self, bench: &SimUnit) -> Vec<&'static ToolDef>;
 }
 
 /// The sources v0 builds its registry from, after the core tools: none.
@@ -160,7 +160,7 @@ pub static SOURCES: [&dyn ToolSource; 0] = [];
 /// The registry: the core tools, then each source's, read class only, the
 /// first of a name kept. In v0 it is exactly [`TOOLS`].
 #[must_use]
-pub fn registry(bench: &SimBench) -> Vec<&'static ToolDef> {
+pub fn registry(bench: &SimUnit) -> Vec<&'static ToolDef> {
     let mut out: Vec<&'static ToolDef> = TOOLS.iter().collect();
     for source in &SOURCES {
         for tool in source.tools(bench) {
@@ -174,13 +174,13 @@ pub fn registry(bench: &SimBench) -> Vec<&'static ToolDef> {
 
 /// The tool named `name`, if the registry has one.
 #[must_use]
-pub fn find(bench: &SimBench, name: &str) -> Option<&'static ToolDef> {
+pub fn find(bench: &SimUnit, name: &str) -> Option<&'static ToolDef> {
     registry(bench).into_iter().find(|t| t.name == name)
 }
 
 /// The `tools/list` result.
 #[must_use]
-pub fn list(bench: &SimBench) -> Value {
+pub fn list(bench: &SimUnit) -> Value {
     let tools: Vec<Value> = registry(bench)
         .into_iter()
         .map(|t| read_tool_entry(t.name, t.title, t.description, (t.schema)()))
@@ -235,7 +235,7 @@ pub fn read_tool_entry_with_output(
 /// Runs `tool` with `arguments`.
 pub(crate) fn run(
     tool: &ToolDef,
-    bench: &mut SimBench,
+    bench: &mut SimUnit,
     store: &mut Store,
     arguments: Value,
 ) -> Envelope {
@@ -394,13 +394,13 @@ fn state_name(state: ModuleState) -> &'static str {
     }
 }
 
-fn label(bench: &SimBench, module: ModuleId) -> &str {
+fn label(bench: &SimUnit, module: ModuleId) -> &str {
     bench
         .label(module)
         .map_or("-", sawbones_policy::ScopeName::as_str)
 }
 
-fn enrollment(bench: &SimBench, module: ModuleId) -> Option<Enrollment> {
+fn enrollment(bench: &SimUnit, module: ModuleId) -> Option<Enrollment> {
     bench
         .supervisor
         .enrolled()
@@ -408,7 +408,7 @@ fn enrollment(bench: &SimBench, module: ModuleId) -> Option<Enrollment> {
         .cloned()
 }
 
-fn bench_status(bench: &mut SimBench, store: &mut Store, arguments: Value) -> Envelope {
+fn unit_status(bench: &mut SimUnit, store: &mut Store, arguments: Value) -> Envelope {
     if let Err(e) = args::<NoArgs>(arguments, "bench_status", "no arguments") {
         return e;
     }
@@ -450,7 +450,7 @@ fn bench_status(bench: &mut SimBench, store: &mut Store, arguments: Value) -> En
     env
 }
 
-fn inventory(bench: &mut SimBench, _store: &mut Store, arguments: Value) -> Envelope {
+fn inventory(bench: &mut SimUnit, _store: &mut Store, arguments: Value) -> Envelope {
     if let Err(e) = args::<NoArgs>(arguments, "inventory", "no arguments") {
         return e;
     }
@@ -480,7 +480,7 @@ fn inventory(bench: &mut SimBench, _store: &mut Store, arguments: Value) -> Enve
 
 /// Asks one question and runs the bench until it has an outcome.
 fn ask(
-    bench: &mut SimBench,
+    bench: &mut SimUnit,
     module: ModuleId,
     query: ModuleQuery,
 ) -> Result<QueryOutcome, QueryRefusal> {
@@ -512,7 +512,7 @@ fn refusal_text(module: ModuleId, refusal: QueryRefusal) -> String {
     }
 }
 
-fn describe(bench: &mut SimBench, store: &mut Store, arguments: Value) -> Envelope {
+fn describe(bench: &mut SimUnit, store: &mut Store, arguments: Value) -> Envelope {
     let a: DescribeArgs = match args(
         arguments,
         "describe",
@@ -639,7 +639,7 @@ fn stats(samples: &[Sample]) -> Option<String> {
     ))
 }
 
-fn read(bench: &mut SimBench, store: &mut Store, arguments: Value) -> Envelope {
+fn read(bench: &mut SimUnit, store: &mut Store, arguments: Value) -> Envelope {
     let a: ReadArgs = match args(
         arguments,
         "read",
@@ -758,7 +758,7 @@ fn read(bench: &mut SimBench, store: &mut Store, arguments: Value) -> Envelope {
     env
 }
 
-fn session_query(bench: &mut SimBench, store: &mut Store, arguments: Value) -> Envelope {
+fn session_query(bench: &mut SimUnit, store: &mut Store, arguments: Value) -> Envelope {
     let a: QueryArgs = match args(
         arguments,
         "session_query",

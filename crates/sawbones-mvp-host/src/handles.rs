@@ -1409,7 +1409,7 @@ mod tests {
     /// A daemon-style bench on a simulated world, with the real reading store
     /// recording into `dir` and the persistent handle backend over the same
     /// directory: what the daemon builds, minus the sockets.
-    fn bench_in(dir: &Path, cfg: StoreConfig) -> (Bench, SimWorld) {
+    fn unit_in(dir: &Path, cfg: StoreConfig) -> (Bench, SimWorld) {
         let world = SimWorld::new().unwrap();
         let mut host = world.host().unwrap();
         let store = ReadingStore::open(dir, current_uid(), cfg, host.now()).unwrap();
@@ -1472,7 +1472,7 @@ mod tests {
     #[test]
     fn regression_417_a_handle_resolves_with_the_same_hash_after_a_restart() {
         let dir = scratch("restart");
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         for _ in 0..4 {
             tick(&mut bench, &world);
         }
@@ -1490,7 +1490,7 @@ mod tests {
         drop(bench);
         drop(world);
 
-        let (mut bench, _world) = bench_in(&dir, quick());
+        let (mut bench, _world) = unit_in(&dir, quick());
         let (after, err, after_typed) = call(&mut bench, "p1", "session_query", args);
         assert!(!err, "{after}");
         assert_eq!(evidence(&after), issued, "the hash a caller holds changed");
@@ -1538,7 +1538,7 @@ mod tests {
     #[test]
     fn regression_407_render_charts_a_handle_kept_across_a_restart() {
         let dir = scratch("render");
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         for _ in 0..4 {
             tick(&mut bench, &world);
         }
@@ -1568,7 +1568,7 @@ mod tests {
         drop(bench);
         drop(world);
 
-        let (mut bench, _world) = bench_in(&dir, quick());
+        let (mut bench, _world) = unit_in(&dir, quick());
         for (i, kind) in ["band", "bars", "histogram"].iter().enumerate() {
             let (t, err, png) = render_as(
                 &mut bench,
@@ -1655,7 +1655,7 @@ mod tests {
     #[test]
     fn regression_434_a_time_window_chart_is_the_same_after_a_restart() {
         let dir = scratch("render-window");
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         for _ in 0..6 {
             tick(&mut bench, &world);
         }
@@ -1671,7 +1671,7 @@ mod tests {
         drop(bench);
         drop(world);
 
-        let (mut bench, _world) = bench_in(&dir, quick());
+        let (mut bench, _world) = unit_in(&dir, quick());
         let (after, err, png_after) = render_as(&mut bench, "p1", args);
         assert!(!err, "{after}");
         assert_eq!(png_after, png_before, "the picture changed after a restart");
@@ -1757,7 +1757,7 @@ mod tests {
     #[test]
     fn regression_417_a_read_after_a_crash_never_takes_a_spent_number() {
         let dir = scratch("spent");
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         tick(&mut bench, &world);
         let id = first_instrument(&bench);
         let mut seen = Vec::new();
@@ -1768,7 +1768,7 @@ mod tests {
         // No clean shutdown: the bench and its store are dropped as a killed
         // process would leave them (everything written was synced first).
         drop(bench);
-        let (mut bench, _world) = bench_in(&dir, quick());
+        let (mut bench, _world) = unit_in(&dir, quick());
         let (text, _, _) = call(&mut bench, "p1", "read", json!({ "instrument": id }));
         let next = handle_in(&text);
         assert!(
@@ -1789,7 +1789,7 @@ mod tests {
             max_age: None,
             sync_every: Duration::ZERO,
         };
-        let (mut bench, world) = bench_in(&dir, small);
+        let (mut bench, world) = unit_in(&dir, small);
         for _ in 0..3 {
             tick(&mut bench, &world);
         }
@@ -1830,7 +1830,7 @@ mod tests {
     #[test]
     fn regression_417_a_tampered_or_mismatched_range_is_refused() {
         let dir = scratch("tamper");
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         for _ in 0..5 {
             tick(&mut bench, &world);
         }
@@ -1871,7 +1871,7 @@ mod tests {
             ix.append(r).unwrap();
         }
         drop(ix);
-        let (mut bench, _world) = bench_in(&dir, quick());
+        let (mut bench, _world) = unit_in(&dir, quick());
         let (ok, err, _) = call(&mut bench, "p1", "session_query", json!({ "handle": good }));
         assert!(!err, "positive control: {ok}");
         for n in 2..=4 {
@@ -1894,7 +1894,7 @@ mod tests {
     #[test]
     fn regression_417_another_principals_handle_is_unknown() {
         let dir = scratch("owner");
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         for _ in 0..3 {
             tick(&mut bench, &world);
         }
@@ -1903,7 +1903,7 @@ mod tests {
         let handle = handle_in(&text);
         drop(bench);
         drop(world);
-        let (mut bench, _world) = bench_in(&dir, quick());
+        let (mut bench, _world) = unit_in(&dir, quick());
         let (own, err, _) = call(
             &mut bench,
             "alice",
@@ -2002,13 +2002,13 @@ mod tests {
 
         // Through the tools: a damaged index means a read with no handle.
         let dir = scratch("tools");
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         tick(&mut bench, &world);
         drop(bench);
         drop(world);
         fs::write(dir.join(INDEX_FILE), b"damaged").unwrap();
         fs::set_permissions(dir.join(INDEX_FILE), fs::Permissions::from_mode(0o600)).unwrap();
-        let (mut bench, world) = bench_in(&dir, quick());
+        let (mut bench, world) = unit_in(&dir, quick());
         tick(&mut bench, &world);
         let id = first_instrument(&bench);
         let (text, err, typed) = call(&mut bench, "p1", "read", json!({ "instrument": id }));

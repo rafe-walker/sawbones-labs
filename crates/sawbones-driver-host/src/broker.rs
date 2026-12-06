@@ -23,6 +23,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use sawbones_driver_protocol::{LinkKind, LinkRequest, LinkResult, Manifest, WriteDecl};
 use sawbones_instrument::{ConfigEffect, Link, ListenLink};
 
+use crate::dial::DialTable;
+use crate::dial::MAX_REPLY;
+
 /// What a frame is, to the safety table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteClass {
@@ -53,6 +56,14 @@ pub struct WriteRequest<'a> {
 pub trait WriteCheck: Send {
     /// Judges one frame. `Err` is a refusal, with a reason (host text).
     fn check(&self, request: &WriteRequest<'_>) -> Result<WriteClass, String>;
+
+    /// The dial table for this family (#586), if it has one: the host then
+    /// records the meter's own reply to the dial query and judges the
+    /// driver's reported dial against it. `None` (the default): the family
+    /// has no dial table and the driver's word, through the manifest, stands.
+    fn dial_table(&self) -> Option<&DialTable> {
+        None
+    }
 }
 
 /// The default: no table, so no writes at all.
@@ -133,6 +144,134 @@ impl HostLink {
 #[derive(Default)]
 pub struct LinkSet {
     links: BTreeMap<String, HostLink>,
+    /// Per serial link: what the host expects, for the dial check.
+    tracks: BTreeMap<String, Track>,
+}
+
+/// Most other queries remembered per link, and most dial replies kept per
+/// poll. Past either, the poll's dial track is poisoned.
+const MAX_TRACKED: usize = 32;
+const MAX_DIAL_REPLIES: usize = 8;
+
+/// What the host wrote on a link, for the dial check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrote {
+    /// The dial query.
+    Dial,
+    /// Another pure query: it will be answered, and the dial check does not
+    /// read the answer.
+    OtherQuery,
+    /// A state change: no reply.
+    Stateful,
+}
+
+/// Tells which reply lines answer the dial query, and only trusts a clean
+/// exchange: the dial query written while nothing else was outstanding,
+/// answered by exactly one complete line before any other write. Anything
+/// else (another write while the dial query is open, an unasked or extra
+/// line, an overlong line, too many queries or replies, a reply that never
+/// came, a partial line cut by a reset) poisons the track for the poll: the
+/// dial is unknown, and nobody is accused.
+#[derive(Default)]
+struct Track {
+    /// The dial query is written and its line has not completed.
+    awaiting: bool,
+    /// Other pure queries written and not yet answered.
+    others: usize,
+    line: Vec<u8>,
+    overflow: bool,
+    /// After a reset: skip bytes through the first line end.
+    discarding: bool,
+    poisoned: bool,
+    /// Whole reply lines to the dial query, one per clean exchange.
+    replies: Vec<Vec<u8>>,
+}
+
+impl Track {
+    fn wrote(&mut self, what: Wrote) {
+        match what {
+            Wrote::Dial => {
+                if self.awaiting || self.others > 0 || !self.line.is_empty() {
+                    self.poisoned = true;
+                }
+                self.awaiting = true;
+            }
+            Wrote::OtherQuery => {
+                if self.awaiting {
+                    self.poisoned = true;
+                }
+                self.others += 1;
+                if self.others >= MAX_TRACKED {
+                    self.poisoned = true;
+                    self.others = MAX_TRACKED;
+                }
+            }
+            Wrote::Stateful => {
+                if self.awaiting {
+                    self.poisoned = true;
+                }
+            }
+        }
+    }
+
+    fn feed(&mut self, data: &[u8]) {
+        for &b in data {
+            if self.discarding {
+                if b == b'\n' {
+                    self.discarding = false;
+                }
+                continue;
+            }
+            if b != b'\n' {
+                if self.line.len() < MAX_REPLY {
+                    self.line.push(b);
+                } else {
+                    self.overflow = true;
+                }
+                continue;
+            }
+            if self.awaiting {
+                self.awaiting = false;
+                if self.overflow || self.replies.len() >= MAX_DIAL_REPLIES {
+                    self.poisoned = true;
+                } else {
+                    let mut l = std::mem::take(&mut self.line);
+                    l.push(b'\n');
+                    self.replies.push(l);
+                }
+            } else if self.others > 0 {
+                self.others -= 1;
+            } else {
+                // A line nobody asked for.
+                self.poisoned = true;
+            }
+            self.line.clear();
+            self.overflow = false;
+        }
+    }
+
+    /// The start of a poll. What was left open (a reply that never came, or
+    /// queries not answered) leaves this poll poisoned, since a late reply
+    /// could be taken for a new one. A partial line is discarded through its
+    /// end.
+    fn reset(&mut self) {
+        let unsettled = self.awaiting || self.others > 0;
+        self.discarding = !self.line.is_empty() || self.overflow;
+        self.line.clear();
+        self.overflow = false;
+        self.awaiting = false;
+        self.others = 0;
+        self.replies.clear();
+        self.poisoned = unsettled;
+    }
+}
+
+/// The dial replies of one poll.
+pub(crate) struct DialSeen {
+    /// Whole reply lines, from clean exchanges.
+    pub replies: Vec<Vec<u8>>,
+    /// False if anything made the exchange ambiguous.
+    pub clean: bool,
 }
 
 /// What came of reading the links once.
@@ -176,11 +315,44 @@ impl LinkSet {
         for (name, link) in &mut self.links {
             match link.read(&mut buf, std::time::Duration::from_millis(1)) {
                 Ok(0) => {}
-                Ok(n) => out.data.push((name.clone(), buf[..n].to_vec())),
+                Ok(n) => {
+                    if let Some(t) = self.tracks.get_mut(name) {
+                        t.feed(&buf[..n]);
+                    }
+                    out.data.push((name.clone(), buf[..n].to_vec()));
+                }
                 Err(_) => out.errors += 1,
             }
         }
         out
+    }
+
+    /// Forgets the dial replies and the open queries: the start of a poll.
+    /// Whatever was open is not trusted, and a partial line is discarded.
+    pub(crate) fn reset_dial(&mut self) {
+        for t in self.tracks.values_mut() {
+            t.reset();
+        }
+    }
+
+    /// The raw replies to the dial query seen since the last reset, and
+    /// whether every link's track was clean. An unclean track (or a dial
+    /// query still unanswered) gives no replies.
+    pub(crate) fn take_dial(&mut self) -> DialSeen {
+        let mut seen = DialSeen {
+            replies: Vec::new(),
+            clean: true,
+        };
+        for t in self.tracks.values_mut() {
+            if t.poisoned || t.awaiting {
+                seen.clean = false;
+            }
+            seen.replies.append(&mut t.replies);
+        }
+        if !seen.clean {
+            seen.replies.clear();
+        }
+        seen
     }
 
     /// Handles one driver link call. The second value is true if the call
@@ -236,7 +408,17 @@ impl LinkSet {
             return refuse("link is unknown or cannot be written");
         };
         match l.write_all(&bytes) {
-            Ok(()) => (LinkResult::Written, false),
+            Ok(()) => {
+                if let Some(table) = check.dial_table() {
+                    let what = match class {
+                        WriteClass::PureQuery if table.is_query(&bytes) => Wrote::Dial,
+                        WriteClass::PureQuery => Wrote::OtherQuery,
+                        WriteClass::Stateful => Wrote::Stateful,
+                    };
+                    self.tracks.entry(link.to_owned()).or_default().wrote(what);
+                }
+                (LinkResult::Written, false)
+            }
             Err(e) => (
                 LinkResult::Failed {
                     reason: format!("write failed: {}", e.kind()),
@@ -381,5 +563,102 @@ mod tests {
             },
         );
         assert!(matches!(r.0, LinkResult::Failed { .. }));
+    }
+
+    fn dial_set(t: Track) -> LinkSet {
+        let mut set = LinkSet::new();
+        set.tracks.insert("port".into(), t);
+        set
+    }
+
+    fn exchange(t: &mut Track, reply: &[u8]) {
+        t.wrote(Wrote::Dial);
+        t.feed(reply);
+    }
+
+    #[test]
+    fn regression_586_a_full_queue_poisons_the_dial_track() {
+        let mut t = Track::default();
+        for _ in 0..(MAX_TRACKED + 5) {
+            t.wrote(Wrote::OtherQuery);
+        }
+        exchange(&mut t, b"RES\r\n");
+        let seen = dial_set(t).take_dial();
+        assert!(!seen.clean);
+        assert!(seen.replies.is_empty());
+    }
+
+    #[test]
+    fn regression_586_another_query_beside_the_dial_query_is_unknown() {
+        // FUNC2? written first, FUNC? second: the first line is FUNC2?'s.
+        let mut t = Track::default();
+        t.wrote(Wrote::OtherQuery);
+        t.wrote(Wrote::Dial);
+        t.feed(b"RES\r\nVOLT\r\n");
+        assert!(!dial_set(t).take_dial().clean);
+        // FUNC? first, FUNC2? written while it is open.
+        let mut t = Track::default();
+        t.wrote(Wrote::Dial);
+        t.wrote(Wrote::OtherQuery);
+        t.feed(b"VOLT\r\nRES\r\n");
+        assert!(!dial_set(t).take_dial().clean);
+        // A state change while FUNC? is open.
+        let mut t = Track::default();
+        t.wrote(Wrote::Dial);
+        t.wrote(Wrote::Stateful);
+        t.feed(b"VOLT\r\n");
+        assert!(!dial_set(t).take_dial().clean);
+    }
+
+    #[test]
+    fn regression_586_a_doubled_or_missing_reply_is_unknown() {
+        let mut t = Track::default();
+        exchange(&mut t, b"VOLT\r\nVOLT\r\n");
+        assert!(!dial_set(t).take_dial().clean);
+        // A timeout: the query is still open when the poll ends.
+        let mut t = Track::default();
+        t.wrote(Wrote::Dial);
+        assert!(!dial_set(t).take_dial().clean);
+    }
+
+    #[test]
+    fn regression_586_a_stale_reply_from_before_the_reset_is_not_used() {
+        let mut set = dial_set(Track::default());
+        let t = set.tracks.get_mut("port").unwrap();
+        t.wrote(Wrote::Dial); // the last poll's query timed out
+        set.reset_dial();
+        let t = set.tracks.get_mut("port").unwrap();
+        t.feed(b"RES\r\n"); // its late reply
+        t.wrote(Wrote::Dial);
+        t.feed(b"VOLT\r\n");
+        let seen = set.take_dial();
+        assert!(!seen.clean);
+        assert!(seen.replies.is_empty());
+    }
+
+    #[test]
+    fn regression_586_a_partial_line_across_the_reset_is_discarded() {
+        let mut set = dial_set(Track::default());
+        set.tracks.get_mut("port").unwrap().feed(b"RE");
+        set.reset_dial();
+        let t = set.tracks.get_mut("port").unwrap();
+        t.feed(b"S\r\n"); // the rest of the cut line
+        exchange(t, b"VOLT\r\n");
+        let seen = set.take_dial();
+        assert!(seen.clean);
+        assert_eq!(seen.replies, vec![b"VOLT\r\n".to_vec()]);
+    }
+
+    #[test]
+    fn a_clean_exchange_gives_its_reply_and_a_state_change_beside_it_is_fine() {
+        let mut t = Track::default();
+        t.wrote(Wrote::Stateful);
+        t.wrote(Wrote::OtherQuery);
+        t.feed(b"1.0E+03\r\n");
+        exchange(&mut t, b"RES\r");
+        t.feed(b"\n");
+        let seen = dial_set(t).take_dial();
+        assert!(seen.clean);
+        assert_eq!(seen.replies, vec![b"RES\r\n".to_vec()]);
     }
 }

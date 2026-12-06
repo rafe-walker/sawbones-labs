@@ -92,7 +92,7 @@ fn mains() -> WriteEntry {
     )
 }
 fn mastership() -> BusFact {
-    fact(PORT, Mastership::BenchOnly, Trust::OperatorAttested)
+    fact(PORT, Mastership::UnitOnly, Trust::OperatorAttested)
 }
 
 fn cv_write() -> EffectRequest {
@@ -1270,7 +1270,7 @@ fn random_event_sequences_refuse_exactly_the_stale_facts() {
             buses: BusFacts::new(
                 PORTS
                     .iter()
-                    .map(|p| fact(p, Mastership::BenchOnly, Trust::OperatorAttested)),
+                    .map(|p| fact(p, Mastership::UnitOnly, Trust::OperatorAttested)),
             )
             .unwrap(),
             ledger: FactLedger::new(LedgerId(seed)),
@@ -1320,7 +1320,7 @@ fn random_event_sequences_refuse_exactly_the_stale_facts() {
             record_entry(&mut bench, e, meter_firmware).unwrap();
         }
         for p in PORTS {
-            let b = fact(p, Mastership::BenchOnly, Trust::OperatorAttested);
+            let b = fact(p, Mastership::UnitOnly, Trust::OperatorAttested);
             let mut r = bench.mastership_record(b);
             r.validity = Validity::For { ticks: u64::MAX };
             let now = bench.tick();

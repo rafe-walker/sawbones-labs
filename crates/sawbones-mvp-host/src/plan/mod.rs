@@ -4,7 +4,7 @@
 //! [`Planner::plan`] runs the real validation path for a list of operations
 //! (kind, target, arguments, versions, latch, dependencies, limits, the
 //! guarantee) with the effect stage removed. It changes nothing: it reads
-//! the bench through a [`BenchView`] and, when every step would apply or be
+//! the bench through a [`UnitView`] and, when every step would apply or be
 //! a no-op, keeps a [`PlanRecord`] under a short id, `pl-N`.
 //!
 //! - A list in which any step would be refused gets **no plan id**; each
@@ -154,7 +154,7 @@ pub struct HoldInfo {
 
 /// What the planner reads of the bench. The daemon implements it over its
 /// instruments, stores, holds and journal; it changes nothing.
-pub trait BenchView {
+pub trait UnitView {
     /// Whether the principal's latch is clear now.
     fn latch_clear(&self, principal: &Principal) -> bool;
     /// The principal's latch state now, bound into the plan and its digest.
@@ -468,7 +468,7 @@ fn check_step(
     index: usize,
     op: &OpRequest,
     principal: &Principal,
-    view: &dyn BenchView,
+    view: &dyn UnitView,
 ) -> PlannedStep {
     let mut step = PlannedStep {
         index,
@@ -795,7 +795,7 @@ impl Planner {
         principal: &Principal,
         ops: &[OpRequest],
         floor: Option<Guarantee>,
-        view: &dyn BenchView,
+        view: &dyn UnitView,
         now_ms: u64,
     ) -> Result<PlanRecord, PlanRefusal> {
         self.plan_capped(principal, ops, floor, view, now_ms, true)
@@ -811,7 +811,7 @@ impl Planner {
         principal: &Principal,
         ops: &[OpRequest],
         floor: Option<Guarantee>,
-        view: &dyn BenchView,
+        view: &dyn UnitView,
         now_ms: u64,
     ) -> Result<PlanRecord, PlanRefusal> {
         self.plan_capped(principal, ops, floor, view, now_ms, false)
@@ -822,7 +822,7 @@ impl Planner {
         principal: &Principal,
         ops: &[OpRequest],
         floor: Option<Guarantee>,
-        view: &dyn BenchView,
+        view: &dyn UnitView,
         now_ms: u64,
         live_caps: bool,
     ) -> Result<PlanRecord, PlanRefusal> {

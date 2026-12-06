@@ -276,6 +276,9 @@ jobs:
             debug-bins.tar
           if-no-files-found: error
           retention-days: 3
+          # The archive is already zstd; level 1 (not the default 6) keeps the
+          # upload short, which every test leg waits for (#581).
+          compression-level: 1
 
   lint:
     name: "lint (x86: clippy, doc tests, rustdoc)"

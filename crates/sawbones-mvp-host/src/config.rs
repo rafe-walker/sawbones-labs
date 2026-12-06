@@ -110,7 +110,7 @@ pub const MAX_AGE_MS: u64 = 600_000;
 
 /// The bench's voltage limit when the file sets none (the bench MVP works up
 /// to 12 V DC; anything above is a logged exception).
-pub const DEFAULT_BENCH_MAX_VOLTS: &str = "12";
+pub const DEFAULT_MAX_VOLTS: &str = "12";
 
 /// The unit the operator set on the meter's display for temperature. The
 /// meter cannot be asked which unit it shows, so the operator says (#534: the
@@ -1455,15 +1455,10 @@ fn validate(raw: RawFile) -> Result<Config, ConfigError> {
     if !(1..=MAX_HISTORY).contains(&history) {
         return Err(invalid(format!("host: history must be 1 to {MAX_HISTORY}")));
     }
-    let max_volts = DecimalValue::parse(
-        raw.host
-            .max_volts
-            .as_deref()
-            .unwrap_or(DEFAULT_BENCH_MAX_VOLTS),
-    )
-    .ok()
-    .filter(|v| v.as_f64() > 0.0)
-    .ok_or_else(|| invalid("host: max_volts must be a positive decimal number"))?;
+    let max_volts = DecimalValue::parse(raw.host.max_volts.as_deref().unwrap_or(DEFAULT_MAX_VOLTS))
+        .ok()
+        .filter(|v| v.as_f64() > 0.0)
+        .ok_or_else(|| invalid("host: max_volts must be a positive decimal number"))?;
     let usb_sys_root = path(
         raw.host.usb_sys_root.as_deref().unwrap_or("/sys"),
         "host: usb_sys_root",
@@ -1751,7 +1746,7 @@ max_skew_ms = 2000
         assert_eq!(c.poll_ms, DEFAULT_POLL_MS);
         assert_eq!(c.history, DEFAULT_HISTORY);
         assert!(!c.allow_stimulus);
-        assert_eq!(c.max_volts.text(), DEFAULT_BENCH_MAX_VOLTS);
+        assert_eq!(c.max_volts.text(), DEFAULT_MAX_VOLTS);
         assert!(c.instruments.is_empty() && c.pairs.is_empty());
     }
 

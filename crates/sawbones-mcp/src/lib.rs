@@ -5,7 +5,7 @@
 //!
 //! The MCP surface v0 (#103): the agent's way onto the bench, served over
 //! stdio on top of [`sawbones_supervisor`] and the simulated bench
-//! ([`sim::SimBench`]).
+//! ([`sim::SimUnit`]).
 //!
 //! ## Tools named by hazard class
 //!

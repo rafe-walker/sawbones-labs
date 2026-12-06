@@ -30,6 +30,7 @@
 pub mod admit;
 pub mod broker;
 pub mod config;
+pub mod dial;
 pub mod launch;
 pub mod process;
 pub mod remote;

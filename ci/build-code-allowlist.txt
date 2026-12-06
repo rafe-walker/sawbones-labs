@@ -5,6 +5,11 @@
 # #173 (plugin host): wasmtime, Cranelift and their dependencies. cpp_demangle,
 # wasmtime-internal-fiber and wasmtime-internal-jit-debug are in Cargo.lock as
 # optional dependencies of wasmtime but are not built with its features.
+# #538 (mws-mcp on rmcp 3.12.1), reviewed: rmcp's build.rs only sets git
+# core.hooksPath when .git and .githooks sit two folders above its manifest
+# (never true from the registry; never vendor it); the rest print cfg flags,
+# write generated tables or a module into OUT_DIR, or ask rustc/git for a
+# version. The proc-macros are the usual derive and attribute macros.
 anyhow
 async-trait
 bare-metal
@@ -20,17 +25,29 @@ cranelift-isle
 crc32fast
 curve25519-dalek
 curve25519-dalek-derive
+darling_macro
 encoding_rs
+futures-macro
 generic-array
+getrandom
+jiff-static
 libc
 libm
 multiversion_no_op
+pastey
+portable-atomic
+portable-atomic-util
 proc-macro2
 pulley-macros
 quote
+ref-cast
+ref-cast-impl
+rmcp
+rmcp-macros
 rp235x-pac
 rustix
 rustversion
+schemars_derive
 serde
 serde_core
 serde_derive
@@ -39,6 +56,11 @@ target-lexicon
 thiserror
 thiserror-impl
 tokio-macros
+tracing-attributes
+unicode-general-category
+wasm-bindgen
+wasm-bindgen-macro
+wasm-bindgen-shared
 wasmtime
 wasmtime-internal-component-macro
 wasmtime-internal-core

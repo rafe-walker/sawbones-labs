@@ -51,7 +51,7 @@
 //! let buses = BusFacts::new([BusFact {
 //!     port: port.clone(),
 //!     bench_port: 0,
-//!     mastership: Mastership::BenchOnly,
+//!     mastership: Mastership::UnitOnly,
 //!     trust: Trust::OperatorAttested,
 //! }])
 //! .unwrap();
@@ -127,7 +127,7 @@
 //! let bus = BusFact {
 //!     port: port.clone(),
 //!     bench_port: 0,
-//!     mastership: Mastership::BenchOnly,
+//!     mastership: Mastership::UnitOnly,
 //!     trust: Trust::OperatorAttested,
 //! };
 //! let writes = WriteMap::new([entry.clone()]).unwrap();

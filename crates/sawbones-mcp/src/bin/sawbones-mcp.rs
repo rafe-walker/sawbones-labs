@@ -9,7 +9,7 @@ fn main() {
         eprintln!("sawbones-mcp takes no arguments: it serves MCP on stdio");
         std::process::exit(2);
     }
-    let bench = match sawbones_mcp::sim::SimBench::standard() {
+    let bench = match sawbones_mcp::sim::SimUnit::standard() {
         Ok(bench) => bench,
         Err(e) => {
             eprintln!("sawbones-mcp: cannot open the random source: {e}");

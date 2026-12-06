@@ -312,7 +312,9 @@ fn the_meter_runs_in_the_drivers_own_sim_mode_with_no_link() {
     assert!(id.model.as_ref().unwrap().fenced().contains("XDM1241"));
     let obs = r.inst.poll().unwrap();
     assert_eq!(obs[0].value.text(), "5.0123");
-    assert_eq!(r.inst.dial_effect(), Some(ConfigEffect::InstrumentOnly));
+    // No link, so the daemon sees no reply from the meter: the driver's word
+    // alone is not enough, and the dial is unknown (#586).
+    assert_eq!(r.inst.dial_effect(), None);
     assert!(
         r.inst
             .configure(&change("function", "freq"))
@@ -349,4 +351,61 @@ fn the_operator_sets_the_temperature_unit_and_unknown_settings_are_refused() {
     // An operator setting the driver does not know stops the open.
     let mut r = rig_with(&[], &[("surprise", "1")], true);
     assert!(r.inst.identify().is_err());
+}
+
+/// #586: a driver that reports volt_dc while the dial sits on resistance
+/// cannot hide it. The daemon reads the meter's own reply to `FUNC?` on the
+/// link it holds: it says `RES`, which disagrees with the driver, so the
+/// dial is unknown (the most restricted case; the host refuses a RANGE or
+/// RATE change unless the dial is known to be instrument-only, see
+/// `regression_332_*` in `sawbones-mvp-host`), and the lie is counted as a
+/// refusal against the instrument's health.
+#[test]
+fn regression_586_a_lying_driver_cannot_hide_a_stimulus_dial() {
+    let mut r = rig_with(&["--lie-dial", "volt_dc"], &[], true);
+    r.inst.identify().unwrap();
+    r.meter.set_function(Function::Res);
+    r.meter.set_primary_reply(b"1.0E+03");
+    r.inst.poll().unwrap();
+    let effect = r.inst.dial_effect();
+    assert_ne!(effect, Some(ConfigEffect::InstrumentOnly));
+    // The host's rule for RANGE and RATE: only a known instrument-only dial
+    // passes. Unknown or stimulus is refused.
+    let range_allowed = effect == Some(ConfigEffect::InstrumentOnly);
+    assert!(!range_allowed, "RANGE must be refused");
+    assert!(
+        r.inst.health().rejected >= 1,
+        "the lie is a refusal-class event"
+    );
+    // It stays that way on every poll.
+    r.inst.poll().unwrap();
+    assert_ne!(r.inst.dial_effect(), Some(ConfigEffect::InstrumentOnly));
+    assert!(r.inst.health().rejected >= 2);
+}
+
+/// A driver that tells the truth is not penalised: its report agrees with the
+/// meter's reply and the daemon's class is used, with no refusal counted.
+#[test]
+fn a_dial_report_that_agrees_with_the_meters_reply_gives_the_right_effect() {
+    let mut r = rig();
+    r.inst.identify().unwrap();
+    r.meter.set_primary_reply(b"1.0E-03");
+    for f in Function::ALL {
+        r.meter.set_function(f);
+        r.inst.poll().unwrap();
+        assert_eq!(r.inst.dial_effect(), Some(f.effect()), "{}", f.name());
+    }
+    assert_eq!(r.inst.health().rejected, 0);
+    assert_eq!(r.inst.state(), RemoteState::Serving);
+}
+
+/// A lie about an instrument-only function is caught too: the dial is the
+/// meter's own, never the driver's.
+#[test]
+fn a_driver_that_names_another_instrument_only_function_is_also_unknown() {
+    let mut r = rig_with(&["--lie-dial", "freq"], &[], true);
+    r.inst.identify().unwrap();
+    r.inst.poll().unwrap();
+    assert_eq!(r.inst.dial_effect(), None);
+    assert!(r.inst.health().rejected >= 1);
 }

@@ -66,3 +66,84 @@ any_word_starts_with = ["PRES"]
 # change and needs the invoke it belongs to.
 [queries]
 pure = ["*IDN?", "FUNC?", "FUNC2?", "MEAS1?", "MEAS2?", "RANGE1?", "AUTO1?", "RATE?"]
+
+# The dial table (#586, docs/driver-contract.md section 3.2). REVIEWED DATA.
+#
+# The dial is the function the person turned the meter to. A driver reports it
+# with every read, but a driver is untrusted: one that said volt_dc while the
+# dial sat on resistance would let a range change through. So the daemon reads
+# the meter's reply to `query` itself (it forwards every byte on the link),
+# parses it with the table below and uses ITS value; a driver whose reported
+# dial differs gets an unknown dial (the most restricted case) and a refusal
+# counted against its health.
+#
+# How a reply is read. The line ending is removed, surrounding spaces are
+# trimmed, one pair of double quotes is removed, the text is upper-cased and a
+# ':' becomes a space. The result must equal one of the `replies` EXACTLY (no
+# prefix match, unlike the write rules: a reply that is not recognised is
+# unknown, which is the safe direction). A line over 32 bytes, or with a byte
+# outside printable ASCII, is unknown. Unknown text means unknown.
+#
+# `name` is the value of the manifest's `function` setting for the function.
+# `effect` is what a range or rate change does there: `instrument_only`, or
+# `applies_stimulus` (a test current or voltage on the probes, or a shunt in
+# the circuit: the agent makes no range or rate change there, decision #311).
+# If the driver's manifest classes the same function higher, the higher class
+# wins. A function this family has and is not listed is unknown.
+[dial]
+query = "FUNC?"
+
+[[dial.function]]
+name = "volt_dc"
+replies = ["VOLT", "VOLT DC"]
+effect = "instrument_only"
+
+[[dial.function]]
+name = "volt_ac"
+replies = ["VOLT AC"]
+effect = "instrument_only"
+
+[[dial.function]]
+name = "curr_dc"
+replies = ["CURR", "CURR DC"]
+effect = "applies_stimulus"
+
+[[dial.function]]
+name = "curr_ac"
+replies = ["CURR AC"]
+effect = "applies_stimulus"
+
+[[dial.function]]
+name = "res"
+replies = ["RES"]
+effect = "applies_stimulus"
+
+[[dial.function]]
+name = "cont"
+replies = ["CONT"]
+effect = "applies_stimulus"
+
+[[dial.function]]
+name = "diode"
+replies = ["DIOD", "DIODE"]
+effect = "applies_stimulus"
+
+[[dial.function]]
+name = "cap"
+replies = ["CAP"]
+effect = "applies_stimulus"
+
+[[dial.function]]
+name = "freq"
+replies = ["FREQ"]
+effect = "instrument_only"
+
+[[dial.function]]
+name = "period"
+replies = ["PER", "PERI", "PERIOD"]
+effect = "instrument_only"
+
+[[dial.function]]
+name = "temp"
+replies = ["TEMP"]
+effect = "instrument_only"

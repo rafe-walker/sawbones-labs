@@ -8,7 +8,7 @@
 //! behave.**
 //!
 //! `sawd --sim` runs the real readers against in-process stand-ins.
-//! This crate goes one level lower: [`FakeBench`] creates, under one
+//! This crate goes one level lower: [`FakeUnit`] creates, under one
 //! directory, real pseudo-terminals for the serial instruments, the fake
 //! `/sys`, `/proc` and IIO trees the host's own simulator builds, and a
 //! `saw.toml` that `sawd --config` runs against. The real
@@ -31,6 +31,6 @@ mod tree;
 pub use fault::{parse_function, Device};
 pub use fault::{Fault, FaultError};
 pub use tree::{
-    config_text, is_allowed_instrument_only_line, FakeBench, Options, ALLOWED_METER_QUERIES,
+    config_text, is_allowed_instrument_only_line, FakeUnit, Options, ALLOWED_METER_QUERIES,
     ALLOWED_METER_SET_LINES,
 };

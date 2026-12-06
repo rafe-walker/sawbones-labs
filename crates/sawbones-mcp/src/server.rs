@@ -11,7 +11,7 @@ use std::io::{self, BufRead, Write};
 use serde_json::{json, Map, Value};
 
 use crate::envelope::Envelope;
-use crate::sim::SimBench;
+use crate::sim::SimUnit;
 use crate::store::Store;
 use crate::tools;
 
@@ -191,14 +191,14 @@ pub trait Backend {
 /// The v0 backend: the simulated bench and the session store.
 #[derive(Debug)]
 pub struct SimBackend {
-    bench: SimBench,
+    bench: SimUnit,
     store: Store,
 }
 
 impl SimBackend {
     /// A backend on `bench`, with an empty store.
     #[must_use]
-    pub fn new(bench: SimBench) -> Self {
+    pub fn new(bench: SimUnit) -> Self {
         SimBackend {
             bench,
             store: Store::default(),
@@ -259,18 +259,18 @@ fn result(id: &Value, result: Value) -> String {
 impl Server<SimBackend> {
     /// A server on `bench`, with an empty store.
     #[must_use]
-    pub fn new(bench: SimBench) -> Self {
+    pub fn new(bench: SimUnit) -> Self {
         Server::with_backend(SimBackend::new(bench))
     }
 
     /// The bench.
     #[must_use]
-    pub const fn bench(&self) -> &SimBench {
+    pub const fn bench(&self) -> &SimUnit {
         &self.backend.bench
     }
 
     /// The bench, for tests that press a switch.
-    pub fn bench_mut(&mut self) -> &mut SimBench {
+    pub fn unit_mut(&mut self) -> &mut SimUnit {
         &mut self.backend.bench
     }
 

@@ -118,7 +118,8 @@ impl<L: Link> MeterReader for Xdm1241<L> {
 }
 
 /// The driver-backed meter answers the dial question from the function the
-/// driver reported at its last poll, classified by the signed manifest.
+/// driver reported at its last poll, but only when the daemon's own parse of
+/// the meter's raw `FUNC?` reply agrees (#586); otherwise it is unknown.
 impl MeterReader for RemoteInstrument {
     fn dial_effect(&self) -> Option<ConfigEffect> {
         RemoteInstrument::dial_effect(self)
