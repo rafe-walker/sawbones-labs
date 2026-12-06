@@ -1,4 +1,4 @@
-# Handoff: S.A.W. MVP (updated 5 December 2026)
+# Handoff: S.A.W. MVP (updated 6 December 2026)
 
 The outgoing lead agent wrote this when it stood down. The next lead agent should start here, then read `CLAUDE.md`, `CONTRIBUTING.md`, `docs/triage-ax-design.md`, `docs/DECISIONS.md` and `docs/REGRESSIONS.md`.
 
@@ -53,6 +53,25 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 - **#359:** stays open only to run the agent-boundary check on the real Raspberry Pi OS image.
 - **#479** and **#513:** fixed and merged (#525). Left over: #527 (split the boundary-check script) and #570 (pin the directory in the undo; behavioural tests for the FIFO and swapped-link cases).
 - **Older:** #341, #343, #344, #349 to #354, #356, #360 and #362.
+
+## Status on 6 December
+
+- **Engine switch (#538, closed).** The write-safety engine lives in `mws-engine` and `mws-mcp` (release `mws-v0.1.0`, PR #620); stages 1 to 7 are done: oracle tests (#621), Intent.meta and receipt chain hash (#622), SawDomain and SawHook (#625), legacy-journal fence and engine FileJournal (#628), plan, invoke_safe and session_query keys on the engine with the old write path deleted (#632), holds in the engine HoldStore (#633). mcp-check grade A and conformance against the tiny_tracker host run in CI (#598, #613). Owner decision 6 December: S.A.W. keeps its own MCP server on the shared engine, not mws-mcp/rmcp (DECISIONS, PR #642).
+- **Drivers as separate programs (#534).** Steps 0 to 8 merged: contract, protocol/SDK/host, spawner, OWON meter, hot attach/detach/swap (#604), sensors (#611), radar (#616), taps (#619), Pinecil (#624), brain and network checks (#627). sawd's default build links no instrument crate (CI check, #631). Step 9b (capabilities instead of the `Kind` enum): parts 1 to 3 merged (#638, #639, #641). Owner decision 6 December: each driver manifest names its safety table; tables are built into sawd; an unknown or missing table means no writes. Part 4 builds this (instruments thread); parts 5 to 7 follow.
+- **Pi kit ready.** PR #618 (install-drivers.sh, spawner-checks, first-power config, README "First power-up") and PR #623 (CI install-to-working runs all seven drivers under the real systemd units; found and fixed five spawner bugs). #586 closes when the owner runs the list on the Pi and posts both spawner-checks tables; real-meter use waits on that and on the parts (8 to 12 December).
+- **Phase B.** `operator.request` (#450) merged with follow-ups #549/#551 partly done; capture conditions (#451) on main, rd-N minted at job end (#599); approval verifier (#572); Mac signing helper on hold by owner decision (#529, #582 wait).
+- **Rename (#531).** "bench" became S.A.W. names (sawd, unit_id); stage 3b merged; leftovers in #615.
+- **CI.** PRs take about 4.5 minutes; main has no required checks (the ci-ok ruleset was turned off 6 December, merge reviewed PRs and fix forward). Known flakes #630, #635; main-red alarm #640.
+
+## Next build, in order
+
+1. Owner: when the parts arrive, run the README "First power-up" list on the Pi and post both spawner-checks tables (closes #586); then arrival checks (#301 to #309) and the receive-only tap check (#349).
+2. Step 9b parts 4 to 7 (#534): manifest-named safety table, remove the `Kind` enum and reader traits, driver conformance suite, authors' guide.
+3. #586 follow-ups before the real meter is trusted (allow-list for SCPI frames, sim driver replaces the `in-process-meter` feature, fuzz target).
+4. Capture and operator leftovers: marks on the picture and `timemark.add` (#469), `job-N` in render (#406), persist jobs across restart (#551), label on read/wait_for lines (#549).
+5. Phase B hardening before phase C: journal rollback edges (#473), phase C entry kinds (#507), invoke_safe follow-ups (#519).
+6. Hygiene: flakes #630 and #635, main-red #640, rename leftovers #615, boundary-check split (#527).
+7. Phase C (signed serial sends), then D, E, F.
 
 ## What comes next
 
