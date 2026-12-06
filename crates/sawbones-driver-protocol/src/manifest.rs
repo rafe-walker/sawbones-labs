@@ -95,8 +95,10 @@ pub struct ChannelDecl {
     pub name: String,
     /// The quantity, from the shared vocabulary.
     pub quantity: Ident,
-    /// The unit.
-    pub unit: Unit,
+    /// The unit, or absent for a channel that has none (a flag, a level, a
+    /// count). An observation on the channel must then have no unit either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<Unit>,
     /// Lowest value the channel may report, as plain decimal text.
     pub min: Option<String>,
     /// Highest value the channel may report, as plain decimal text.
@@ -143,7 +145,7 @@ impl ChannelDecl {
             !min.is_some_and(|m| value < m) && !max.is_some_and(|m| value > m)
         };
         if *quantity == self.quantity
-            && unit == Some(&self.unit)
+            && unit == self.unit.as_ref()
             && within(self.min_f64(), self.max_f64())
         {
             return true;
@@ -798,6 +800,27 @@ mod tests {
             .channel("primary")
             .unwrap()
             .accepts(&id("volt_dc"), None, 1.0));
+    }
+
+    /// A channel with no unit (a flag, a level, a count) takes only an
+    /// observation with no unit, and a manifest that omits `unit` is valid
+    /// (the radar and the taps, #534 steps 5 and 6).
+    #[test]
+    fn a_channel_without_a_unit_accepts_only_a_unitless_observation() {
+        let text = SAMPLE.replace(
+            "\"quantity\":\"volt_dc\",\"unit\":\"V\"",
+            "\"quantity\":\"flag\"",
+        );
+        let m = Manifest::parse(text.as_bytes()).unwrap();
+        let c = m.channel("primary").unwrap();
+        assert_eq!(c.unit, None);
+        let id = |s: &str| Ident::new(s).unwrap();
+        assert!(c.accepts(&id("flag"), None, 1.0));
+        assert!(!c.accepts(&id("flag"), Some(&Unit::new("V").unwrap()), 1.0));
+        assert!(!c.accepts(&id("level"), None, 1.0));
+        // It writes back without the key, so the bytes that were hashed
+        // stay what a reader of the manifest sees.
+        assert!(!serde_json::to_string(&m).unwrap().contains("\"unit\":null"));
     }
 
     #[test]

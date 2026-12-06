@@ -9,7 +9,10 @@
 //! address. Serial ports are opened only through `sawbones-serial`: the
 //! meter with [`Port`] (it must ask SCPI questions), the radar with
 //! [`ListenPort`] (receive only, opened read-only, so the kernel refuses a
-//! write too), both renamed to the label with `with_label`.
+//! write too), both renamed to the label with `with_label`. A radar that
+//! runs as a driver program (#534, step 5) gets that listen-only port as a
+//! `serial_listen` link: the daemon reads it and passes the bytes on, and the
+//! program has no way to write it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,6 +21,7 @@ use std::time::Duration;
 use sawbones_brain::{BrainHealth, BrainRoots};
 use sawbones_instrument::sysfs::{find_by_name, SysfsDir};
 use sawbones_instrument::{vocab, Clock, ConfigEffect, InstrumentError, Link, ListenLink};
+#[cfg(feature = "in-process-radar")]
 use sawbones_ld2410::Ld2410;
 use sawbones_netcheck::{
     CommandLine, CommandRunner, Interface, NetCheck, ProcessRunner as NetRunner, Program, RunError,
@@ -36,8 +40,8 @@ use sawbones_xdm1241::{ChannelStatus, Function, Settings, Xdm1241};
 
 use sawbones_driver_host::{
     widening, Admission, AdmittedDriver, DenyAllWrites, HostLink, LinkSet, RemoteConfig,
-    RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec, SwapError, SwapTo, SysfsLink,
-    Widening, WriteCheck,
+    RemoteInstrument, RemoteState, ScpiMeterTable, SpawnSpec, SubscribeSpec, SwapError, SwapTo,
+    SysfsLink, Widening, WriteCheck,
 };
 use sawbones_instrument::InstrumentKind;
 
@@ -62,6 +66,8 @@ pub const HWMON_NAME_POWERZ: &str = "powerz";
 pub const HWMON_NAME_SHT4X: &str = "sht4x";
 /// The name of the `sysfs` link the sensors driver is given.
 pub const SENSORS_LINK: &str = "device";
+/// The name of the listen-only serial link the radar driver is given.
+pub const RADAR_LINK: &str = "port";
 /// The unit of volts.
 pub const UNIT_VOLT: &str = vocab::unit::VOLT;
 /// The unit of amps.
@@ -413,11 +419,64 @@ pub fn meter<L: Link + 'static>(
     )))
 }
 
-/// The radar's reader over a receive-only `link`.
+/// The radar as a driver program: the daemon holds the read-only serial port
+/// and passes the bytes it reads; the program is admitted by hash, started by
+/// the spawner as its own user, and asked to stream (`subscribe`) the
+/// channels its manifest declares at about the instrument's poll rate. It has
+/// no safety table and so no writes, and the link it gets is a `serial_listen`
+/// one, which has no write at all.
+///
+/// # Errors
+///
+/// The driver is not admitted (a file is missing or does not hash to the
+/// signed value), or the id is refused.
+pub fn driver_radar<L: ListenLink + Send + 'static>(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    endpoint: &str,
+    link: L,
+    clock: &Arc<dyn Clock>,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let channels: Vec<sawbones_reading::Ident> = to
+        .driver
+        .manifest
+        .channels
+        .iter()
+        .filter_map(|c| sawbones_reading::Ident::new(&c.name).ok())
+        .collect();
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::SerialSensor,
+        to.driver,
+        to.spawn,
+        LinkSet::new().with(RADAR_LINK, HostLink::Listen(Box::new(link))),
+    );
+    remote.limits.startup_deadline = Duration::from_secs(15);
+    remote.limits.request_deadline = Duration::from_secs(10);
+    remote.write_check = to.write_check;
+    remote.clock = Arc::clone(clock);
+    remote
+        .settings
+        .insert("endpoint".to_owned(), endpoint.to_owned());
+    // About one set of observations per poll: a faster stream would only be
+    // collapsed to the newest of each channel.
+    let max_rate_hz = u32::try_from((1_000 / config.poll_ms.max(1)).clamp(1, 20)).unwrap_or(1);
+    remote.subscribe = Some(SubscribeSpec {
+        channels,
+        max_rate_hz,
+    });
+    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+}
+
+/// The radar's in-process reader over a receive-only `link`. Built only with
+/// the `in-process-radar` feature (the simulated world and the tests); the Pi
+/// build runs the radar as a driver.
 ///
 /// # Errors
 ///
 /// The reader's refusal of the id.
+#[cfg(feature = "in-process-radar")]
 pub fn radar<L: ListenLink + 'static>(
     config: &InstrumentConfig,
     endpoint: &str,
@@ -785,7 +844,19 @@ fn open(
             let (path, settings) = serial(endpoint)?;
             let port = ListenPort::open(&path, &settings)?.with_label(&config.label);
             let at = port.endpoint().to_owned();
-            radar(config, &at, port, clock)
+            if let Some(entry) = &config.driver {
+                return driver_radar(config, entry, &at, port, clock);
+            }
+            #[cfg(feature = "in-process-radar")]
+            {
+                radar(config, &at, port, clock)
+            }
+            #[cfg(not(feature = "in-process-radar"))]
+            {
+                Err(InstrumentError::Unsupported(
+                    "the radar runs as a driver: add the driver_* keys to the instrument",
+                ))
+            }
         }
         (Kind::Pinecil, Endpoint::Bluetooth { adapter, address }) => iron(
             config,
@@ -934,6 +1005,27 @@ mod tests {
             opener().map(|d| matches!(d, Driver::Plain(_))),
             Ok(true)
         ));
+    }
+
+    /// #534 step 5: a radar entry that names a driver is admitted before the
+    /// link is touched, and what is built is a driver program, whatever the
+    /// build has.
+    #[test]
+    fn a_radar_with_driver_keys_is_admitted_before_anything_is_read() {
+        let h = "a".repeat(64);
+        let text = format!(
+            "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nport = \"/dev/x\"\n\
+             driver = \"ld2410.radar\"\ndriver_version = \"0.1.0\"\ndriver_exe = \"/nonexistent/exe\"\n\
+             driver_exe_sha256 = \"{h}\"\ndriver_manifest = \"/nonexistent/manifest.json\"\ndriver_manifest_sha256 = \"{h}\""
+        );
+        let config = crate::config::parse(&text).unwrap();
+        let c = &config.instruments[0];
+        let entry = c.driver.as_ref().unwrap();
+        let link = sawbones_instrument::ScriptedLink::new([]);
+        match driver_radar(c, entry, "radar", link, &clock()) {
+            Err(InstrumentError::Io(why)) => assert!(why.contains("driver not admitted"), "{why}"),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
     }
 
     #[test]

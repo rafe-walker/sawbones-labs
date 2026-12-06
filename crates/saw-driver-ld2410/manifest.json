@@ -1,0 +1,112 @@
+{
+ "schema": 1,
+ "driver": {
+  "name": "ld2410.radar",
+  "version": "0.1.0",
+  "protocol_min": {
+   "major": 1,
+   "minor": 0
+  },
+  "protocol_max": {
+   "major": 1,
+   "minor": 0
+  },
+  "license": "Apache-2.0",
+  "source_repository": "https://github.com/rafe-walker/sawbones-labs",
+  "source_commit": "see the release attestation"
+ },
+ "families": [
+  {
+   "model": "Hi-Link HLK-LD2410C",
+   "probe": "none: the module sends report frames by itself and answers nothing, so a listen-only driver cannot ask it who it is; well-formed frames are the only evidence of what is attached"
+  }
+ ],
+ "links": [
+  "serial_listen"
+ ],
+ "channels": [
+  {
+   "name": "presence",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "1 if any target is reported, else 0",
+   "accuracy": "to verify on the real module"
+  },
+  {
+   "name": "moving",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "1 if a moving target is reported, else 0",
+   "accuracy": "to verify on the real module"
+  },
+  {
+   "name": "stationary",
+   "quantity": "flag",
+   "min": "0",
+   "max": "1",
+   "resolution": "1 if a stationary target is reported, else 0",
+   "accuracy": "to verify on the real module"
+  },
+  {
+   "name": "moving_distance",
+   "quantity": "distance",
+   "unit": "m",
+   "min": "0",
+   "max": "655.35",
+   "resolution": "1 cm (the module reports whole centimetres; the unit is the vendor document's, not sent by the module)",
+   "accuracy": "to verify on the real module"
+  },
+  {
+   "name": "stationary_distance",
+   "quantity": "distance",
+   "unit": "m",
+   "min": "0",
+   "max": "655.35",
+   "resolution": "1 cm",
+   "accuracy": "to verify on the real module"
+  },
+  {
+   "name": "detection_distance",
+   "quantity": "distance",
+   "unit": "m",
+   "min": "0",
+   "max": "655.35",
+   "resolution": "1 cm",
+   "accuracy": "to verify on the real module"
+  },
+  {
+   "name": "moving_energy",
+   "quantity": "level",
+   "min": "0",
+   "max": "100",
+   "resolution": "1, as the module sends it",
+   "accuracy": "a relative level, not a calibrated unit"
+  },
+  {
+   "name": "stationary_energy",
+   "quantity": "level",
+   "min": "0",
+   "max": "100",
+   "resolution": "1, as the module sends it",
+   "accuracy": "a relative level, not a calibrated unit"
+  }
+ ],
+ "settings": [],
+ "writes": [],
+ "sysfs": [],
+ "commands": [],
+ "failure_modes": [
+  {
+   "symptom": "The radar is withheld as silent: no frame arrives although the port is open",
+   "cause": "The module is unpowered, its TX line is not wired to the adapter's RX, or the adapter is not the one named in the configuration",
+   "check": "Check power and the TX to RX wire, then that the configured port is the radar's adapter. A module that has never sent a frame looks the same as one that has stopped."
+  },
+  {
+   "symptom": "The radar is withheld as noise: bytes arrive but none is a frame",
+   "cause": "A wrong baud rate (the module's default is 256000 8N1) or line noise",
+   "check": "Compare the configured line settings with the module's; this driver never sends a command, so it cannot change the module's baud rate."
+  }
+ ]
+}

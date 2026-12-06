@@ -13,7 +13,7 @@ workspace = true
 [features]
 # The sim driver binary used by the tests. The daemon builds this crate with
 # default-features = false.
-default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests"]
+default = ["sim-driver", "direct-spawn", "owon-tests", "sensors-tests", "radar-tests"]
 sim-driver = ["dep:sawbones-driver-sdk"]
 # Starting a driver as a plain child of the daemon's own user (no root
 # spawner, no separate user, no cgroup). For CI, tests and the sim only: the
@@ -32,6 +32,11 @@ owon-tests = ["sim-driver", "dep:saw-driver-owon-xdm", "dep:sawbones-xdm1241"]
 # daemon builds with default-features = false, so neither the driver nor the
 # readers are linked into it.
 sensors-tests = ["sim-driver", "dep:saw-driver-sysfs-sensors"]
+
+# The same for the LD2410C radar driver (#534 step 5): its tests run the real
+# driver code under this supervisor, subscribed, over a listen-only link, and
+# the daemon's host loop on top of it for the silent and noise withholding.
+radar-tests = ["sim-driver", "dep:saw-driver-ld2410"]
 
 [[bin]]
 name = "saw-driver-launch"
@@ -55,6 +60,16 @@ required-features = ["owon-tests"]
 name = "sysfs-sensors-under-test"
 path = "src/bin/sysfs-sensors-under-test.rs"
 required-features = ["sensors-tests"]
+
+[[bin]]
+name = "ld2410-under-test"
+path = "src/bin/ld2410-under-test.rs"
+required-features = ["radar-tests"]
+
+[[test]]
+name = "radar"
+path = "tests/radar.rs"
+required-features = ["radar-tests"]
 
 [[test]]
 name = "sysfs_sensors"
@@ -90,6 +105,7 @@ sawbones-driver-sdk = { path = "../sawbones-driver-sdk", optional = true }
 saw-driver-owon-xdm = { path = "../saw-driver-owon-xdm", optional = true }
 sawbones-xdm1241 = { path = "../sawbones-xdm1241", optional = true }
 saw-driver-sysfs-sensors = { path = "../saw-driver-sysfs-sensors", optional = true }
+saw-driver-ld2410 = { path = "../saw-driver-ld2410", optional = true }
 
 # Sealed executable copy and the stage-1 sandbox (Linux only); the same safe
 # crates the plugin host and the serial crates already use.

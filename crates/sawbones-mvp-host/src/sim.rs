@@ -537,6 +537,13 @@ max_skew_ms = 2000
                     readers::meter(&config, &endpoint, link.clone(), &clock)
                 })
             }
+            #[cfg(not(feature = "in-process-radar"))]
+            Kind::Ld2410 => Box::new(|| {
+                Err(InstrumentError::Unsupported(
+                    "the simulated radar needs the in-process-radar feature",
+                ))
+            }),
+            #[cfg(feature = "in-process-radar")]
             Kind::Ld2410 => {
                 let config = config.clone();
                 Box::new(move || {

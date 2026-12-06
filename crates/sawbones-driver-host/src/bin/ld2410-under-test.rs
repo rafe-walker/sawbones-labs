@@ -1,0 +1,8 @@
+//! The radar driver, built into a binary of this package for the tests
+//! (`tests/radar.rs`). The code is the production driver's
+//! (`saw_driver_ld2410::cli_main`), not a copy: cargo gives a test the
+//! binaries of its own package only.
+
+fn main() -> std::process::ExitCode {
+    saw_driver_ld2410::cli_main()
+}

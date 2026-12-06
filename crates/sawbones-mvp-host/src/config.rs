@@ -1054,9 +1054,10 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
     if kind != Kind::Xdm1241 {
         forbid(raw.temp_unit.is_some(), "temp_unit", id, kind)?;
     }
-    // The meter and the hwmon and IIO sensors run as driver programs
-    // (#534, steps 2 and 4); every other kind is built in the daemon.
-    if kind != Kind::Xdm1241 && !kind.is_sysfs() {
+    // The meter, the hwmon and IIO sensors and the radar run as driver
+    // programs (#534, steps 2, 4 and 5); every other kind is built in the
+    // daemon.
+    if kind != Kind::Xdm1241 && kind != Kind::Ld2410 && !kind.is_sysfs() {
         for (present, key) in [
             (raw.driver.is_some(), "driver"),
             (raw.driver_version.is_some(), "driver_version"),
@@ -1931,19 +1932,42 @@ max_skew_ms = 2000
     }
 
     #[test]
-    fn only_the_meter_and_the_sensors_may_name_a_driver() {
+    fn only_the_meter_the_sensors_and_the_radar_may_name_a_driver() {
         let text = format!(
             "[[instrument]]\nid = \"b\"\nkind = \"brain\"\n{}",
             all_six()
         );
         assert!(message(&text).contains("does not apply"));
-        for kind in ["ld2410", "pinecil", "serial_tap", "netcheck"] {
+        for kind in ["pinecil", "serial_tap", "netcheck"] {
             let text = format!(
                 "[[instrument]]\nid = \"b\"\nkind = \"{kind}\"\nport = \"/dev/x\"\n{}",
                 all_six()
             );
             assert!(message(&text).contains("does not apply"), "{kind}");
         }
+    }
+
+    /// #534 step 5: a radar entry takes the six driver keys, keeps its port
+    /// and its line settings, and nothing else about it changes. `temp_unit`
+    /// stays the meter's alone.
+    #[test]
+    fn a_radar_may_name_a_driver_and_still_needs_its_port() {
+        let six = all_six().replace("owon.xdm", "ld2410.radar");
+        let text = format!(
+            "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nport = \"/dev/x\"\nline = \"256000-8N1\"\n{six}"
+        );
+        let c = parse(&text).unwrap();
+        let d = c.instruments[0].driver.clone().unwrap();
+        assert_eq!(
+            (d.name.as_str(), d.exe_sha256.as_str()),
+            ("ld2410.radar", H1)
+        );
+        let text = format!("[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\n{six}");
+        assert!(message(&text).contains("needs 'port'"));
+        let text = format!(
+            "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nport = \"/dev/x\"\ntemp_unit = \"celsius\"\n{six}"
+        );
+        assert!(message(&text).contains("'temp_unit' does not apply"));
     }
 
     /// #534 step 4: every hwmon and IIO sensor kind takes the six driver keys,
@@ -1999,10 +2023,49 @@ max_skew_ms = 2000
         assert_eq!(dep["optional"].as_bool(), Some(true), "{dep:?}");
         let default = table["features"]["default"].as_array().unwrap();
         assert!(default.is_empty(), "{default:?}");
-        let feature = table["features"]["in-process-meter"].as_array().unwrap();
-        assert_eq!(feature[0].as_str(), Some("dep:sawbones-xdm1241"));
-        assert_eq!(feature.len(), 2, "{feature:?}");
-        assert_eq!(feature[1].as_str(), Some("in-process-sensors"));
+        let feature: Vec<&str> = table["features"]["in-process-meter"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            feature,
+            [
+                "dep:sawbones-xdm1241",
+                "in-process-sensors",
+                "in-process-radar"
+            ]
+        );
+    }
+
+    /// #534 step 5: nor does it link the radar's reader. It is an optional
+    /// dependency behind `in-process-radar`, and nothing but the simulated
+    /// bench's feature (`in-process-meter`, which the CI workflows pass)
+    /// turns that on.
+    #[test]
+    fn regression_534_the_daemon_does_not_link_the_radar_reader_by_default() {
+        let manifest = include_str!("../Cargo.toml");
+        let table: toml::Table = manifest.parse().unwrap();
+        let dep = &table["dependencies"]["sawbones-ld2410"];
+        assert_eq!(dep["optional"].as_bool(), Some(true), "{dep:?}");
+        let default = table["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        let feature: Vec<&str> = table["features"]["in-process-radar"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(feature, ["dep:sawbones-ld2410"]);
+        for (name, value) in table["features"].as_table().unwrap() {
+            let reaches = value
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some("in-process-radar"));
+            assert_eq!(reaches, name == "in-process-meter", "{name}");
+        }
     }
 
     /// #534 step 4: nor does it link the POWER-Z reader or the header

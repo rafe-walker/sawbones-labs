@@ -162,7 +162,13 @@ pub struct LinkSet {
     links: BTreeMap<String, HostLink>,
     /// Per serial link: what the host expects, for the dial check.
     tracks: BTreeMap<String, Track>,
+    /// A link read failed since it was last taken; true if one said the
+    /// device is gone.
+    failures: Option<bool>,
 }
+
+/// Linux `ENODEV`: the device went away.
+const ENODEV: i32 = 19;
 
 /// Most other queries remembered per link, and most dial replies kept per
 /// poll. Past either, the poll's dial track is poisoned.
@@ -337,10 +343,25 @@ impl LinkSet {
                     }
                     out.data.push((name.clone(), buf[..n].to_vec()));
                 }
-                Err(_) => out.errors += 1,
+                Err(e) => {
+                    out.errors += 1;
+                    // A device node that is gone (`NotFound`, or `ENODEV`: a
+                    // USB adapter unplugged mid-read) is told from any other
+                    // failure, as the radar reader tells them.
+                    let gone = e.kind() == std::io::ErrorKind::NotFound
+                        || e.raw_os_error() == Some(ENODEV);
+                    self.failures = Some(self.failures.unwrap_or(false) || gone);
+                }
             }
         }
         out
+    }
+
+    /// Whether a link read failed since this was last asked: `Some(true)` if
+    /// the device is gone, `Some(false)` for any other failure, `None` if
+    /// none failed. Clears what it reports.
+    pub(crate) fn take_link_failure(&mut self) -> Option<bool> {
+        self.failures.take()
     }
 
     /// Forgets the dial replies and the open queries: the start of a poll.
@@ -584,6 +605,28 @@ mod tests {
             None,
             &write("idn", &[])
         )));
+    }
+
+    /// #534 step 5: the radar's link is `serial_listen`. Whatever the
+    /// manifest lists, whatever the safety table allows and whichever invoke
+    /// is running, a write on it is a refusal that counts toward withholding,
+    /// and nothing reaches the port (a listen link has no write method).
+    #[test]
+    fn regression_534_a_radar_driver_cannot_write_its_listen_only_port() {
+        let m = manifest();
+        let mut port = LinkSet::new().with(
+            "port",
+            HostLink::Listen(Box::new(ScriptedLink::new(vec![]))),
+        );
+        let allow = StaticWriteCheck::new()
+            .query(b"*IDN?\n")
+            .stateful(b"CONF:res\n");
+        for (frame, args) in [("idn", &[][..]), ("conf", &["res"][..])] {
+            let r = port.handle_call(&m, &allow, Some(7), "port", Some(7), &write(frame, args));
+            assert!(refused(&r), "{frame}: {r:?}");
+        }
+        let kinds: Vec<_> = port.specs().into_iter().map(|s| s.kind).collect();
+        assert_eq!(kinds, [LinkKind::SerialListen]);
     }
 
     #[test]
