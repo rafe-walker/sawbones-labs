@@ -193,7 +193,7 @@ Do this on the Mac, after step 9 and before anything relies on `orient` saying `
 4. Sign it: `ssh-keygen -Y sign -n sawbones-config -f ~/.ssh/sawbones-config saw.toml.canonical`, then move the `.sig` to `/etc/sawbones/saw.toml.sig` (next to the file).
 5. Restart the daemon and ask for `orient`: `config: digest ..., signed (key SHA256:...)`. If it says `unsigned (<reason>)`, the reason word says which piece is wrong (see the README's configuration section).
 
-**The Mac approval helper is not built yet.** Today `ssh-keygen` shows its own prompt, which does not name the kind of approval, so a touch approves whatever it was asked to sign. Check the file name and the `config diff` output yourself before you sign. When the helper exists the prompt will name the kind in fixed words and the agent's client will not be able to use the key except through it (decision 13); until it is proven this step stays manual, and any change to the file needs a new signature.
+**The Mac approval helper is not built, and is on hold (6 December test: no Secure Enclave key without Apple signing; see `docs/DECISIONS.md`).** Today `ssh-keygen` shows its own prompt, which does not name the kind of approval, so a touch approves whatever it was asked to sign. Check the file name and the `config diff` output yourself before you sign. When the helper exists the prompt will name the kind in fixed words and the agent's client will not be able to use the key except through it (decision 13); until it is proven this step stays manual, and any change to the file needs a new signature.
 
 ## Arrival checks tick-list
 
