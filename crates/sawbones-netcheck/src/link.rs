@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn the_default_probe_looks_under_sys_class_net() {
         assert!(
-            matches!(LinkProbe::default().at, Where::Root(ref r) if *r == PathBuf::from("/sys/class/net"))
+            matches!(LinkProbe::default().at, Where::Root(ref r) if r.as_path() == Path::new("/sys/class/net"))
         );
     }
 }
