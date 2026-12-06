@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# spawner-checks.sh: run ON the S.A.W. brain, after install-drivers.sh. Prints
+# the driver spawner checks from #586 as a markdown table, one stable KEY per
+# row, like arrival-checks.sh: pass, fail, not present, or needs a human.
+#
+# Read-only: it reads /sys/fs/cgroup, /proc, `systemctl show` and
+# `systemd-analyze`, and changes nothing. It starts no driver and talks to no
+# instrument. Run it with sudo so it can read the spawner's /proc status.
+# The DRIVER_* rows need a driver running: start sawd with the meter's
+# driver_* lines in saw.toml first, then run this again.
+#
+# Usage:  sudo ./spawner-checks.sh
+# Optional: SAWBONES_CGROUP=/path/to/fake/cgroup SAWBONES_PROC=/path/to/proc
+#           SAWBONES_KERNEL=6.12.47 for testing against a fake tree.
+
+set -uo pipefail
+
+CG=${SAWBONES_CGROUP:-/sys/fs/cgroup}
+PROC=${SAWBONES_PROC:-/proc}
+KERNEL=${SAWBONES_KERNEL:-$(uname -r)}
+UNIT=saw-driver-spawn
+# CAP_CHOWN (0), CAP_KILL (5), CAP_SETGID (6) and CAP_SETUID (7): the unit's
+# CapabilityBoundingSet, as /proc/<pid>/status prints it.
+WANT_CAPS=00000000000000e1
+
+row() {
+    local detail=${4//|/\/}
+    printf '| %s | %s | %s | %s |\n' "$1" "$2" "$3" "$detail"
+}
+
+read_first() {
+    local line=''
+    if [ -r "$1" ]; then IFS= read -r line <"$1" || true; fi
+    printf '%s' "$line"
+}
+
+# status_field PID FIELD: one field of /proc/PID/status, or empty.
+status_field() {
+    awk -v f="$2:" '$1 == f { print $2; exit }' "$PROC/$1/status" 2>/dev/null
+}
+
+# has_words "LIST" WORD...: true if every WORD is in the space-separated LIST.
+has_words() {
+    local list=" $1 " w
+    shift
+    for w in "$@"; do
+        case $list in *" $w "*) ;; *) return 1 ;; esac
+    done
+}
+
+printf '| Key | Check | Result | Detail |\n'
+printf '| --- | --- | --- | --- |\n'
+
+# 1. The memory, pids and cpu controllers exist at all (Raspberry Pi kernels
+#    can turn memory off from the device tree; prepare-sd.sh adds
+#    cgroup_enable=memory to cmdline.txt).
+controllers=$(read_first "$CG/cgroup.controllers")
+if [ -z "$controllers" ]; then
+    row SPAWN_CONTROLLERS "cgroup v2 with memory, pids and cpu controllers" fail "no $CG/cgroup.controllers: not cgroup v2?"
+elif has_words "$controllers" memory pids cpu; then
+    row SPAWN_CONTROLLERS "cgroup v2 with memory, pids and cpu controllers" pass "$controllers"
+else
+    row SPAWN_CONTROLLERS "cgroup v2 with memory, pids and cpu controllers" fail "have: $controllers; memory off? check /proc/cmdline for cgroup_enable=memory"
+fi
+
+# 2. The spawner service runs.
+state=$(systemctl is-active "$UNIT" 2>/dev/null || true)
+if [ "$state" = active ]; then
+    row SPAWN_ACTIVE "saw-driver-spawn.service is active" pass "active"
+else
+    row SPAWN_ACTIVE "saw-driver-spawn.service is active" fail "${state:-unknown}; journalctl -u $UNIT"
+fi
+
+pid=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null || true)
+group=$(systemctl show -p ControlGroup --value "$UNIT" 2>/dev/null || true)
+
+# 3. Delegation: the service's group hands memory, pids and cpu to its
+#    children (Delegate= and DelegateSubgroup= in the unit).
+if [ -z "$group" ]; then
+    row SPAWN_DELEGATE "Service group delegates memory, pids and cpu" "not present" "the service has no control group (not running?)"
+else
+    sub=$(read_first "$CG$group/cgroup.subtree_control")
+    if has_words "$sub" memory pids cpu; then
+        row SPAWN_DELEGATE "Service group delegates memory, pids and cpu" pass "$group: $sub"
+    else
+        row SPAWN_DELEGATE "Service group delegates memory, pids and cpu" fail "$group subtree_control: ${sub:-empty}; journalctl -u $UNIT for 'cannot enable the cgroup controllers'"
+    fi
+fi
+
+# 4. cgroup.kill (Linux 5.14 and later): killing a driver kills its whole group.
+k_major=${KERNEL%%.*}
+k_rest=${KERNEL#*.}
+k_minor=${k_rest%%[!0-9]*}
+if [ -n "$group" ] && [ -e "$CG$group/cgroup.kill" ]; then
+    row SPAWN_CGROUP_KILL "cgroup.kill exists (kernel 5.14 or later)" pass "kernel $KERNEL"
+elif [[ "$k_major" =~ ^[0-9]+$ ]] && [[ "$k_minor" =~ ^[0-9]+$ ]] \
+    && { [ "$k_major" -lt 5 ] || { [ "$k_major" -eq 5 ] && [ "$k_minor" -lt 14 ]; }; }; then
+    row SPAWN_CGROUP_KILL "cgroup.kill exists (kernel 5.14 or later)" fail "kernel $KERNEL is older than 5.14"
+else
+    row SPAWN_CGROUP_KILL "cgroup.kill exists (kernel 5.14 or later)" "not present" "no cgroup.kill under ${group:-the service group}; kernel $KERNEL"
+fi
+
+# 5. The spawner's capabilities: exactly the four, and no new privileges.
+if [ -n "$pid" ] && [ "$pid" != 0 ] && [ -r "$PROC/$pid/status" ]; then
+    bnd=$(status_field "$pid" CapBnd)
+    nnp=$(status_field "$pid" NoNewPrivs)
+    if [ "$bnd" = "$WANT_CAPS" ] && [ "$nnp" = 1 ]; then
+        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" pass "CapBnd $bnd, NoNewPrivs $nnp"
+    else
+        row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" fail "CapBnd ${bnd:-?} (want $WANT_CAPS; capsh --decode=$bnd), NoNewPrivs ${nnp:-?}"
+    fi
+else
+    row SPAWN_CAPS "Spawner holds only chown, kill, setgid, setuid; no new privileges" "not present" "no main process to read (run with sudo, service active?)"
+fi
+
+# 6. The socket: root's 0711 folder, a 0600 socket owned by the daemon's user.
+d=/run/saw-driver-spawn
+if [ -d "$d" ] && [ -S "$d/spawn.sock" ]; then
+    dperm=$(stat -c '%U %a' "$d")
+    sperm=$(stat -c '%U %a' "$d/spawn.sock")
+    if [ "$dperm" = "root 711" ] && [ "$sperm" = "sawbones 600" ]; then
+        row SPAWN_SOCKET "Spawner socket: folder root 0711, socket sawbones 0600" pass "$dperm; $sperm"
+    else
+        row SPAWN_SOCKET "Spawner socket: folder root 0711, socket sawbones 0600" fail "folder $dperm; socket $sperm"
+    fi
+else
+    row SPAWN_SOCKET "Spawner socket: folder root 0711, socket sawbones 0600" "not present" "no $d/spawn.sock"
+fi
+
+# 7. The driver user: exists, not root, its own group only.
+if id saw-driver >/dev/null 2>&1; then
+    uid=$(id -u saw-driver)
+    groups=$(id -Gn saw-driver)
+    if [ "$uid" != 0 ] && [ "$groups" = saw-driver ] && [ "$uid" != "$(id -u sawbones 2>/dev/null || echo none)" ]; then
+        row SPAWN_USER "User saw-driver: not root, not sawbones, own group only" pass "uid $uid, groups $groups"
+    else
+        row SPAWN_USER "User saw-driver: not root, not sawbones, own group only" fail "uid $uid, groups $groups"
+    fi
+else
+    row SPAWN_USER "User saw-driver: not root, not sawbones, own group only" fail "no saw-driver user (install-drivers.sh makes it)"
+fi
+
+# 8. prlimit64: the launcher sets RLIMIT_CORE to 0 before its seccomp filters,
+#    and a refusal stops the driver. The unit denies ~@resources and others;
+#    prlimit64 (and setrlimit) must not be in a denied set on this systemd.
+denied=''
+for set in @resources @mount @swap @reboot @raw-io @module @debug; do
+    if systemd-analyze syscall-filter --no-pager "$set" 2>/dev/null | grep -qwE 'prlimit64'; then
+        denied="$denied $set"
+    fi
+done
+sdver=$(systemd-analyze --version 2>/dev/null | awk 'NR == 1 { print $2 }')
+if ! command -v systemd-analyze >/dev/null 2>&1; then
+    row SPAWN_PRLIMIT "prlimit64 is not in a set the unit denies" "not present" "no systemd-analyze"
+elif [ -z "$denied" ]; then
+    row SPAWN_PRLIMIT "prlimit64 is not in a set the unit denies" pass "systemd $sdver"
+else
+    row SPAWN_PRLIMIT "prlimit64 is not in a set the unit denies" fail "systemd $sdver puts prlimit64 in:$denied; the launcher's RLIMIT_CORE call will be refused"
+fi
+
+# 9. The sandbox score, for a person to read.
+score=$(systemd-analyze security --no-pager "$UNIT" 2>/dev/null | tail -n 1)
+row SPAWN_SECURITY "systemd-analyze security saw-driver-spawn" "needs a human" "${score:-not available}"
+
+# 10. A running driver: user saw-driver, no capabilities, no new privileges,
+#     both seccomp filters on, in a child group of the spawner's.
+dpids=$(pgrep -u saw-driver 2>/dev/null || true)
+if [ -z "$dpids" ]; then
+    row DRIVER_RUNNING "A driver runs as saw-driver, CapEff 0, NoNewPrivs 1, Seccomp 2" "not present" "no process of saw-driver: put the meter's driver_* lines in saw.toml and restart sawd"
+else
+    bad=''
+    seen=''
+    for p in $dpids; do
+        eff=$(status_field "$p" CapEff)
+        prm=$(status_field "$p" CapPrm)
+        nnp=$(status_field "$p" NoNewPrivs)
+        sec=$(status_field "$p" Seccomp)
+        grp=$(status_field "$p" Groups)
+        cg=$(awk -F: '$1 == "0" { print $3; exit }' "$PROC/$p/cgroup" 2>/dev/null)
+        seen="$seen $p:${cg##*/}"
+        if [ "$eff" != 0000000000000000 ] || [ "$prm" != 0000000000000000 ] || [ "$nnp" != 1 ] \
+            || [ "$sec" != 2 ] || [ -n "$grp" ] || [ -z "$group" ] || [ "${cg#"$group"/}" = "$cg" ]; then
+            bad="$bad $p(CapEff ${eff:-?} CapPrm ${prm:-?} NoNewPrivs ${nnp:-?} Seccomp ${sec:-?} Groups '${grp}' cgroup ${cg:-?})"
+        fi
+    done
+    if [ -z "$bad" ]; then
+        row DRIVER_RUNNING "A driver runs as saw-driver, CapEff 0, NoNewPrivs 1, Seccomp 2" pass "pid:group$seen"
+    else
+        row DRIVER_RUNNING "A driver runs as saw-driver, CapEff 0, NoNewPrivs 1, Seccomp 2" fail "$bad"
+    fi
+fi
+
+# 11. Whole-group kill: a person stops sawd and checks no driver is left.
+row DRIVER_KILLED "Stopping sawd leaves no saw-driver process" "needs a human" "sudo systemctl stop sawd; sleep 2; pgrep -u saw-driver (prints nothing); sudo systemctl start sawd"
