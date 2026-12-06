@@ -112,7 +112,7 @@ fn regression_534_generic_open_a_serial_safety_table_is_refused() {
 #[test]
 fn regression_534_generic_open_a_sysfs_directory_outside_sys_is_refused() {
     let base = "[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\n";
-    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
+    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
     for dir in ["/etc", "/home/user/x", "/sys", "/sysfs/x", "/tmp/sys/x"] {
         let m = config::parse(&format!("{base}sysfs = \"{dir}\"\n{keys}"))
             .expect_err(dir)
@@ -134,7 +134,7 @@ fn regression_534_generic_open_a_sysfs_directory_outside_sys_is_refused() {
 
 #[test]
 fn regression_534_generic_open_a_shared_port_is_refused() {
-    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
+    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
     let generic = |id: &str, port: &str| {
         format!("[[instrument]]\nid = \"{id}\"\nkind = \"acme.scope\"\nport = \"{port}\"\n{keys}")
     };
@@ -187,7 +187,8 @@ fn regression_534_generic_open_a_listen_manifest_opens_a_listen_only_port() {
 #[test]
 fn regression_534_generic_open_a_serial_manifest_without_a_port_is_refused() {
     let dir = scratch();
-    let c = configured(&dir, OWON, "");
+    // A listen-only serial manifest (a sending one is refused before this).
+    let c = configured(&dir, RADAR, "");
     let why = refusal(driver_generic(&c, c.driver.as_ref().unwrap(), &clock()));
     assert!(
         why.contains("driver not admitted") && why.contains("no 'port'"),
@@ -238,15 +239,15 @@ fn regression_534_generic_open_a_sysfs_manifest_without_a_directory_is_refused()
 #[test]
 fn regression_534_generic_open_a_directory_with_no_sysfs_link_is_refused() {
     let dir = scratch();
-    for manifest in [OWON, RADAR] {
-        let c = configured(
-            &dir,
-            manifest,
-            "port = \"/dev/ttyUSB9\"\nsysfs = \"/sys/x\"\n",
-        );
-        let why = refusal(driver_generic(&c, c.driver.as_ref().unwrap(), &clock()));
-        assert!(why.contains("declares no sysfs link"), "{why}");
-    }
+    let extra = "port = \"/dev/ttyUSB9\"\nsysfs = \"/sys/x\"\n";
+    let c = configured(&dir, RADAR, extra);
+    let why = refusal(driver_generic(&c, c.driver.as_ref().unwrap(), &clock()));
+    assert!(why.contains("declares no sysfs link"), "{why}");
+    // A sending serial manifest is refused for that, before the directory.
+    let dir2 = scratch();
+    let c = configured(&dir2, OWON, extra);
+    let why = refusal(driver_generic(&c, c.driver.as_ref().unwrap(), &clock()));
+    assert!(why.contains("may only listen on a serial port"), "{why}");
 }
 
 #[test]
@@ -277,7 +278,7 @@ fn regression_534_generic_open_a_command_link_needs_a_command_table() {
 
 #[test]
 fn regression_534_generic_open_canonical_text_of_the_generic_keys_is_pinned() {
-    let text = "[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\nsysfs = \"/sys/bus/x/devices/1\"\nport = \"/dev/ttyUSB3\"\nline = \"9600-8N1\"\ndriver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
+    let text = "[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\nsysfs = \"/sys/bus/x/devices/1\"\nport = \"/dev/ttyUSB3\"\nline = \"9600-8N1\"\ndriver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
     let c = config::parse(text).unwrap();
     assert_eq!(
         c.instruments[0].endpoint,
@@ -329,7 +330,7 @@ fn regression_534_generic_open_canonical_text_of_the_generic_keys_is_pinned() {
 #[test]
 fn regression_534_generic_open_only_the_generic_keys_are_accepted() {
     let base = "[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\n";
-    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
+    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
     // A line without a port, and a bad path or line, are refused.
     for (extra, want) in [
         ("line = \"9600-8N1\"\n", "goes with 'port'"),
