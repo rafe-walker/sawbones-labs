@@ -963,6 +963,7 @@ mod tests {
         units.add_operator_name("V");
         Vocab {
             names: Vocabulary::new(),
+            families: Vocabulary::new(),
             channels: Vocabulary::new(),
             quantities: Vocabulary::new(),
             units,

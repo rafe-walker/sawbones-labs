@@ -114,6 +114,8 @@ Names (driver, channels, settings) follow `[a-z0-9_.]{1,32}`, versions `[0-9a-z.
 
 `sawd` derives the setting classes from the manifest, not by asking the driver, so `effect_of` is no longer driver code.
 
+The configuration's `kind` is a free family name, `[a-z0-9_.]{1,32}`, not a closed list (#534 step 9b.5). The built-in names map to the readers `sawd` still carries. Any other name is a third-party family and is refused unless its entry carries all six `driver_*` keys; it takes no endpoint key (`port`, `line`, `sysfs`, `discover`, `sys_root`, `proc_root`, `address`, `adapter`, `interface`, `net_root`, `max_seconds`, `max_bytes`, `temp_unit`, `open_resets_device`, `mark`, `role`, `power`, `power_declared`, `mark_set` are all refused), is never a tap, has no energy, no port mark and no default line, and writes only what its manifest's safety table allows. The family is written to the signed canonical text on the same `kind` line as before, so every existing signature still verifies.
+
 ## 5. Admission, discovery and hot attach and detach
 
 **Installed.** A driver is a directory: `drivers/<name>/<version>/` holding the executable and `manifest.json`, under a root that only the install path can write (the access kit's "install a verified build" command). Names and versions follow the patterns in section 4, so a path cannot leave the root. Only **static executables** are admitted until a hash that covers an interpreter and its imports is specified.

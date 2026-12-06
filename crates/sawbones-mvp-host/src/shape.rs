@@ -315,6 +315,9 @@ pub const SUBJECTS: [&str; 8] = [
 pub struct Vocab {
     /// Instrument ids, pair names, principals and version subjects.
     pub names: Vocabulary,
+    /// The family names of the configured instruments (the `kind` words,
+    /// which a third-party driver's family adds to).
+    pub families: Vocabulary,
     /// Channel names.
     pub channels: Vocabulary,
     /// Quantity names.
@@ -329,7 +332,9 @@ impl Vocab {
     #[must_use]
     pub fn for_host(host: &Host) -> Self {
         let mut names = Vocabulary::fixed(&SUBJECTS);
+        let mut families = Vocabulary::new();
         for s in host.slots() {
+            families.add_operator_name(&s.config().family);
             names.add_operator_name(s.config().id.as_str());
             names.add_operator_name(&format!("instrument/{}", s.config().id));
         }
@@ -344,6 +349,7 @@ impl Vocab {
         channels.add_fixed(&crate::readers::NET_CHANNELS);
         Vocab {
             names,
+            families,
             channels,
             quantities: Vocabulary::fixed(&QUANTITIES),
             units: Vocabulary::fixed(&UNITS),

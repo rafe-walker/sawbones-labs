@@ -45,7 +45,7 @@ fn instrument_lines(out: &mut String, i: &InstrumentConfig) {
         out.push_str(value);
         out.push('\n');
     };
-    line("kind", i.kind.as_str());
+    line("kind", &i.family);
     line("label", i.label.as_str());
     line("poll_ms", &i.poll_ms.to_string());
     line("temp_unit", i.temp_unit.map_or("none", TempUnit::spelling));
@@ -93,6 +93,8 @@ fn instrument_lines(out: &mut String, i: &InstrumentConfig) {
             line("adapter", adapter.as_str());
             line("address", &address.to_string());
         }
+        // No endpoint key of a third-party family: nothing to write.
+        Endpoint::Driver => {}
     }
     match &i.port_mark {
         None => line("mark", "none"),

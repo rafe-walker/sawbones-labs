@@ -50,12 +50,12 @@ use crate::shape::VersionLedger;
 use crate::shape::Vocab;
 use crate::shape::EVIDENCE_TAG;
 use crate::tools::{
-    attach, count, dec_of, dec_text, evidence_line, evidence_of, failure, fixed_version, handle_of,
-    instrument_content, live_version, n, name_of, obj, opt_time, output_schema, quantity_of,
-    rounded_of, s_array, s_dec_or_null, s_evidence, s_id, s_object, s_quantity_or_null,
-    s_source_or_null, s_time_or_null, s_uint, s_unit_or_null, s_version, s_word, source_of,
-    stable_digest, tier_name_for, time_source_word, unit_of, unit_text, verdict_text,
-    verdict_words, version_line, w, Snapshot, TIME_SOURCE_WORDS, TOOLS,
+    attach, count, dec_of, dec_text, evidence_line, evidence_of, failure, family_of, fixed_version,
+    handle_of, instrument_content, live_version, n, name_of, obj, opt_time, output_schema,
+    quantity_of, rounded_of, s_array, s_dec_or_null, s_evidence, s_id, s_object,
+    s_quantity_or_null, s_source_or_null, s_time_or_null, s_uint, s_unit_or_null, s_version,
+    s_word, source_of, stable_digest, tier_name_for, time_source_word, unit_of, unit_text,
+    verdict_text, verdict_words, version_line, w, Snapshot, TIME_SOURCE_WORDS, TOOLS,
 };
 
 const TOOL: &str = "explain";
@@ -76,21 +76,6 @@ const JOB_STATE_WORDS: [&str; 10] = [
     "stopped",
     "changed_at_panel",
     "instrument_lost",
-];
-
-/// The kind words of the configuration file, for the output schema.
-const KIND_WORDS: [&str; 11] = [
-    "xdm1241",
-    "km003c",
-    "sht45",
-    "ds18b20",
-    "dht22",
-    "accel",
-    "ld2410",
-    "brain",
-    "pinecil",
-    "serial_tap",
-    "netcheck",
 ];
 
 /// Every status word of a pair's verdict.
@@ -790,7 +775,7 @@ fn instrument_version(
 fn instrument_fields(host: &Host, vocab: &Vocab, cfg: &InstrumentConfig) -> Sterile {
     obj(vec![
         ("id", name_of(vocab, cfg.id.as_str())),
-        ("kind", w(cfg.kind.as_str())),
+        ("kind", family_of(vocab, &cfg.family)),
         ("poll_ms", n(cfg.poll_ms)),
         ("clock", w(time_source_word(host.config().time_source))),
     ])
@@ -827,14 +812,14 @@ fn config_and_pairs(
         env.host(format!(
             "configuration: instrument entry {} (kind {}, polled every {} ms); no configured pair names it, so none of its readings can earn the measured tier and the reader's own tier stands",
             cfg.id,
-            cfg.kind.as_str(),
+            cfg.family.as_str(),
             cfg.poll_ms
         ));
     } else {
         env.host(format!(
             "configuration: instrument entry {} (kind {}, polled every {} ms); a reading earns the measured tier only through a configured pair that agrees while none of its pairs disagrees; pair entries naming it: {}",
             cfg.id,
-            cfg.kind.as_str(),
+            cfg.family.as_str(),
             cfg.poll_ms,
             names.join(", ")
         ));
@@ -987,7 +972,7 @@ fn explain_source(
         "explain {}: a source of instrument {} (kind {}, polled every {} ms)",
         source_text(vocab, &source),
         cfg.id,
-        cfg.kind.as_str(),
+        cfg.family.as_str(),
         cfg.poll_ms
     );
     if seen {
@@ -1045,7 +1030,7 @@ fn explain_instrument(
     let head = format!(
         "explain {}: an instrument entry (kind {}, polled every {} ms), {} channel(s) seen: {}",
         cfg.id,
-        cfg.kind.as_str(),
+        cfg.family.as_str(),
         cfg.poll_ms,
         sources.len(),
         if sources.is_empty() {
@@ -1145,7 +1130,7 @@ fn explain_handle(
     env.host(format!(
         "explain {handle}: a stored set of readings from instrument {} (kind {}), {} channel(s)",
         cfg.id,
-        cfg.kind.as_str(),
+        cfg.family.as_str(),
         snapshot.channels.len()
     ));
     env.host(clock_line(host, "its readings were"));
@@ -1281,7 +1266,7 @@ pub fn output() -> Value {
         "instrument": s_object(
             json!({
                 "id": s_id_or_null(),
-                "kind": s_word(&KIND_WORDS),
+                "kind": json!({ "type": "string", "pattern": "^[a-z0-9_.]{1,32}$" }),
                 "poll_ms": s_uint(),
                 "clock": s_word(&TIME_SOURCE_WORDS),
             }),

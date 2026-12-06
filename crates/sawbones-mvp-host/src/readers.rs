@@ -1072,6 +1072,13 @@ pub fn sysfs_reader(
             return Err(InstrumentError::Unsupported("not a sysfs kind"))
         }
         Kind::Brain => return Err(InstrumentError::Unsupported("not a sensor kind")),
+        // A third-party family has no built-in reader and no generic opener
+        // yet (#534 step 9b.6): refused, never guessed at.
+        Kind::Other => {
+            return Err(InstrumentError::Unsupported(
+                "a third-party family has no opener in this host yet",
+            ))
+        }
     };
     let dir = sysfs_dir(&config.endpoint, discover_as)?;
     if let Some(entry) = &config.driver {
