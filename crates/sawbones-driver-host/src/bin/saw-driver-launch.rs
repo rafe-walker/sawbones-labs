@@ -144,18 +144,29 @@ fn main() -> ExitCode {
     } else {
         None
     };
-    if switch.is_none() && !close_inherited(None) {
-        eprintln!(
-            "saw-driver-launch: close_range was refused; inherited descriptors are only reported"
-        );
-    }
-    // Stage 1; without a user switch the executable is opened after it, so
-    // it is not among the descriptors it reports.
+    // Without a user switch the executable (an inherited descriptor, named
+    // by `--exec`) is opened here, before the others are closed.
+    let fd = match fd {
+        Some(fd) => fd,
+        None => match opened(path) {
+            Ok(fd) => {
+                if !close_inherited(Some(fd.as_raw_fd())) {
+                    eprintln!(
+                        "saw-driver-launch: close_range was refused; inherited descriptors are only reported"
+                    );
+                }
+                fd
+            }
+            Err(e) => {
+                eprintln!("saw-driver-launch: cannot open the executable: {e}");
+                return ExitCode::from(FAIL_OPEN);
+            }
+        },
+    };
+    // Stage 1; the executable's own descriptor is not reported.
     match sawbones_driver_host::sandbox::apply_stage1_listed(listed) {
         Ok(mut leaked) => {
-            if let Some(fd) = &fd {
-                leaked.retain(|n| i64::from(*n) != i64::from(fd.as_raw_fd()));
-            }
+            leaked.retain(|n| i64::from(*n) != i64::from(fd.as_raw_fd()));
             if !leaked.is_empty() {
                 eprintln!("saw-driver-launch: descriptors {leaked:?} are open and inherited");
             }
@@ -165,16 +176,6 @@ fn main() -> ExitCode {
             return ExitCode::from(FAIL_SANDBOX);
         }
     }
-    let fd = match fd {
-        Some(fd) => fd,
-        None => match opened(path) {
-            Ok(fd) => fd,
-            Err(e) => {
-                eprintln!("saw-driver-launch: cannot open the executable: {e}");
-                return ExitCode::from(FAIL_OPEN);
-            }
-        },
-    };
     let target = format!("/proc/self/fd/{}", fd.as_raw_fd());
     let error = std::process::Command::new(target)
         .arg0(name)
