@@ -266,7 +266,7 @@ pub struct Engine<D: Domain, J: Journal, H: HoldStore> {
     domain: D,
     journal: J,
     holds: H,
-    hook: Box<dyn HostHook>,
+    hook: Box<dyn HostHook + Send>,
     index: IdempotencyIndex,
     start: u64,
     next: u64,
@@ -525,9 +525,10 @@ impl<D: Domain, J: Journal, H: HoldStore> Engine<D, J, H> {
         })
     }
 
-    /// Sets the host's hook, run before and after each step.
+    /// Sets the host's hook, run before and after each step. The hook is
+    /// `Send` so that the engine can sit behind a lock in a server.
     #[must_use]
-    pub fn with_hook(mut self, hook: impl HostHook + 'static) -> Self {
+    pub fn with_hook(mut self, hook: impl HostHook + Send + 'static) -> Self {
         self.hook = Box::new(hook);
         self
     }

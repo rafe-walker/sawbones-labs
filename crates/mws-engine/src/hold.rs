@@ -82,6 +82,21 @@ pub trait HoldStore {
     /// The live hold on `target`, if any.
     fn on(&self, target: &str, now_ms: u64) -> Option<Hold>;
 
+    /// Every live engine hold, in any order. The default refuses with
+    /// [`HoldRefusal::Unavailable`], for a store that cannot enumerate; a
+    /// store that shares storage with locks of its own lists engine holds
+    /// only.
+    ///
+    /// # Errors
+    ///
+    /// [`HoldRefusal::Unavailable`] if the store cannot be listed or read.
+    fn list(&self, now_ms: u64) -> Result<Vec<Hold>, HoldRefusal> {
+        let _ = now_ms;
+        Err(HoldRefusal::Unavailable(
+            "this hold store cannot list holds".into(),
+        ))
+    }
+
     /// Whether `who` may write `target` now, presenting `fence`. A target
     /// nobody holds needs no fence; a held target needs the holder's
     /// principal (agent and session) and its current fence.
@@ -205,6 +220,10 @@ impl HoldStore for MemoryHolds {
             .get(target)
             .filter(|h| h.expires_ms > now_ms)
             .cloned()
+    }
+
+    fn list(&self, now_ms: u64) -> Result<Vec<Hold>, HoldRefusal> {
+        Ok(self.live(now_ms).cloned().collect())
     }
 }
 
