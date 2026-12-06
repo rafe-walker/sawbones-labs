@@ -1168,6 +1168,12 @@ impl SafeLane {
         &self.jobs
     }
 
+    /// The request jobs, to change them (tests).
+    #[cfg(test)]
+    pub(crate) fn jobs_mut(&mut self) -> &mut OperatorJobs {
+        &mut self.jobs
+    }
+
     /// The captures.
     #[must_use]
     pub fn captures(&self) -> &CaptureLane {
@@ -1188,10 +1194,18 @@ impl SafeLane {
         let _ = self.captures.pump(host);
         // A capture that has ended gets its `rd-N`, owned by its principal.
         let _ = self.captures.mint_ended(host, handles);
-        for done in self.jobs.observe(host) {
+        let finished = self.jobs.observe(host);
+        // A request that ended on a reading keeps that reading as an `rd-N`
+        // of its asker's (#550); the note says so.
+        let minted = self.jobs.mint_ended(host, handles);
+        for done in finished {
             // A full log drops the note; the job's own state still says how
             // it ended.
-            let _ = self.notes.add(&done.principal, &done.note, done.tripped);
+            let mut note = done.note;
+            if let Some((_, n)) = minted.iter().find(|(id, _)| *id == done.id) {
+                note.push_str(&format!(" The reading is kept as rd-{n}."));
+            }
+            let _ = self.notes.add(&done.principal, &note, done.tripped);
         }
     }
 

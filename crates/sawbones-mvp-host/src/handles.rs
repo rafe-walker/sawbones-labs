@@ -1600,6 +1600,42 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// #550: a request that ended on a reading keeps it as an `rd-N` of its
+    /// asker's, charted like a read's handle; another principal never sees it.
+    #[test]
+    fn regression_550_a_finished_request_keeps_its_reading_as_an_rd() {
+        let dir = scratch("operator-rd");
+        let (mut bench, world) = unit_in(&dir, quick());
+        for _ in 0..6 {
+            tick(&mut bench, &world);
+        }
+        let info = bench
+            .host()
+            .reading_store()
+            .expect("store")
+            .series()
+            .into_iter()
+            .find(|i| i.latest.is_some())
+            .expect("a series with readings");
+        let key = info.key;
+        let source = key.source.as_str().to_owned();
+        let at = info
+            .latest
+            .as_ref()
+            .expect("latest")
+            .received_at
+            .as_unix_nanos();
+        let rd = bench
+            .finish_request_for_test("p1", &source, at)
+            .expect("an rd for the asker");
+        let args = json!({ "from_handles": [rd] });
+        let (text, err, png) = render_as(&mut bench, "p1", args.clone());
+        assert!(!err && png.is_some(), "{text}");
+        let (theirs, err_a, _) = render_as(&mut bench, "p2", args);
+        assert!(err_a && theirs.contains(WHY_UNKNOWN), "{theirs}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// #451: an `rd-N` minted for a finished capture's readings belongs to
     /// the capture's principal, charts like a read's handle and is still
     /// served after a restart; another principal never sees it.

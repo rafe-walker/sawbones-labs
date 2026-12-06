@@ -443,6 +443,10 @@ pub struct Job {
     prev_in: Option<bool>,
     /// The receive time of the last reading judged.
     seen_ns: Option<i64>,
+    /// The `rd-N` of the reading that ended it, once minted (#550).
+    pub rd: Option<u32>,
+    /// Whether an `rd-N` was tried for it (each job is tried once).
+    rd_tried: bool,
     /// How it stands.
     pub state: JobState,
 }
@@ -508,6 +512,8 @@ impl Job {
 /// A job that just ended, for the bench log.
 #[derive(Debug, Clone)]
 pub struct Finished {
+    /// `job-N`.
+    pub id: String,
     /// Who asked.
     pub principal: Principal,
     /// Whether the asker's latch was tripped when it asked.
@@ -599,6 +605,8 @@ impl OperatorJobs {
             deadline_ns: now_ns.saturating_add(timeout_ns),
             prev_in,
             seen_ns: seen.and_then(|s| s.received_ns),
+            rd: None,
+            rd_tried: false,
             state: JobState::Waiting,
         });
         self.jobs.last()
@@ -633,6 +641,7 @@ impl OperatorJobs {
                 };
             if job.judge(&readings, now_ns) {
                 done.push(Finished {
+                    id: job.id.clone(),
                     principal: job.principal.clone(),
                     tripped: job.tripped,
                     note: finish_note(job),
@@ -640,6 +649,79 @@ impl OperatorJobs {
             }
         }
         done
+    }
+
+    /// Gives each job that ended on a reading (completed or already
+    /// plausible) the `rd-N` of that one reading, owned by its asker. Each
+    /// job is tried once; the store may decline (no persistent backend, or
+    /// the reading is not in it), and the job then keeps `None`. Returns
+    /// `(job id, rd number)` for the jobs that got one.
+    pub fn mint_ended(
+        &mut self,
+        host: &Host,
+        handles: &mut dyn crate::handles::HandleBackend,
+    ) -> Vec<(String, u32)> {
+        let mut got = Vec::new();
+        for job in &mut self.jobs {
+            if job.rd_tried {
+                continue;
+            }
+            let Some(ev) = job.state.evidence() else {
+                continue;
+            };
+            job.rd_tried = true;
+            let Some((instrument, _)) = job.source.split_once('/') else {
+                continue;
+            };
+            let span = crate::handles::Span {
+                owner: job.principal.as_str(),
+                instrument,
+                sources: std::slice::from_ref(&job.source),
+                from_ns: ev.at_ns,
+                to_ns: ev.at_ns,
+            };
+            if let Some(n) = handles.mint_span(host, &span) {
+                job.rd = Some(n);
+                got.push((job.id.clone(), n));
+            }
+        }
+        got
+    }
+
+    /// Adds a job that completed on one reading (tests).
+    #[cfg(test)]
+    pub(crate) fn push_completed_for_test(&mut self, who: &str, source: &str, at_ns: i64) {
+        self.jobs.push(Job {
+            id: "job-9".into(),
+            principal: Principal::new(who).expect("a principal"),
+            tripped: false,
+            node: "rail_5v".into(),
+            instruction: Instruction::ProbeOn,
+            source: source.into(),
+            low: "0".into(),
+            high: "1".into(),
+            hand_held: false,
+            created_ns: 0,
+            deadline_ns: i64::MAX,
+            prev_in: Some(false),
+            seen_ns: None,
+            rd: None,
+            rd_tried: false,
+            state: JobState::Completed(Evidence {
+                value: "0.5".into(),
+                at_ns,
+            }),
+        });
+    }
+
+    /// The `rd-N` minted for `id`, to its asker only.
+    #[must_use]
+    pub fn rd_of(&self, id: &str, principal: &str) -> Option<String> {
+        let j = self.get(id)?;
+        (j.principal.as_str() == principal)
+            .then_some(j.rd)
+            .flatten()
+            .map(|n| format!("rd-{n}"))
     }
 
     /// The label a reading from the hand-held source `source` must carry
@@ -860,6 +942,8 @@ mod tests {
             deadline_ns: timeout_s * 1_000_000_000,
             prev_in,
             seen_ns: None,
+            rd: None,
+            rd_tried: false,
             state: JobState::Waiting,
         }
     }
