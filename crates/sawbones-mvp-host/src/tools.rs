@@ -503,7 +503,7 @@ impl Bench {
         let bench_fields = unit_stable(host, vocab, config_signed.is_signed());
         seen.push(("unit".to_owned(), unit_content(host, &bench_fields)));
         seen.push(("inventory".to_owned(), inventory_content(host)));
-        if let Ok(inventory) = sawbones_brain::usb::read_inventory(&host.config().usb_sys_root) {
+        if let Ok(inventory) = sawbones_usb::read_inventory(&host.config().usb_sys_root) {
             seen.push(("usb".to_owned(), usb_content(&inventory)));
         }
         for slot in host.slots() {
@@ -3895,7 +3895,7 @@ fn inventory_content(host: &Host) -> Value {
 /// descriptor string, and each device's `devnum`, which the kernel changes
 /// when a device is plugged in again, so a replug on the same port with the
 /// same ids still moves the version (#380).
-fn usb_content(inventory: &sawbones_brain::usb::UsbInventory) -> Value {
+fn usb_content(inventory: &sawbones_usb::UsbInventory) -> Value {
     json!({
         "devices": inventory.devices.iter().map(|d| json!({
             "port": d.port.kernel_name(),
@@ -3996,9 +3996,7 @@ fn identity_words(s: &Slot) -> Vec<(&'static str, &sawbones_reading::WorldText)>
 }
 
 /// What `describe` on a USB device would return: its three strings.
-fn usb_words(
-    d: &sawbones_brain::usb::UsbDevice,
-) -> Vec<(&'static str, &sawbones_reading::WorldText)> {
+fn usb_words(d: &sawbones_usb::UsbDevice) -> Vec<(&'static str, &sawbones_reading::WorldText)> {
     [
         ("manufacturer", &d.manufacturer),
         ("product", &d.product),
@@ -4177,7 +4175,7 @@ fn pair_rows(host: &Host, vocab: &Vocab) -> Vec<Row> {
         .collect()
 }
 
-fn usb_rows(inventory: &sawbones_brain::usb::UsbInventory) -> Vec<Row> {
+fn usb_rows(inventory: &sawbones_usb::UsbInventory) -> Vec<Row> {
     inventory
         .devices
         .iter()
@@ -4185,10 +4183,7 @@ fn usb_rows(inventory: &sawbones_brain::usb::UsbInventory) -> Vec<Row> {
             let port = d.port.kernel_name();
             let has_words = !usb_words(d).is_empty();
             let speed = d.speed.mbit_text();
-            let parent = d
-                .parent
-                .as_ref()
-                .map(sawbones_brain::usb::UsbPort::kernel_name);
+            let parent = d.parent.as_ref().map(sawbones_usb::UsbPort::kernel_name);
             let lines = vec![format!(
                 "usb/{port} {:04x}:{:04x}, speed {}, parent {}; describe usb/{port}: latch {}",
                 d.vendor_id,
@@ -4268,7 +4263,7 @@ fn inventory(bench: &mut Bench, arguments: Value) -> Envelope {
             (pair_rows(host, vocab), token, typed)
         }
         InventoryKind::Usb => {
-            let inventory = match sawbones_brain::usb::read_inventory(&host.config().usb_sys_root) {
+            let inventory = match sawbones_usb::read_inventory(&host.config().usb_sys_root) {
                 Ok(i) => i,
                 Err(_) => {
                     return Envelope::error(
@@ -4416,8 +4411,7 @@ fn describe(bench: &mut Bench, arguments: Value) -> Envelope {
             }
         }
         "usb" => {
-            let Ok(inventory) = sawbones_brain::usb::read_inventory(&host.config().usb_sys_root)
-            else {
+            let Ok(inventory) = sawbones_usb::read_inventory(&host.config().usb_sys_root) else {
                 return Envelope::error(
                     "the USB tree could not be read under the configured usb_sys_root",
                 );

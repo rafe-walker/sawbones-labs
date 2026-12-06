@@ -30,10 +30,10 @@ pub use frame::{
 };
 pub use hex::Bytes;
 pub use manifest::{
-    valid_name, valid_sysfs_attribute, valid_version, ChannelAlt, ChannelDecl, CommandDecl,
-    CommandEffect, DriverInfo, FailureMode, Family, Manifest, ManifestError, SettingDecl,
-    SettingValue, Slot, WriteDecl, COMMAND_DEADLINE_MAX_MS, LINE_ENDING, MANIFEST_SCHEMA,
-    MAX_COMMANDS, MAX_MANIFEST_BYTES, MAX_SYSFS_ATTRIBUTES,
+    valid_name, valid_sysfs_attribute, valid_sysfs_path, valid_version, ChannelAlt, ChannelDecl,
+    CommandDecl, CommandEffect, DriverInfo, FailureMode, Family, Manifest, ManifestError,
+    SettingDecl, SettingValue, Slot, WriteDecl, COMMAND_DEADLINE_MAX_MS, LINE_ENDING,
+    MANIFEST_SCHEMA, MAX_COMMANDS, MAX_MANIFEST_BYTES, MAX_SYSFS_ATTRIBUTES,
 };
 pub use message::{
     DriverFrame, HostFrame, LinkKind, LinkRequest, LinkResult, LinkSpec, ProbeResult, Reply,

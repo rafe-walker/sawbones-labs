@@ -1319,12 +1319,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "saw-driver-brain"
+version = "0.0.0"
+dependencies = [
+ "sawbones-brain",
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-reading",
+]
+
+[[package]]
 name = "saw-driver-ld2410"
 version = "0.0.0"
 dependencies = [
  "sawbones-driver-sdk",
  "sawbones-instrument",
  "sawbones-ld2410",
+ "sawbones-reading",
+]
+
+[[package]]
+name = "saw-driver-netcheck"
+version = "0.0.0"
+dependencies = [
+ "sawbones-devargs",
+ "sawbones-driver-sdk",
+ "sawbones-instrument",
+ "sawbones-netcheck",
  "sawbones-reading",
 ]
 
@@ -1392,6 +1413,7 @@ version = "0.0.0"
 dependencies = [
  "sawbones-instrument",
  "sawbones-reading",
+ "sawbones-usb",
  "serde",
  "serde_json",
 ]
@@ -1431,7 +1453,9 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "rustix",
+ "saw-driver-brain",
  "saw-driver-ld2410",
+ "saw-driver-netcheck",
  "saw-driver-owon-xdm",
  "saw-driver-pinecil",
  "saw-driver-serial-tap",
@@ -1604,6 +1628,7 @@ dependencies = [
  "sawbones-serial-tap",
  "sawbones-supervisor",
  "sawbones-sysfs-sensors",
+ "sawbones-usb",
  "sawbones-xdm1241",
  "serde",
  "serde_json",
@@ -1616,6 +1641,7 @@ dependencies = [
 name = "sawbones-netcheck"
 version = "0.0.0"
 dependencies = [
+ "sawbones-devargs",
  "sawbones-instrument",
  "sawbones-reading",
  "serde",
@@ -1826,6 +1852,15 @@ dependencies = [
  "rp235x-pac",
  "sawbones-interlock",
  "sawbones-trust-root",
+]
+
+[[package]]
+name = "sawbones-usb"
+version = "0.0.0"
+dependencies = [
+ "sawbones-instrument",
+ "sawbones-reading",
+ "serde",
 ]
 
 [[package]]

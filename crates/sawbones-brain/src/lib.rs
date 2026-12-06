@@ -60,7 +60,8 @@ mod attr;
 mod brain;
 mod kernel;
 pub mod throttle;
-pub mod usb;
+mod tree;
+pub use sawbones_usb as usb;
 
 pub use brain::{
     BrainHealth, BrainRoots, BrainSnapshot, FanStatus, RtcInfo, FAN_HWMON_NAMES,
@@ -71,6 +72,7 @@ pub use throttle::{
     parse_throttled_word, ThrottleBit, ThrottleFlags, ThrottleReading, ThrottleSource,
     DOCUMENTED_MASK,
 };
+pub use tree::HWMON_NODES;
 
 use sawbones_instrument::InstrumentError;
 

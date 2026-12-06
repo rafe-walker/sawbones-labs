@@ -1,9 +1,10 @@
 //! [`BrainHealth`]: the unit computer as a read-only instrument.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use sawbones_instrument::sysfs::{find_by_name, SysfsDir};
+use sawbones_instrument::sysfs::AttrSource;
 use sawbones_instrument::vocab::{self, quantity, unit};
 use sawbones_instrument::{
     provenance, Clock, Health, HealthCounters, Identity, Instrument, InstrumentError,
@@ -19,6 +20,7 @@ use crate::kernel::BrainInfo;
 use crate::throttle::{
     parse_throttled_word, ThrottleBit, ThrottleFlags, ThrottleReading, ThrottleSource,
 };
+use crate::tree::{Dir, Tree};
 use crate::{Note, Piece, Problem};
 
 /// hwmon `name` values that are taken to be the fan controller, in order.
@@ -51,28 +53,38 @@ const SOC_TEMPERATURE_RANGE_MILLI: (i64, i64) = (-100_000, 300_000);
 /// Largest tachometer reading accepted, in RPM.
 const FAN_RPM_MAX: i64 = 1_000_000;
 
-/// Where the brain's files are. Production uses [`BrainRoots::system`];
-/// tests point both at a temporary tree.
+/// Where the brain's files are. Production reads the real `/sys` and
+/// `/proc` through the daemon's links ([`BrainRoots::from_sources`]) or, in
+/// the in-process reader, directly ([`BrainRoots::system`]); tests point both
+/// at a temporary tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrainRoots {
-    /// The `/sys` root.
-    pub sys_root: PathBuf,
-    /// The `/proc` root.
-    pub proc_root: PathBuf,
+    pub(crate) sys: Tree,
+    pub(crate) proc: Tree,
 }
 
 impl BrainRoots {
-    /// Roots at `sys_root` and `proc_root`.
+    /// Roots at the directories `sys_root` and `proc_root`.
     pub fn new(sys_root: impl Into<PathBuf>, proc_root: impl Into<PathBuf>) -> Self {
         Self {
-            sys_root: sys_root.into(),
-            proc_root: proc_root.into(),
+            sys: Tree::Path(sys_root.into()),
+            proc: Tree::Path(proc_root.into()),
         }
     }
 
     /// The real `/sys` and `/proc`.
     pub fn system() -> Self {
         Self::new("/sys", "/proc")
+    }
+
+    /// The same trees read through two sources (a driver program's `sysfs`
+    /// links, one for `/sys` and one for `/proc`). A source cannot list a
+    /// directory, so the USB inventory is not available through it.
+    pub fn from_sources(sys: Rc<dyn AttrSource>, proc: Rc<dyn AttrSource>) -> Self {
+        Self {
+            sys: Tree::Source(sys),
+            proc: Tree::Source(proc),
+        }
     }
 }
 
@@ -123,7 +135,7 @@ struct Sample {
     quantity: &'static str,
     value: String,
     unit: Option<&'static str>,
-    dir: PathBuf,
+    dir: String,
     attr: String,
     raw: Vec<u8>,
 }
@@ -134,7 +146,7 @@ impl Sample {
         quantity: &'static str,
         value: String,
         unit: Option<&'static str>,
-        dir: &SysfsDir,
+        dir: &Dir,
         attr: &str,
         raw: &[u8],
     ) -> Self {
@@ -143,13 +155,13 @@ impl Sample {
             quantity,
             value,
             unit,
-            dir: dir.path().to_path_buf(),
+            dir: dir.label(),
             attr: attr.to_owned(),
             raw: raw.to_vec(),
         }
     }
 
-    fn flag(channel: &'static str, on: bool, dir: &SysfsDir, attr: &str, raw: &[u8]) -> Self {
+    fn flag(channel: &'static str, on: bool, dir: &Dir, attr: &str, raw: &[u8]) -> Self {
         Self::new(
             channel,
             quantity::FLAG,
@@ -266,7 +278,12 @@ impl BrainHealth {
     /// The USB inventory under this reader's sysfs root. Not part of
     /// [`Instrument::poll`]; see [`crate::usb`].
     pub fn usb_inventory(&self) -> Result<crate::usb::UsbInventory, InstrumentError> {
-        crate::usb::read_inventory(&self.roots.sys_root)
+        match &self.roots.sys {
+            Tree::Path(root) => crate::usb::read_inventory(root),
+            Tree::Source(_) => Err(InstrumentError::Unsupported(
+                "the USB inventory needs a directory, not a link",
+            )),
+        }
     }
 
     /// Compares `info` with what was first seen. On a difference, latches
@@ -357,12 +374,7 @@ impl BrainHealth {
             timestamp_quality: TimestampQuality::HostReceive {
                 uncertainty_ns: HOST_RECEIVE_UNCERTAINTY_NS,
             },
-            provenance: provenance(
-                Transport::Sysfs,
-                &s.dir.display().to_string(),
-                &s.attr,
-                &s.raw,
-            ),
+            provenance: provenance(Transport::Sysfs, &s.dir, &s.attr, &s.raw),
         })
     }
 
@@ -371,11 +383,11 @@ impl BrainHealth {
         problems: &mut Vec<Problem>,
         notes: &mut Vec<Note>,
     ) -> Result<(BrainSnapshot, Vec<Sample>), InstrumentError> {
-        let sys = self.roots.sys_root.as_path();
+        let sys = &self.roots.sys;
         let mut samples = Vec::new();
 
         // The one required piece.
-        let thermal = SysfsDir::new(sys.join("class").join("thermal").join("thermal_zone0"));
+        let thermal = sys.dir("class/thermal/thermal_zone0");
         let temp = Attr::read(&thermal, "temp")?;
         let milli = temp.int_in(SOC_TEMPERATURE_RANGE_MILLI.0, SOC_TEMPERATURE_RANGE_MILLI.1)?;
         samples.push(Sample::new(
@@ -388,10 +400,11 @@ impl BrainHealth {
             &temp.raw,
         ));
 
-        let fan = read_fan(sys, problems, &mut samples);
-        let throttle = read_throttle(sys, problems, &mut samples);
+        let hwmon = sys.hwmon_nodes();
+        let fan = read_fan(sys, &hwmon, problems, &mut samples);
+        let throttle = read_throttle(sys, &hwmon, problems, &mut samples);
         let rtc = read_rtc(sys, problems, &mut samples);
-        let info = BrainInfo::read(&self.roots.proc_root, problems, notes);
+        let info = BrainInfo::read(&self.roots.proc, problems, notes);
 
         Ok((
             BrainSnapshot {
@@ -410,21 +423,23 @@ fn internal_error<E>(_: E) -> InstrumentError {
     InstrumentError::Unsupported("internal observation could not be built")
 }
 
-fn hwmon_class(sys: &Path) -> PathBuf {
-    sys.join("class").join("hwmon")
+/// The first hwmon node called `name`.
+fn named(hwmon: &[(Dir, String)], name: &str) -> Option<Dir> {
+    hwmon
+        .iter()
+        .find(|(_, n)| n == name)
+        .map(|(d, _)| d.clone())
 }
 
 fn read_fan(
-    sys: &Path,
+    sys: &Tree,
+    hwmon: &[(Dir, String)],
     problems: &mut Vec<Problem>,
     samples: &mut Vec<Sample>,
 ) -> Option<FanStatus> {
-    let class = hwmon_class(sys);
-    let node = FAN_HWMON_NAMES
-        .iter()
-        .find_map(|name| find_by_name(&class, name).into_iter().next());
+    let node = FAN_HWMON_NAMES.iter().find_map(|name| named(hwmon, name));
     let Some(node) = node else {
-        let class_dir = SysfsDir::new(&class);
+        let class_dir = sys.dir("class/hwmon");
         samples.push(Sample::flag(
             "fan_present",
             false,
@@ -526,15 +541,13 @@ fn read_fan(
 }
 
 fn read_throttle(
-    sys: &Path,
+    sys: &Tree,
+    hwmon: &[(Dir, String)],
     problems: &mut Vec<Problem>,
     samples: &mut Vec<Sample>,
 ) -> Option<ThrottleReading> {
     // Preferred: the mainline hwmon node, which reports bit 16 only.
-    if let Some(node) = find_by_name(&hwmon_class(sys), RPI_VOLT_NAME)
-        .into_iter()
-        .next()
-    {
+    if let Some(node) = named(hwmon, RPI_VOLT_NAME) {
         match Attr::read(&node, "in0_lcrit_alarm") {
             Ok(a) => match a.int_in(0, 1) {
                 Ok(v) => {
@@ -555,7 +568,7 @@ fn read_throttle(
     }
 
     // Fallback: a whole-word file, older kernels only.
-    let fw = SysfsDir::new(sys.join(THROTTLE_FIRMWARE_FILE_DIR));
+    let fw = sys.dir(THROTTLE_FIRMWARE_FILE_DIR);
     match Attr::read(&fw, "get_throttled") {
         Ok(a) => match a.text().ok().and_then(parse_throttled_word) {
             Some(word) => {
@@ -582,7 +595,7 @@ fn read_throttle(
 
 fn push_throttle_samples(
     reading: &ThrottleReading,
-    dir: &SysfsDir,
+    dir: &Dir,
     attr: &str,
     raw: &[u8],
     samples: &mut Vec<Sample>,
@@ -594,14 +607,13 @@ fn push_throttle_samples(
     }
 }
 
-fn read_rtc(sys: &Path, problems: &mut Vec<Problem>, samples: &mut Vec<Sample>) -> RtcInfo {
-    let class = sys.join("class").join("rtc");
-    let rtc = SysfsDir::new(class.join("rtc0"));
-    if !rtc.path().is_dir() {
+fn read_rtc(sys: &Tree, problems: &mut Vec<Problem>, samples: &mut Vec<Sample>) -> RtcInfo {
+    let rtc = sys.dir("class/rtc/rtc0");
+    if !sys.dir_exists("class/rtc/rtc0", "name") {
         samples.push(Sample::flag(
             "rtc_present",
             false,
-            &SysfsDir::new(&class),
+            &sys.dir("class/rtc"),
             "rtc0",
             b"",
         ));
@@ -654,7 +666,7 @@ impl Instrument for BrainHealth {
         }
         let mut problems = Vec::new();
         let mut notes = Vec::new();
-        let info = BrainInfo::read(&self.roots.proc_root, &mut problems, &mut notes);
+        let info = BrainInfo::read(&self.roots.proc, &mut problems, &mut notes);
         self.problems = problems;
         self.notes = notes;
         self.check_identity(&info)?;

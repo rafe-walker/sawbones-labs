@@ -18,22 +18,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "in-process-brain")]
 use sawbones_brain::{BrainHealth, BrainRoots};
 use sawbones_capture::LineSettings;
-use sawbones_devargs::{AdapterName, BluetoothAddress};
+use sawbones_devargs::{AdapterName, BluetoothAddress, Interface};
 use sawbones_instrument::sysfs::{find_by_name, SysfsDir};
 use sawbones_instrument::{vocab, Clock, ConfigEffect, InstrumentError, Link, ListenLink};
 #[cfg(feature = "in-process-radar")]
 use sawbones_ld2410::Ld2410;
+#[cfg(feature = "in-process-netcheck")]
 use sawbones_netcheck::{
-    CommandLine, CommandRunner, Interface, NetCheck, ProcessRunner as NetRunner, Program, RunError,
-    RunLimits, RunOutput,
+    minted::MintedNames, CommandLine, CommandRunner, NetCheck, ProcessRunner as NetRunner, Program,
+    RunError, RunLimits, RunOutput,
 };
 #[cfg(feature = "in-process-iron")]
 use sawbones_pinecil::{BusctlGatt, GattSource, Pinecil, ProcessRunner};
 #[cfg(feature = "in-process-sensors")]
 use sawbones_powerz::Km003c;
-use sawbones_reading::Observation;
 use sawbones_serial::{ListenPort, Port, SerialSettings};
 #[cfg(feature = "in-process-sensors")]
 use sawbones_sysfs_sensors::{Dht22, Ds18b20, KionixAccel, Sht45};
@@ -266,6 +267,9 @@ pub fn admit_driver(entry: &DriverEntry, kind: Kind) -> Result<SwapTo, String> {
         Kind::Pinecil => {
             Box::new(CommandTable::bluez_gatt().map_err(|e| format!("driver safety table: {e}"))?)
         }
+        Kind::Netcheck => {
+            Box::new(CommandTable::passive_net().map_err(|e| format!("driver safety table: {e}"))?)
+        }
         _ => Box::new(DenyAllWrites),
     };
     Ok(SwapTo {
@@ -497,6 +501,114 @@ pub fn radar<L: ListenLink + 'static>(
     )?)))
 }
 
+/// The name of the brain's `sysfs` link at `/sys`.
+pub const BRAIN_SYS_LINK: &str = "sys";
+/// The name of the brain's `sysfs` link at `/proc`.
+pub const BRAIN_PROC_LINK: &str = "proc";
+/// The name of the network check's `sysfs` link at the interface's directory.
+pub const NET_SYSFS_LINK: &str = "net";
+/// The name of the network check's `command` link.
+pub const NET_COMMAND_LINK: &str = "ethtool";
+/// Where `ethtool` is on the Pi.
+pub const ETHTOOL_PATH: &str = "/usr/sbin/ethtool";
+
+/// The unit's health as a driver program: the daemon holds two `sysfs` links,
+/// one at the configured `sys_root` and one at `proc_root`, each reading the
+/// relative paths the manifest lists, beneath the root only. The driver is
+/// given nothing else and writes nothing.
+///
+/// # Errors
+///
+/// The driver is not admitted, or the id is refused.
+pub fn driver_brain(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    sys: &Path,
+    proc: &Path,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::BrainHealth,
+        to.driver,
+        to.spawn,
+        LinkSet::new()
+            .with(BRAIN_SYS_LINK, HostLink::Sysfs(SysfsLink::tree(sys)))
+            .with(BRAIN_PROC_LINK, HostLink::Sysfs(SysfsLink::tree(proc))),
+    );
+    remote.write_check = to.write_check;
+    remote
+        .settings
+        .insert("endpoint".to_owned(), config.label.as_str().to_owned());
+    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+}
+
+/// The passive network check as a driver program: the daemon holds a `sysfs`
+/// link at the one interface's directory under `net_root`, and a `command`
+/// link whose one program is `ethtool` and whose one fixed value is the
+/// interface, and runs only the statistics read the driver asks for, through
+/// the passive-network safety table (`-S` and one name, nothing else). It
+/// sends no frame and drops no link.
+///
+/// # Errors
+///
+/// The driver is not admitted, or the id is refused.
+pub fn driver_netcheck(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    interface: &Interface,
+    net_root: &Path,
+) -> Result<Driver, InstrumentError> {
+    driver_netcheck_with(
+        config,
+        entry,
+        interface,
+        net_root,
+        ProcessExec,
+        ETHTOOL_PATH,
+    )
+}
+
+/// [`driver_netcheck`] with the runner and the path of `ethtool` given, for
+/// the tests and the simulated world, which run no real program.
+///
+/// # Errors
+///
+/// As [`driver_netcheck`].
+pub fn driver_netcheck_with(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    interface: &Interface,
+    net_root: &Path,
+    exec: impl sawbones_driver_host::CommandExec + 'static,
+    ethtool: &str,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry, config.kind).map_err(InstrumentError::Io)?;
+    let command = CommandLink::new(exec)
+        .program("ethtool", ethtool)
+        .fixed("interface", interface.as_str());
+    let mut remote = RemoteConfig::new(
+        config.id.clone(),
+        InstrumentKind::NetworkCheck,
+        to.driver,
+        to.spawn,
+        LinkSet::new()
+            .with(
+                NET_SYSFS_LINK,
+                HostLink::Sysfs(SysfsLink::new(net_root.join(interface.as_str()))),
+            )
+            .with(NET_COMMAND_LINK, HostLink::Command(command)),
+    );
+    remote.write_check = to.write_check;
+    remote
+        .settings
+        .insert("endpoint".to_owned(), config.label.as_str().to_owned());
+    remote
+        .settings
+        .insert("interface".to_owned(), interface.as_str().to_owned());
+    Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+}
+
 /// The iron as a driver program: the daemon holds the `command` link, whose
 /// one program is `busctl` and whose one fixed value is the iron's D-Bus
 /// object path (built here from the configured address, so the driver can
@@ -658,12 +770,14 @@ pub fn serial_tap<L: ListenLink + 'static, W: std::io::Write + 'static>(
 /// A runner that runs `ethtool -S <interface>` and nothing else. Whatever
 /// is behind it, an acting command (a cable test, `iperf3`, a Wi-Fi scan,
 /// any other `ethtool` call) is refused before it reaches `inner`.
+#[cfg(feature = "in-process-netcheck")]
 #[derive(Debug)]
 pub struct PassiveOnly<R: CommandRunner> {
     inner: R,
     interface: Interface,
 }
 
+#[cfg(feature = "in-process-netcheck")]
 impl<R: CommandRunner> PassiveOnly<R> {
     /// `inner`, restricted to the statistics read on `interface`.
     pub fn new(inner: R, interface: Interface) -> Self {
@@ -676,6 +790,7 @@ impl<R: CommandRunner> PassiveOnly<R> {
     }
 }
 
+#[cfg(feature = "in-process-netcheck")]
 impl<R: CommandRunner> CommandRunner for PassiveOnly<R> {
     fn run(&mut self, command: &CommandLine, limits: &RunLimits) -> Result<RunOutput, RunError> {
         let passive = command.program() == Program::Ethtool
@@ -722,62 +837,6 @@ pub const NET_CHANNELS: [&str; 24] = [
 /// The channel that counts what was dropped.
 pub const NET_DROPPED_CHANNEL: &str = "counters_dropped";
 
-/// A network check that serves only host-minted channel names.
-struct MintedNames<I: sawbones_instrument::Instrument> {
-    inner: I,
-    dropped: u64,
-}
-
-impl<I: sawbones_instrument::Instrument> sawbones_instrument::Instrument for MintedNames<I> {
-    fn id(&self) -> &sawbones_reading::Ident {
-        self.inner.id()
-    }
-
-    fn kind(&self) -> sawbones_instrument::InstrumentKind {
-        self.inner.kind()
-    }
-
-    fn identify(&mut self) -> Result<sawbones_instrument::Identity, InstrumentError> {
-        self.inner.identify()
-    }
-
-    fn poll(&mut self) -> Result<Vec<Observation>, InstrumentError> {
-        let all = self.inner.poll()?;
-        let template = all.first().cloned();
-        let prefix = format!("{}/", self.inner.id());
-        let mut kept = Vec::new();
-        for mut o in all {
-            let minted = o
-                .source_id
-                .as_str()
-                .strip_prefix(&prefix)
-                .and_then(|name| NET_CHANNELS.iter().find(|k| **k == name));
-            match minted {
-                Some(name) => {
-                    o.source_id = vocab::source_id(self.inner.id(), name)?;
-                    kept.push(o);
-                }
-                None => self.dropped = self.dropped.saturating_add(1),
-            }
-        }
-        if let Some(mut t) = template {
-            t.source_id = vocab::source_id(self.inner.id(), NET_DROPPED_CHANNEL)?;
-            t.quantity = sawbones_reading::Ident::new(vocab::quantity::COUNT)
-                .map_err(|_| InstrumentError::InvalidId)?;
-            t.value = sawbones_reading::DecimalValue::parse(&self.dropped.to_string())
-                .map_err(|_| InstrumentError::Unsupported("counter is not a decimal"))?;
-            t.unit = None;
-            t.unit_basis = sawbones_reading::UnitBasis::Unknown;
-            kept.push(t);
-        }
-        Ok(kept)
-    }
-
-    fn health(&self) -> sawbones_instrument::Health {
-        self.inner.health()
-    }
-}
-
 /// The passive network checks on `interface`, read under `net_root`, with
 /// commands run by `runner`. Only the [`Instrument`](sawbones_instrument::Instrument)
 /// side of the check is handed to the host, so the acting methods
@@ -787,6 +846,7 @@ impl<I: sawbones_instrument::Instrument> sawbones_instrument::Instrument for Min
 /// # Errors
 ///
 /// The reader's refusal of the id.
+#[cfg(feature = "in-process-netcheck")]
 pub fn netcheck<R: CommandRunner + 'static>(
     config: &InstrumentConfig,
     interface: &Interface,
@@ -802,10 +862,7 @@ pub fn netcheck<R: CommandRunner + 'static>(
         Arc::clone(clock),
     )?
     .with_net_root(net_root);
-    Ok(Driver::Plain(Box::new(MintedNames {
-        inner: check,
-        dropped: 0,
-    })))
+    Ok(Driver::Plain(Box::new(MintedNames::new(check))))
 }
 
 /// The Pinecil's in-process reader over a Bluetooth `gatt` source. The endpoint
@@ -835,7 +892,8 @@ pub fn iron<G: GattSource + 'static>(
 /// A sensor whose entry names a driver is a driver program ([`driver_sensor`]).
 /// One that does not is built in process, which only the simulated world and
 /// the tests can do (feature `in-process-sensors`); the Pi build refuses it
-/// and says to add the `driver_*` keys. The brain is always built here.
+/// and says to add the `driver_*` keys. The brain follows the same rule
+/// (feature `in-process-brain`).
 ///
 /// # Errors
 ///
@@ -849,12 +907,25 @@ pub fn sysfs_reader(
         let Endpoint::Roots { sys, proc } = &config.endpoint else {
             return Err(InstrumentError::Unsupported("not a roots endpoint"));
         };
-        return Ok(Driver::Plain(Box::new(BrainHealth::new(
-            config.id.clone(),
-            config.label.as_str(),
-            BrainRoots::new(sys, proc),
-            Arc::clone(clock),
-        )?)));
+        if let Some(entry) = &config.driver {
+            return driver_brain(config, entry, sys, proc);
+        }
+        #[cfg(feature = "in-process-brain")]
+        {
+            return Ok(Driver::Plain(Box::new(BrainHealth::new(
+                config.id.clone(),
+                config.label.as_str(),
+                BrainRoots::new(sys, proc),
+                Arc::clone(clock),
+            )?)));
+        }
+        #[cfg(not(feature = "in-process-brain"))]
+        {
+            let _ = clock;
+            return Err(InstrumentError::Unsupported(
+                "the brain runs as a driver: add the driver_* keys to the instrument",
+            ));
+        }
     }
     let discover_as = match config.kind {
         Kind::Km003c => HWMON_NAME_POWERZ,
@@ -945,17 +1016,31 @@ fn open(
                 interface,
                 net_root,
             },
-        ) => netcheck(
-            config,
-            interface,
-            net_root,
-            // Only ethtool is even allowed a path: iperf3 and iw cannot be
-            // started by this runner.
-            NetRunner::new()
-                .allow(Program::Ethtool, "/usr/sbin/ethtool")
-                .unwrap_or_default(),
-            clock,
-        ),
+        ) => {
+            if let Some(entry) = &config.driver {
+                return driver_netcheck(config, entry, interface, net_root);
+            }
+            #[cfg(feature = "in-process-netcheck")]
+            {
+                netcheck(
+                    config,
+                    interface,
+                    net_root,
+                    // Only ethtool is even allowed a path: iperf3 and iw cannot be
+                    // started by this runner.
+                    NetRunner::new()
+                        .allow(Program::Ethtool, "/usr/sbin/ethtool")
+                        .unwrap_or_default(),
+                    clock,
+                )
+            }
+            #[cfg(not(feature = "in-process-netcheck"))]
+            {
+                Err(InstrumentError::Unsupported(
+                    "the network check runs as a driver: add the driver_* keys to the instrument",
+                ))
+            }
+        }
         (Kind::Xdm1241, endpoint) => {
             let (path, settings) = serial(endpoint)?;
             let port = Port::open(&path, &settings)?.with_label(&config.label);

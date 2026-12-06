@@ -46,6 +46,7 @@ use sawbones_xdm1241::{SimControl, SimMeter};
 use crate::config::{self, Config, InstrumentConfig, Kind};
 use crate::host::{Host, Opener};
 use crate::readers;
+#[cfg(feature = "in-process-netcheck")]
 use crate::sim_links::SimNetRunner;
 #[cfg(feature = "in-process-taps")]
 use crate::sim_links::SimSolarLink;
@@ -587,6 +588,13 @@ max_skew_ms = 2000
                     readers::serial_tap(&config, &endpoint, SimSolarLink::new(), file, &clock)
                 })
             }
+            #[cfg(not(feature = "in-process-netcheck"))]
+            Kind::Netcheck => Box::new(|| {
+                Err(InstrumentError::Unsupported(
+                    "the simulated network check needs the in-process-netcheck feature",
+                ))
+            }),
+            #[cfg(feature = "in-process-netcheck")]
             Kind::Netcheck => {
                 let config = config.clone();
                 Box::new(move || match &config.endpoint {

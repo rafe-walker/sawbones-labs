@@ -1,0 +1,25 @@
+[package]
+name = "saw-driver-brain"
+description = "PROVISIONAL driver program for the unit computer's own health (#534, step 8): SoC temperature, fan, throttle flags, RTC, kernel release and board model. Wraps the sawbones-brain reader with the driver SDK, so the daemon runs it as a separate, sandboxed process, reads each /sys and /proc file for it through two sysfs links, and no longer links the reader. Has a sim mode with a synthetic board. Not yet run on the real board."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "saw_driver_brain"
+path = "src/lib.rs"
+
+[[bin]]
+name = "saw-driver-brain"
+path = "src/main.rs"
+
+[dependencies]
+sawbones-brain = { path = "../sawbones-brain" }
+sawbones-driver-sdk = { path = "../sawbones-driver-sdk" }
+sawbones-instrument = { path = "../sawbones-instrument" }
+sawbones-reading = { path = "../sawbones-reading" }
