@@ -43,7 +43,9 @@ use sawbones_xdm1241::{SimControl, SimMeter};
 use crate::config::{self, Config, InstrumentConfig, Kind};
 use crate::host::{Host, Opener};
 use crate::readers;
-use crate::sim_links::{SimNetRunner, SimSolarLink};
+use crate::sim_links::SimNetRunner;
+#[cfg(feature = "in-process-taps")]
+use crate::sim_links::SimSolarLink;
 
 /// When simulated time starts: 2026-12-08T00:00:00Z.
 pub const SIM_START: UtcNanos = UtcNanos::from_unix_nanos(1_796_688_000_000_000_000);
@@ -556,6 +558,13 @@ max_skew_ms = 2000
                     )
                 })
             }
+            #[cfg(not(feature = "in-process-taps"))]
+            Kind::SerialTap => Box::new(|| {
+                Err(InstrumentError::Unsupported(
+                    "the simulated serial tap needs the in-process-taps feature",
+                ))
+            }),
+            #[cfg(feature = "in-process-taps")]
             Kind::SerialTap => {
                 let config = config.clone();
                 let state = self.state_dir();

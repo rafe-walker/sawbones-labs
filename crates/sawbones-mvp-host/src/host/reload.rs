@@ -464,6 +464,13 @@ impl Host {
                         Err(why) => Err((why, widening)),
                     }
                 }
+                Some(Driver::Tap(t)) => {
+                    let widening = t.swap_widening(&to);
+                    match t.swap_driver(to) {
+                        Ok(()) => Ok(widening),
+                        Err(why) => Err((why, widening)),
+                    }
+                }
                 // Nothing runs now (it is withheld, or waiting to be opened):
                 // the new version is what the next open starts.
                 _ => Ok(Widening::default()),

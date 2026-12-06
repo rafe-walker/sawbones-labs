@@ -26,9 +26,11 @@ in-process-meter = [
     "dep:sawbones-xdm1241",
     "in-process-sensors",
     "in-process-radar",
+    "in-process-taps",
 ]
 in-process-sensors = ["dep:sawbones-powerz", "dep:sawbones-sysfs-sensors"]
 in-process-radar = ["dep:sawbones-ld2410"]
+in-process-taps = ["dep:sawbones-serial-tap"]
 
 [[bin]]
 name = "sawd"
@@ -66,8 +68,14 @@ sawbones-policy = { path = "../sawbones-policy" }
 sawbones-powerz = { path = "../sawbones-powerz", optional = true }
 sawbones-reading = { path = "../sawbones-reading" }
 sawbones-serial = { path = "../sawbones-serial" }
-# Listen-only capture of serial lines the bench does not own.
-sawbones-serial-tap = { path = "../sawbones-serial-tap" }
+# The capture file writer and the line settings: the daemon writes the capture
+# file from the raw bytes it reads, so it links no frame decoder.
+sawbones-capture = { path = "../sawbones-capture" }
+# Listen-only capture of serial lines the bench does not own: the in-process
+# decoder, only for the simulated world and the tests (feature
+# `in-process-taps`). The Pi build leaves it off: the taps run as a driver
+# program (#534) and the daemon does not link the decoder.
+sawbones-serial-tap = { path = "../sawbones-serial-tap", optional = true }
 # The latch's origin type, shared with sawbones-mcp's envelope.
 sawbones-supervisor = { path = "../sawbones-supervisor" }
 sawbones-sysfs-sensors = { path = "../sawbones-sysfs-sensors", optional = true }
@@ -90,3 +98,4 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs", "
 [dev-dependencies]
 # The tests run the reader in process on a simulated link.
 sawbones-mvp-host = { path = ".", features = ["in-process-meter"] }
+sawbones-serial-tap = { path = "../sawbones-serial-tap" }

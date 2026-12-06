@@ -1,11 +1,15 @@
 //! Simulated links for the taps and the network check of `sawd --sim`.
 //! Every byte and every number here is synthetic.
 
+#[cfg(feature = "in-process-taps")]
 use std::io;
+#[cfg(feature = "in-process-taps")]
 use std::time::Duration;
 
+#[cfg(feature = "in-process-taps")]
 use sawbones_instrument::ListenLink;
 use sawbones_netcheck::{CommandLine, CommandRunner, Exit, RunError, RunLimits, RunOutput};
+#[cfg(feature = "in-process-taps")]
 use sawbones_serial_tap::synthetic;
 
 /// Text the simulated solar line carries once, in front of the one frame
@@ -18,11 +22,13 @@ pub const SIM_TAP_MARKER: &[u8] =
 /// frame per read, with a quiet read after each request and response pair
 /// so a poll finds the line idle. Its first response is corrupted (a wrong
 /// checksum) and preceded by [`SIM_TAP_MARKER`]; every later one is good.
+#[cfg(feature = "in-process-taps")]
 #[derive(Debug, Clone, Default)]
 pub struct SimSolarLink {
     reads: u64,
 }
 
+#[cfg(feature = "in-process-taps")]
 impl SimSolarLink {
     /// A link at the start of its script.
     #[must_use]
@@ -43,6 +49,7 @@ impl SimSolarLink {
     }
 }
 
+#[cfg(feature = "in-process-taps")]
 impl ListenLink for SimSolarLink {
     fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> io::Result<usize> {
         let n = self.reads;

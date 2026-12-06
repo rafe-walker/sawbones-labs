@@ -1,0 +1,25 @@
+[package]
+name = "saw-driver-serial-tap"
+description = "PROVISIONAL driver program for the bench's listen-only serial taps (#534, step 6): decodes the Modbus RTU and JBD frames in the bytes the daemon read from a serial_listen link into two counters (CRC-valid frames, unframed runs). It has no file access: the daemon writes the capture file itself, from the bytes it reads. Has a sim mode that replays a synthetic Modbus conversation. Not yet run against real hardware."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "saw_driver_serial_tap"
+path = "src/lib.rs"
+
+[[bin]]
+name = "saw-driver-serial-tap"
+path = "src/main.rs"
+
+[dependencies]
+sawbones-driver-sdk = { path = "../sawbones-driver-sdk" }
+sawbones-instrument = { path = "../sawbones-instrument" }
+sawbones-reading = { path = "../sawbones-reading" }
+sawbones-serial-tap = { path = "../sawbones-serial-tap" }

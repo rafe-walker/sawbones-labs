@@ -69,9 +69,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
-pub mod capture;
 pub mod jbd;
-pub mod line;
 pub mod modbus;
 pub mod scan;
 pub mod score;
@@ -80,10 +78,12 @@ pub mod summary;
 pub mod synthetic;
 mod tap;
 
-pub use capture::{
+// The capture file and the line settings live in `sawbones-capture` (the daemon
+// links that crate alone, #534 step 6); the paths here are unchanged.
+pub use sawbones_capture::{capture, line};
+pub use sawbones_capture::{
     Capture, CaptureError, CaptureErrorKind, CaptureHeader, CaptureReader, CaptureWriter, Chunk,
-    Limits, CAPTURE_SCHEMA,
+    Limits, LineSettings, Parity, CAPTURE_SCHEMA,
 };
-pub use line::{LineSettings, Parity};
 pub use sawbones_instrument::{Clock, Instrument, ListenLink};
 pub use tap::{channel, StopReason, Tap, TapConfig, TapCounters, TapError};
