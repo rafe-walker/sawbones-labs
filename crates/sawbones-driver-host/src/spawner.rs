@@ -311,6 +311,11 @@ impl Cgroup {
             std::process::id(),
             NEXT_GROUP.fetch_add(1, Ordering::Relaxed)
         );
+        // systemd can rewrite the delegated group's controllers after we
+        // started (a daemon-reload, a unit restart): turn them on again for
+        // every new group, so its limit files exist.
+        write_existing(&root.join("cgroup.subtree_control"), "+memory +pids +cpu")
+            .map_err(|e| cgroup_step("cgroup.subtree_control", &e))?;
         let dir = root.join(&leaf);
         std::fs::create_dir(&dir).map_err(|e| cgroup_step("mkdir", &e))?;
         let made = Cgroup {
@@ -318,7 +323,7 @@ impl Cgroup {
             leaf,
             slot: None,
         };
-        let put = |file: &str, text: String| std::fs::write(made.dir.join(file), text);
+        let put = |file: &str, text: String| write_existing(&made.dir.join(file), &text);
         put("memory.max", limits.memory_max_bytes.to_string())
             .map_err(|e| cgroup_step("memory.max", &e))?;
         // No swap: a driver over its memory is killed, not slowed. A kernel
@@ -649,6 +654,17 @@ fn watch(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
+}
+
+/// Writes to a file that must already exist (cgroup files cannot be made:
+/// `std::fs::write` asks to create and gets EACCES for a missing one, which
+/// hides the real cause, a controller that is off).
+fn write_existing(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .write_all(text.as_bytes())
 }
 
 /// "the cgroup could not be made (<step>, os error <n>)": our own words and
