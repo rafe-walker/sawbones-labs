@@ -54,7 +54,7 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 - **#479** and **#513:** fixed and merged (#525). Left over: #527 (split the boundary-check script) and #570 (pin the directory in the undo; behavioural tests for the FIFO and swapped-link cases).
 - **Older:** #341, #343, #344, #349 to #354, #356, #360 and #362.
 
-## Status on 6 December (main bd91caf)
+## Status on 6 December
 
 - **Engine switch (#538, closed).** The write-safety engine lives in `mws-engine` and `mws-mcp` (release `mws-v0.1.0`, PR #620); stages 1 to 7 are done: oracle tests (#621), Intent.meta and receipt chain hash (#622), SawDomain and SawHook (#625), legacy-journal fence and engine FileJournal (#628), plan, invoke_safe and session_query keys on the engine with the old write path deleted (#632), holds in the engine HoldStore (#633). mcp-check grade A and conformance against the tiny_tracker host run in CI (#598, #613). Owner decision 6 December: S.A.W. keeps its own MCP server on the shared engine, not mws-mcp/rmcp (DECISIONS, PR #642).
 - **Drivers as separate programs (#534).** Steps 0 to 8 merged: contract, protocol/SDK/host, spawner, OWON meter, hot attach/detach/swap (#604), sensors (#611), radar (#616), taps (#619), Pinecil (#624), brain and network checks (#627). sawd's default build links no instrument crate (CI check, #631). Step 9b (capabilities instead of the `Kind` enum): parts 1 to 3 merged (#638, #639, #641). Owner decision 6 December: each driver manifest names its safety table; tables are built into sawd; an unknown or missing table means no writes. Part 4 builds this (instruments thread); parts 5 to 7 follow.
