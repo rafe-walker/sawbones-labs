@@ -754,7 +754,9 @@ pub struct InstrumentConfig {
 
 impl InstrumentConfig {
     /// Whether this instrument owns a serial port (the kinds that take
-    /// `port`), and so has an `open_resets_device` answer to show.
+    /// `port`), and so has an `open_resets_device` answer to show. A
+    /// third-party family's generic `port` does not count: it can only listen,
+    /// takes no `open_resets_device` key, and has no answer to show.
     #[must_use]
     pub const fn has_serial_port(&self) -> bool {
         matches!(
@@ -1181,7 +1183,15 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
             (Some(_), None) => Some("115200-8N1".to_owned()),
         };
         let sysfs = match raw.sysfs.as_deref() {
-            Some(dir) => Some(path(dir, &what("sysfs"))?),
+            Some(dir) => {
+                let dir = path(dir, &what("sysfs"))?;
+                if !dir.starts_with("/sys/") {
+                    return Err(invalid(format!(
+                        "instrument {id}: 'sysfs' of a third-party family must be under /sys/"
+                    )));
+                }
+                Some(dir)
+            }
             None => None,
         };
         if port.is_none() && sysfs.is_none() {
@@ -1544,7 +1554,11 @@ fn refuse_shared_ports(instruments: &[InstrumentConfig]) -> Result<(), ConfigErr
     let ports: Vec<(&Ident, &PathBuf)> = instruments
         .iter()
         .filter_map(|i| match &i.endpoint {
-            Endpoint::Serial { port, .. } | Endpoint::Tap { port, .. } => Some((&i.id, port)),
+            Endpoint::Serial { port, .. }
+            | Endpoint::Tap { port, .. }
+            | Endpoint::Generic {
+                port: Some(port), ..
+            } => Some((&i.id, port)),
             _ => None,
         })
         .collect();

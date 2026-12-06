@@ -579,11 +579,20 @@ pub fn generic_plan(manifest: &Manifest, endpoint: &Endpoint) -> Result<GenericP
     };
     let has = |k: LinkKind| manifest.links.contains(&k);
     let listen = has(LinkKind::SerialListen);
-    if listen && has(LinkKind::Serial) {
+    if has(LinkKind::Serial) {
+        // Serial sending on this unit is gated by the owner's port marks and
+        // the fingerprint, and a third-party family has no mark.
         return Err(
-            "driver not admitted: the manifest declares both a serial and a serial_listen link"
+            "a third-party family may only listen on a serial port (serial_listen) until owner port marks cover it"
                 .to_owned(),
         );
+    }
+    if let Some(name) = manifest.safety.as_deref() {
+        if safety_table(name)?.is_some_and(|t| t.link == LinkKind::Serial) {
+            return Err(format!(
+                "a third-party family may not use the serial safety table {name}"
+            ));
+        }
     }
     let serial = if listen || has(LinkKind::Serial) {
         let Some(port) = port else {
@@ -603,7 +612,8 @@ pub fn generic_plan(manifest: &Manifest, endpoint: &Endpoint) -> Result<GenericP
     };
     let sysfs = if has(LinkKind::Sysfs) {
         match sysfs {
-            Some(dir) => Some(dir.clone()),
+            Some(dir) if dir.starts_with("/sys/") => Some(dir.clone()),
+            Some(_) => return Err("the 'sysfs' directory must be under /sys/".into()),
             None => {
                 return Err(
                     "the driver declares a sysfs link and the instrument has no 'sysfs'".into(),

@@ -76,27 +76,89 @@ fn refusal(r: Result<Driver, InstrumentError>) -> String {
 }
 
 #[test]
-fn regression_534_generic_open_a_serial_manifest_with_a_port_opens() {
+fn regression_534_generic_open_a_writable_serial_manifest_is_refused() {
     let dir = scratch();
     let c = configured(&dir, OWON, "port = \"/dev/ttyUSB9\"\nline = \"9600-8N1\"\n");
-    let mut seen = None;
-    let opened = driver_generic_with(
-        &c,
-        sawbones_mvp_host::readers::admit_driver(c.driver.as_ref().unwrap()).unwrap(),
-        &clock(),
-        |path, settings, listen| {
-            seen = Some((path.to_path_buf(), format!("{settings:?}"), listen));
-            Ok((
-                HostLink::Serial(Box::new(ScriptedLink::new([]))),
-                "fake-port".to_owned(),
-            ))
-        },
+    let mut opened_port = false;
+    let admitted = sawbones_mvp_host::readers::admit_driver(c.driver.as_ref().unwrap()).unwrap();
+    let why = refusal(driver_generic_with(&c, admitted, &clock(), |_, _, _| {
+        opened_port = true;
+        Ok((
+            HostLink::Serial(Box::new(ScriptedLink::new([]))),
+            "fake-port".to_owned(),
+        ))
+    }));
+    assert!(!opened_port, "the port must not be opened");
+    assert!(why.contains("may only listen on a serial port"), "{why}");
+    // The same through the attacher's admission (a hot attach or a swap).
+    let why = RealAttacher::new(clock(), None).admit(&c).err().unwrap();
+    assert!(why.contains("may only listen on a serial port"), "{why}");
+}
+
+#[test]
+fn regression_534_generic_open_a_serial_safety_table_is_refused() {
+    let dir = scratch();
+    // A listen-only manifest that names the meter's table.
+    let mut m: serde_json::Value = serde_json::from_str(RADAR).unwrap();
+    m["safety"] = serde_json::json!("scpi_meter");
+    let borrowed = m.to_string();
+    let c = configured(&dir, &borrowed, "port = \"/dev/ttyUSB9\"\n");
+    let why = refusal(driver_generic(&c, c.driver.as_ref().unwrap(), &clock()));
+    // Admission already refuses a table for a link the manifest does not
+    // declare; the plan refuses a serial table too, as a second wall.
+    assert!(why.contains("scpi_meter"), "{why}");
+}
+
+#[test]
+fn regression_534_generic_open_a_sysfs_directory_outside_sys_is_refused() {
+    let base = "[[instrument]]\nid = \"thing\"\nkind = \"acme.scope\"\n";
+    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
+    for dir in ["/etc", "/home/user/x", "/sys", "/sysfs/x", "/tmp/sys/x"] {
+        let m = config::parse(&format!("{base}sysfs = \"{dir}\"\n{keys}"))
+            .expect_err(dir)
+            .to_string();
+        assert!(m.contains("under /sys/"), "{dir}: {m}");
+    }
+    // The plan refuses it too, whatever built the endpoint.
+    let dir = scratch();
+    let c = configured(&dir, SENSORS, "sysfs = \"/sys/class/hwmon/hwmon0\"\n");
+    let admitted = sawbones_mvp_host::readers::admit_driver(c.driver.as_ref().unwrap()).unwrap();
+    let outside = Endpoint::Generic {
+        port: None,
+        line: None,
+        sysfs: Some(PathBuf::from("/etc")),
+    };
+    let why = generic_plan(&admitted.driver.manifest, &outside).unwrap_err();
+    assert!(why.contains("under /sys/"), "{why}");
+}
+
+#[test]
+fn regression_534_generic_open_a_shared_port_is_refused() {
+    let keys = "driver = \"drv.thing\"\ndriver_version = \"1.0.0\"\ndriver_exe = \"/opt/e\"\ndriver_exe_sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ndriver_manifest = \"/opt/m\"\ndriver_manifest_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n";
+    let generic = |id: &str, port: &str| {
+        format!("[[instrument]]\nid = \"{id}\"\nkind = \"acme.scope\"\nport = \"{port}\"\n{keys}")
+    };
+    // Against a tap, the meter, and another third-party instrument.
+    for other in [
+        "[[instrument]]\nid = \"tap\"\nkind = \"serial_tap\"\nport = \"/dev/ttyUSB9\"\nmark_set = \"2026-12-08\"\n".to_owned(),
+        "[[instrument]]\nid = \"meter\"\nkind = \"xdm1241\"\nport = \"/dev/ttyUSB9\"\nmark_set = \"2026-12-08\"\n".to_owned(),
+        generic("other", "/dev/ttyUSB9"),
+    ] {
+        for text in [
+            format!("{}{other}", generic("thing", "/dev/ttyUSB9")),
+            format!("{other}{}", generic("thing", "/dev/ttyUSB9")),
+        ] {
+            let why = config::parse(&text).unwrap_err().to_string();
+            assert!(why.contains("same serial port"), "{why}");
+        }
+    }
+    // Different ports are fine.
+    let ok = format!(
+        "{}{}",
+        generic("a", "/dev/ttyUSB1"),
+        generic("b", "/dev/ttyUSB2")
     );
-    assert!(opened.is_ok());
-    let (path, settings, listen) = seen.expect("the port was opened");
-    assert_eq!(path, PathBuf::from("/dev/ttyUSB9"));
-    assert!(settings.contains("9600"), "{settings}");
-    assert!(!listen, "a `serial` link is the writable one");
+    assert!(config::parse(&ok).is_ok());
 }
 
 #[test]
@@ -152,7 +214,7 @@ fn regression_534_generic_open_a_sysfs_manifest_with_a_directory_opens() {
     let c = configured(
         &dir,
         SENSORS,
-        "sysfs = \"/nonexistent/sawbones-generic-dir\"\n",
+        "sysfs = \"/sys/class/sawbones-generic-dir\"\n",
     );
     // No serial link: nothing is opened, and the sysfs link is only a path.
     assert!(driver_generic(&c, c.driver.as_ref().unwrap(), &clock()).is_ok());
@@ -161,7 +223,7 @@ fn regression_534_generic_open_a_sysfs_manifest_with_a_directory_opens() {
     assert!(plan.serial.is_none() && !plan.command);
     assert_eq!(
         plan.sysfs,
-        Some(PathBuf::from("/nonexistent/sawbones-generic-dir"))
+        Some(PathBuf::from("/sys/class/sawbones-generic-dir"))
     );
 }
 
@@ -190,7 +252,7 @@ fn regression_534_generic_open_a_directory_with_no_sysfs_link_is_refused() {
 #[test]
 fn regression_534_generic_open_a_command_link_needs_a_command_table() {
     let dir = scratch();
-    let sys = "sysfs = \"/nonexistent/sawbones-generic-dir\"\n";
+    let sys = "sysfs = \"/sys/class/sawbones-generic-dir\"\n";
     // The net check's own table is a command table: allowed.
     let c = configured(&dir, NETCHECK, sys);
     let admitted = sawbones_mvp_host::readers::admit_driver(c.driver.as_ref().unwrap()).unwrap();
