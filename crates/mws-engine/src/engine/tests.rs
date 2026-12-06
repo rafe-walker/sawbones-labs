@@ -28,6 +28,8 @@ struct Store {
 struct Toy {
     st: Rc<RefCell<Store>>,
     prepares: Rc<Cell<usize>>,
+    /// When set, `recheck` refuses every `item.update` (a rule with no read).
+    recheck_refuses: Rc<Cell<bool>>,
 }
 
 fn ver(v: u64) -> Version {
@@ -71,6 +73,7 @@ impl Toy {
         Self {
             st: Rc::new(RefCell::new(st)),
             prepares: Rc::new(Cell::new(0)),
+            recheck_refuses: Rc::new(Cell::new(false)),
         }
     }
 
@@ -199,6 +202,19 @@ impl Domain for Toy {
             problems,
             warnings: vec!["batch warning".into()],
         }
+    }
+
+    fn recheck(&self, _ctx: &Ctx<'_>, planned: &PlannedStep) -> Result<(), Problem> {
+        if self.recheck_refuses.get() && planned.step.kind == "item.update" {
+            return Err(Problem {
+                step: None,
+                at: String::new(),
+                code: "rule_changed".into(),
+                message: "a rule changed".into(),
+                fix: "plan again".into(),
+            });
+        }
+        Ok(())
     }
 
     fn only_tightens(&self, step: &Step) -> bool {
@@ -1146,4 +1162,137 @@ fn a_journal_without_a_chain_hash_keeps_the_intent_hash() {
     let r = e.commit(&c(&p, 1), &plan.id(), "key-ec4-0002");
     let want = sha_hex(&serde_json::to_vec(&first_intent(&e)).unwrap());
     assert_eq!(r.to_json()["mws"]["journal"]["sha256"], want.as_str());
+}
+
+// ------------------------------------------------------------ recheck hook
+
+#[test]
+fn recheck_refuses_at_commit_with_no_read_and_uses_the_plan_up() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let upd = step("item.update", Some("T-1"), json!({"title": "new"}), None);
+    let plan = e
+        .plan(&c(&p, 0), vec![upd], Guarantee::AllOrNothing)
+        .unwrap();
+    // Nothing the plan read changed; only a rule with no version did.
+    toy.recheck_refuses.set(true);
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-recheck-01");
+    assert_eq!(mws(&r)["outcome"], "not_applied", "{r:?}");
+    let d = &r.to_json()["engine"]["refusal"];
+    assert_eq!(d["code"], "rule_changed");
+    assert_eq!(d["step"], 0);
+    assert!(d["fix"].as_str().unwrap().contains("the plan is used up"));
+    assert_eq!(toy.title("T-1"), "item T-1");
+    assert!(e.journal().records(1, 10).unwrap().is_empty());
+    assert!(e.session_query(&p, "key-recheck-01").is_none());
+    // Used up: the same plan id is gone, and the key is free for a new plan.
+    toy.recheck_refuses.set(false);
+    let again = e.commit(&c(&p, 2), &plan.id(), "key-recheck-01");
+    assert_eq!(refusal_code(&again), "no_such_plan");
+}
+
+#[test]
+fn the_default_recheck_judges_nothing() {
+    let (mut e, _) = ordered();
+    let p = who("a", "s1");
+    let plan = e
+        .plan(&c(&p, 0), one_create("x"), Guarantee::AllOrNothing)
+        .unwrap();
+    let r = e.commit(&c(&p, 1), &plan.id(), "key-recheck-02");
+    assert_eq!(mws(&r)["outcome"], "applied");
+}
+
+// ------------------------------------------------------- plan_and_commit
+
+#[test]
+fn plan_and_commit_takes_no_slot_and_ignores_both_caps() {
+    let cfg = EngineConfig {
+        max_live_plans: 2,
+        max_plans_per_principal: 1,
+        ..EngineConfig::default()
+    };
+    let toy = Toy::new();
+    let holds = MemoryHolds::from_config(&cfg);
+    let mut e = Engine::new(cfg, toy.clone(), MemoryJournal::ordered(), holds).unwrap();
+    let p = who("a", "s1");
+    let q = who("b", "s1");
+    e.plan(&c(&p, 0), one_create("a"), Guarantee::AllOrNothing)
+        .unwrap();
+    e.plan(&c(&q, 0), one_create("b"), Guarantee::AllOrNothing)
+        .unwrap();
+    // Both caps are full: a plan is refused, a direct commit is not.
+    let full = e
+        .plan(&c(&p, 0), one_create("c"), Guarantee::AllOrNothing)
+        .unwrap_err();
+    assert_eq!(full.code(), "too_many_plans");
+    let r = e
+        .plan_and_commit(
+            &c(&p, 1),
+            one_create("direct"),
+            Guarantee::AllOrNothing,
+            "key-direct-001",
+        )
+        .unwrap();
+    assert_eq!(mws(&r)["outcome"], "applied", "{r:?}");
+    assert_eq!(mws(&r)["object"]["kind"], "plan");
+    assert_eq!(e.live_plans(), 2);
+    // Intent first: one intent and its outcome are in the journal.
+    assert_eq!(e.journal().records(1, 10).unwrap().len(), 2);
+    // The key replays, and a replay builds nothing.
+    let again = e
+        .plan_and_commit(
+            &c(&p, 2),
+            one_create("direct"),
+            Guarantee::AllOrNothing,
+            "key-direct-001",
+        )
+        .unwrap();
+    assert_eq!(mws(&again)["replayed"], true);
+    assert_eq!(e.journal().records(1, 10).unwrap().len(), 2);
+    // The id it used is not reusable as a plan.
+    let gone = e.commit(
+        &c(&p, 3),
+        &mws(&r)["object"]["id"].as_str().unwrap().to_owned(),
+        "key-direct-002",
+    );
+    assert_eq!(refusal_code(&gone), "no_such_plan");
+}
+
+#[test]
+fn plan_and_commit_refuses_bad_steps_without_binding_the_key_and_rechecks() {
+    let (mut e, toy) = ordered();
+    let p = who("a", "s1");
+    let bad = step("item.create", None, json!({}), None);
+    let err = e
+        .plan_and_commit(
+            &c(&p, 0),
+            vec![bad],
+            Guarantee::AllOrNothing,
+            "key-direct-010",
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), "invalid_arguments");
+    assert!(e.session_query(&p, "key-direct-010").is_none());
+    let bad_key = e
+        .plan_and_commit(
+            &c(&p, 0),
+            one_create("x"),
+            Guarantee::AllOrNothing,
+            "no good",
+        )
+        .unwrap();
+    assert_eq!(refusal_code(&bad_key), "invalid_arguments");
+    // The recheck runs for a direct commit too.
+    toy.recheck_refuses.set(true);
+    let upd = step("item.update", Some("T-1"), json!({"title": "n"}), None);
+    let r = e
+        .plan_and_commit(
+            &c(&p, 1),
+            vec![upd],
+            Guarantee::AllOrNothing,
+            "key-direct-011",
+        )
+        .unwrap();
+    assert_eq!(refusal_code(&r), "rule_changed");
+    assert!(e.journal().records(1, 10).unwrap().is_empty());
 }

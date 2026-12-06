@@ -345,6 +345,48 @@ fn step_of(op: &OpRequest) -> Step {
     }
 }
 
+/// The engine's steps for `ops` and the guarantee they run under: the
+/// strongest the kinds allow (`check::strongest`); a floor above it, and any
+/// `compensated` floor, is refused naming the strongest. Under
+/// `all_or_nothing` the records are staged after every other step, keeping
+/// each group's order.
+fn steps_for(
+    ops: &[OpRequest],
+    floor: Option<Guarantee>,
+) -> Result<(Vec<Step>, Guarantee), PlanRefusal> {
+    let kinds: Vec<OpKind> = ops.iter().filter_map(|o| OpKind::parse(&o.op)).collect();
+    // An irreversible step out of place is refused by the domain's batch
+    // check; the guarantee asked of the engine is then beside the point.
+    let best = check::strongest(&kinds).unwrap_or(Guarantee::AllOrNothing);
+    let guarantee = match floor {
+        None => best,
+        Some(f) if f != Guarantee::Compensated && check::strength(best) >= check::strength(f) => {
+            best
+        }
+        Some(_) => {
+            return Err(PlanRefusal {
+                problems: vec![Problem {
+                    step: None,
+                    at: String::new(),
+                    code: "guarantee_unavailable".to_owned(),
+                    message: format!(
+                        "the S.A.W. cannot meet that guarantee; the strongest for this list is {}",
+                        check::guarantee_word(best)
+                    ),
+                    fix: "ask for all_or_nothing or ordered_stop, or leave the floor out"
+                        .to_owned(),
+                }],
+            })
+        }
+    };
+    let mut steps: Vec<Step> = ops.iter().map(step_of).collect();
+    if guarantee == Guarantee::AllOrNothing {
+        steps
+            .sort_by_key(|s| OpKind::parse(&s.kind).is_some_and(|k| k.declaration().staged_record));
+    }
+    Ok((steps, guarantee))
+}
+
 const KEY_FIX: &str = "idempotency_key: 8 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-'";
 
 impl<J: Journal> SawEngine<J> {
@@ -430,22 +472,24 @@ impl<J: Journal> SawEngine<J> {
         self.engine.domain_mut().lane_mut()
     }
 
-    /// The targets of intents that have no outcome.
-    fn unsettled_targets(&self) -> BTreeSet<String> {
-        self.engine
-            .journal()
-            .unsettled()
-            .unwrap_or_default()
-            .into_iter()
-            .flat_map(|(_, i)| i.steps)
-            .filter_map(|s| s.get("target").and_then(Value::as_str).map(str::to_owned))
-            .collect()
+    /// The targets of intents that have no outcome. If the journal cannot be
+    /// read, every target of `ops` counts as unknown, so a write waits (fail
+    /// closed) rather than going ahead blind.
+    fn unsettled_targets(&self, ops: &[OpRequest]) -> BTreeSet<String> {
+        match self.engine.journal().unsettled() {
+            Ok(open) => open
+                .into_iter()
+                .flat_map(|(_, i)| i.steps)
+                .filter_map(|s| s.get("target").and_then(Value::as_str).map(str::to_owned))
+                .collect(),
+            Err(_) => ops.iter().map(|o| o.target.clone()).collect(),
+        }
     }
 
     /// Reads from `world` what `ops` need, for the engine's next call.
     fn load(&self, world: &dyn World, name: &str, ops: &[OpRequest]) {
         if let Some(live) = &self.live {
-            live.load(world, name, ops, self.unsettled_targets());
+            live.load(world, name, ops, self.unsettled_targets(ops));
         }
     }
 
@@ -472,39 +516,7 @@ impl<J: Journal> SawEngine<J> {
         ops: &[OpRequest],
         floor: Option<Guarantee>,
     ) -> Result<PlanRecord, PlanRefusal> {
-        let kinds: Vec<OpKind> = ops.iter().filter_map(|o| OpKind::parse(&o.op)).collect();
-        // An irreversible step out of place is refused by the domain's batch
-        // check; the guarantee asked of the engine is then beside the point.
-        let best = check::strongest(&kinds).unwrap_or(Guarantee::AllOrNothing);
-        let guarantee = match floor {
-            None => best,
-            Some(f)
-                if f != Guarantee::Compensated && check::strength(best) >= check::strength(f) =>
-            {
-                best
-            }
-            Some(_) => {
-                return Err(PlanRefusal {
-                    problems: vec![Problem {
-                        step: None,
-                        at: String::new(),
-                        code: "guarantee_unavailable".to_owned(),
-                        message: format!(
-                        "the S.A.W. cannot meet that guarantee; the strongest for this list is {}",
-                        check::guarantee_word(best)
-                    ),
-                        fix: "ask for all_or_nothing or ordered_stop, or leave the floor out"
-                            .to_owned(),
-                    }],
-                })
-            }
-        };
-        let mut steps: Vec<Step> = ops.iter().map(step_of).collect();
-        if guarantee == Guarantee::AllOrNothing {
-            steps.sort_by_key(|s| {
-                OpKind::parse(&s.kind).is_some_and(|k| k.declaration().staged_record)
-            });
-        }
+        let (steps, guarantee) = steps_for(ops, floor)?;
         let ctx = Ctx {
             principal: who,
             now_ms,
@@ -796,23 +808,40 @@ impl<J: Journal> SawEngine<J> {
             let receipt = self.engine.commit(&ctx, "none", key);
             return self.reply(who, &receipt);
         }
-        let record = match self.plan(who, now_ms, std::slice::from_ref(op), None) {
-            Ok(r) => r,
-            Err(r) => {
-                let (code, fix) = r
-                    .problems
-                    .first()
-                    .map_or(("invalid_arguments", String::new()), |p| {
-                        (p.code.as_str(), p.fix.clone())
-                    });
-                let code = code.to_owned();
-                return self.refusal(who, now_ms, "none", &items, &code, &fix);
-            }
+        // One step, planned and committed in one engine call that takes no
+        // slot in the live-plan table (a direct write is never refused by
+        // the caps, #489).
+        let (steps, guarantee) = match steps_for(std::slice::from_ref(op), None) {
+            Ok(x) => x,
+            Err(r) => return self.plan_refusal(who, now_ms, &items, &r),
         };
         self.direct.store(true, Ordering::SeqCst);
-        let receipt = self.engine.commit(&ctx, &record.id(), key);
+        let result = self
+            .engine
+            .plan_and_commit(&ctx, steps, engine_guarantee(guarantee), key);
         self.direct.store(false, Ordering::SeqCst);
-        self.reply(who, &receipt)
+        match result {
+            Ok(receipt) => self.reply(who, &receipt),
+            Err(r) => self.plan_refusal(who, now_ms, &items, &r),
+        }
+    }
+
+    /// The refusal reply for a list that got no plan: the first problem's
+    /// code and fix.
+    fn plan_refusal(
+        &self,
+        who: &EnginePrincipal,
+        now_ms: u64,
+        items: &[&str],
+        r: &PlanRefusal,
+    ) -> Reply {
+        let (code, fix) = r
+            .problems
+            .first()
+            .map_or(("invalid_arguments", String::new()), |p| {
+                (p.code.as_str(), p.fix.clone())
+            });
+        self.refusal(who, now_ms, "none", items, code, &fix)
     }
 
     /// `session_query {idempotency_key}`: what the key did for `who`.

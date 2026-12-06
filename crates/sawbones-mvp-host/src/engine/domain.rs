@@ -19,6 +19,7 @@ use std::sync::Arc;
 use mws_engine::domain::{
     Applied, BatchCheck, Check, Ctx, Domain, Problem, Resolved, Staged, Vocabulary,
 };
+use mws_engine::engine::PlannedStep;
 use mws_engine::step::Step;
 use mws_engine::version::Version;
 use sawbones_policy::ops::OpKind;
@@ -487,6 +488,43 @@ impl Domain for SawDomain {
             }
         }
         out
+    }
+
+    /// The commit's judgement of every step again, by the same `check_step`
+    /// that planned it, over the facts as they are now. `relies_on` covers
+    /// what a step named (a reading's version, a hold, a running capture, the
+    /// latch); this covers the rest, which `invoke_safe`'s revalidation
+    /// always re-ran: the `operator.request` stimulus-function and node
+    /// rules, an intent of unknown outcome on the target, an instrument
+    /// enrolled and then detached. A step that planned fine and is now
+    /// refused, or that planned as a no-op and would now apply, refuses the
+    /// commit before any effect.
+    fn recheck(&self, ctx: &Ctx<'_>, planned: &PlannedStep) -> Result<(), Problem> {
+        let who = who_of(ctx).map_err(|p| Problem {
+            step: Some(planned.index),
+            ..p
+        })?;
+        let now = check::check_step(
+            planned.index,
+            &op_request(&planned.step),
+            &who,
+            &self.view(),
+        );
+        match now.verdict {
+            StepVerdict::Refused { code, fix } => Err(problem(
+                Some(planned.index),
+                code,
+                &format!("the step is now refused ({code})"),
+                fix,
+            )),
+            StepVerdict::WouldApply if planned.no_op => Err(problem(
+                Some(planned.index),
+                "version_conflict",
+                "the step planned as a no-op and would now change something",
+                "read it again, then plan again; the key is free",
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn only_tightens(&self, step: &Step) -> bool {

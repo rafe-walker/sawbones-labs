@@ -39,6 +39,7 @@ const KEY3: &str = "unit-test-key-03";
 struct Facts {
     base: MemoryFacts,
     nodes: Mutex<BTreeMap<String, NodeInfo>>,
+    detached: Mutex<BTreeSet<String>>,
 }
 
 /// A synthetic catalog: one numeric source per instrument, 1 s period.
@@ -83,7 +84,12 @@ impl Facts {
         Arc::new(Self {
             base,
             nodes: Mutex::new(nodes),
+            detached: Mutex::new(BTreeSet::new()),
         })
+    }
+
+    fn detach(&self, id: &str) {
+        self.detached.lock().unwrap().insert(id.to_owned());
     }
 
     fn edit_node(&self, f: impl FnOnce(&mut NodeInfo)) {
@@ -98,6 +104,9 @@ impl SawFacts for Facts {
     }
     fn instrument_enrolled(&self, id: &str) -> bool {
         self.base.instrument_enrolled(id)
+    }
+    fn instrument_detached(&self, id: &str) -> bool {
+        self.detached.lock().unwrap().contains(id)
     }
     fn handle_version(&self, who: &SawPrincipal, handle: &str) -> Option<String> {
         self.base.handle_version(who, handle)
@@ -309,6 +318,14 @@ fn saw(r: &Reply) -> Value {
 
 fn refusal_fix(r: &Reply) -> String {
     r.receipt.as_ref().unwrap()["engine"]["refusal"]["fix"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// The engine's typed refusal code, for a refusal made at commit.
+fn refusal_code(r: &Reply) -> String {
+    r.receipt.as_ref().unwrap()["engine"]["refusal"]["code"]
         .as_str()
         .unwrap_or("")
         .to_owned()
@@ -615,9 +632,8 @@ fn regression_489_an_expired_plan_is_plan_expired_never_no_such_plan() {
 }
 
 /// #489: the daemon holds a bounded number of live plans: a principal's own
-/// cap, the table's, and expiry makes room. Changed: a direct `invoke_safe`
-/// makes its one-step plan in the engine's table, so it needs a free slot
-/// too (the old planner took its transient plan back without one).
+/// cap, the table's, and expiry makes room. A direct `invoke_safe` is never
+/// refused by either cap: its one-step plan takes no slot.
 #[test]
 fn regression_489_the_daemon_holds_a_bounded_number_of_live_plans() {
     let (mut e, _f) = mem();
@@ -646,6 +662,14 @@ fn regression_489_the_daemon_holds_a_bounded_number_of_live_plans() {
         .plan_for(&W::default(), "agent-fresh", 0, &[note("x")], None)
         .unwrap_err();
     assert_eq!(by_tool.code(), "too_many_plans");
+    // A direct write takes no slot: it is never refused by either cap, for
+    // a principal at its own quota or for one the full table would turn away.
+    let r = e.invoke_direct(&a, 0, &note("direct"), KEY);
+    assert!(!r.is_error, "{}", r.line);
+    let r = e.invoke_direct(&fresh, 0, &note("direct"), KEY2);
+    assert!(!r.is_error, "{}", r.line);
+    assert_eq!(e.engine().live_plans(), MAX_LIVE_PLANS, "no slot taken");
+    assert_eq!(e.world().1, 2);
     // Expiry makes room.
     assert!(e.plan(&fresh, PLAN_TTL_MS, &[note("x")], None).is_ok());
 }
@@ -871,6 +895,62 @@ fn regression_450_no_request_while_the_meter_is_or_may_be_on_a_stimulus_function
         assert_eq!(code(&r), "not_permitted");
         assert!(e.lane().jobs().jobs().is_empty());
     }
+}
+
+/// #450: a request planned while the meter was on a safe function is refused
+/// at commit if the meter has moved to a stimulus function since: the rule
+/// has no version to compare, so the commit judges it again.
+#[test]
+fn regression_450_a_request_planned_then_the_meter_moved_to_a_stimulus_function_is_refused_at_commit(
+) {
+    let (mut e, f) = mem();
+    let a = who("agent-1");
+    let p = e
+        .plan(&a, 0, &[request("rail_5v", request_args())], None)
+        .unwrap();
+    f.edit_node(|n| n.stimulus = Stimulus::Applied);
+    let r = e.commit_plan(&a, 1, &p.id(), KEY);
+    assert!(r.is_error, "{}", r.line);
+    assert_eq!(refusal_code(&r), "not_permitted");
+    assert!(
+        refusal_fix(&r).contains("the plan is used up"),
+        "{}",
+        refusal_fix(&r)
+    );
+    assert!(e.lane().jobs().jobs().is_empty());
+    assert!(recs(&e).is_empty(), "refused before any intent");
+    assert!(!e.query_key(&a, KEY).bound, "the key stays free");
+}
+
+/// #451: a capture planned on an enrolled instrument is refused at commit if
+/// the instrument was detached by a reload since.
+#[test]
+fn regression_451_a_capture_planned_then_the_instrument_detached_is_refused_at_commit() {
+    let (mut e, f) = mem();
+    let a = who("agent-1");
+    let p = e.plan(&a, 0, &[cap("dmm1", 1)], None).unwrap();
+    f.detach("dmm1");
+    let r = e.commit_plan(&a, 1, &p.id(), KEY);
+    assert!(r.is_error, "{}", r.line);
+    assert_eq!(refusal_code(&r), "instrument_detached");
+    assert!(refusal_fix(&r).contains("the plan is used up"));
+    assert!(e.lane().captures().on("dmm1").is_none());
+    assert!(recs(&e).is_empty());
+}
+
+/// #448: a step planned before an earlier change on its target lost its
+/// outcome is refused at commit with `outcome_unknown`, not applied over it.
+#[test]
+fn regression_448_a_step_planned_then_its_target_became_unknown_is_refused_at_commit() {
+    let (mut e, f) = mem();
+    let a = who("agent-1");
+    let p = e.plan(&a, 0, &[hold("dmm1")], None).unwrap();
+    f.base.set_unknown("dmm1");
+    let r = e.commit_plan(&a, 1, &p.id(), KEY);
+    assert!(r.is_error, "{}", r.line);
+    assert_eq!(refusal_code(&r), "outcome_unknown");
+    assert_eq!(e.world(), (0, 0));
+    assert!(recs(&e).is_empty());
 }
 
 /// #450: anything outside the closed vocabulary is refused before any job.

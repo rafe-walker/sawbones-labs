@@ -59,6 +59,11 @@ const EXPECTED_DIFFERENCES: &[&str] = &[
     // checks come from SawFacts, still the host's ledger. The `saw/` to `mws/`
     // tag change is PR 5's.
     "v:/pv: tokens: none minted on this path yet (normalised to <v#n> anyway)",
+    // Restart: the engine settles every intent a restart left open as
+    // `unknown` at start, so the targets of those intents are writable again
+    // (the old path kept them refused with `outcome_unknown` until the person
+    // looked). Not in a transcript: the oracle never restarts.
+    "restart: open intents are settled `unknown` at start, so their targets are writable again",
 ];
 
 // ---- the pinned files ------------------------------------------------------
