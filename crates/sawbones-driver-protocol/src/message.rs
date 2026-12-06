@@ -308,6 +308,30 @@ pub enum LinkRequest {
 /// failed, without the daemon sending any path.
 pub const SYSFS_ABSENT: &str = "absent";
 
+/// Most bytes of a command's standard output the daemon returns. A frame is
+/// at most 64 KiB and link data travels as hex text, so this leaves room for
+/// the standard error and the framing.
+pub const COMMAND_STDOUT_MAX: usize = 24 * 1024;
+/// Most bytes of a command's standard error the daemon returns.
+pub const COMMAND_STDERR_MAX: usize = 2 * 1024;
+
+/// How a command run on a `command` link ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RunExit {
+    /// The process exited with this code.
+    Code {
+        /// The exit code.
+        code: i32,
+    },
+    /// The process was ended by a signal the daemon did not send.
+    Signalled {},
+    /// The deadline passed and the daemon killed the process.
+    DeadlineExceeded {},
+    /// The process wrote past the output cap and the daemon killed it.
+    OutputCapExceeded {},
+}
+
 /// The daemon's answer to a link call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
@@ -318,6 +342,18 @@ pub enum LinkResult {
     Data {
         /// The bytes.
         data: Bytes,
+    },
+    /// A command ran (a `command` link): how it ended and what it printed,
+    /// both outside bytes. A command that ran and failed is not a refusal.
+    Ran {
+        /// How the command ended.
+        exit: RunExit,
+        /// What it wrote to its standard output, at most
+        /// [`COMMAND_STDOUT_MAX`] bytes.
+        stdout: Bytes,
+        /// What it wrote to its standard error, at most
+        /// [`COMMAND_STDERR_MAX`] bytes.
+        stderr: Bytes,
     },
     /// The daemon refused. Three refused writes withhold the instrument.
     Refused {

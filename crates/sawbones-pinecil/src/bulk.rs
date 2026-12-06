@@ -284,11 +284,7 @@ pub fn parse_bulk(bytes: &[u8]) -> Result<BulkData, DecodeError> {
     })
 }
 
-/// Exact decimal text of `value / 10`, always with one decimal place:
-/// `201` is `20.1`, `5` is `0.5`, `0` is `0.0`.
-pub fn x10_text(value: u32) -> String {
-    format!("{}.{}", value / 10, value % 10)
-}
+pub use sawbones_joint::x10_text;
 
 impl BulkData {
     /// The payload these words encode. The inverse of [`parse_bulk`].

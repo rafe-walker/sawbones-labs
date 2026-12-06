@@ -284,6 +284,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "sawbones-devargs"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "sawbones-driver-host"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "sawbones-driver-protocol",
+ "sawbones-instrument",
+ "sawbones-reading",
+ "seccompiler",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "sawbones-driver-protocol"
 version = "0.0.0"
 dependencies = [
@@ -351,6 +375,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sawbones-joint"
+version = "0.0.0"
+dependencies = [
+ "sawbones-reading",
+ "thiserror",
+]
+
+[[package]]
 name = "sawbones-ld2410"
 version = "0.0.0"
 dependencies = [
@@ -398,20 +430,19 @@ version = "0.0.0"
 dependencies = [
  "rustix",
  "sawbones-brain",
+ "sawbones-capture",
+ "sawbones-devargs",
+ "sawbones-driver-host",
+ "sawbones-driver-protocol",
  "sawbones-export",
  "sawbones-instrument",
- "sawbones-ld2410",
+ "sawbones-joint",
  "sawbones-mcp",
  "sawbones-netcheck",
- "sawbones-pinecil",
  "sawbones-policy",
- "sawbones-powerz",
  "sawbones-reading",
  "sawbones-serial",
- "sawbones-serial-tap",
  "sawbones-supervisor",
- "sawbones-sysfs-sensors",
- "sawbones-xdm1241",
  "serde",
  "serde_json",
  "sha2",
@@ -434,7 +465,9 @@ dependencies = [
 name = "sawbones-pinecil"
 version = "0.0.0"
 dependencies = [
+ "sawbones-devargs",
  "sawbones-instrument",
+ "sawbones-joint",
  "sawbones-reading",
  "serde_json",
  "thiserror",
@@ -528,6 +561,15 @@ dependencies = [
  "sawbones-reading",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

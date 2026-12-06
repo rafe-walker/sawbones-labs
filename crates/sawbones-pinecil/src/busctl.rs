@@ -78,9 +78,9 @@ use sawbones_instrument::{InstrumentError, RAW_TEXT_MAX_BYTES};
 use sawbones_reading::WorldText;
 use serde_json::Value;
 
-use crate::address::{AdapterName, BluetoothAddress};
 use crate::runner::{BusCommand, CommandRunner, Exit, RunLimits, RunOutput};
 use crate::{GattSource, Uuid128};
+use sawbones_devargs::{AdapterName, BluetoothAddress};
 
 /// Most bytes of a characteristic value accepted: the ATT maximum attribute
 /// length (512), Bluetooth Core Specification Vol 3 Part F 3.2.9.

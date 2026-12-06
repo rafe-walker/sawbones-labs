@@ -1,0 +1,67 @@
+# Driver command safety table: the passive network checks (#534,
+# docs/driver-contract.md sections 3.1 and 3.2).
+#
+# This is REVIEWED DATA, not driver code. The daemon compiles it in
+# (crates/sawbones-driver-host/src/commands.rs) and checks every command line
+# an instrument driver asks the daemon to run on its `command` link against
+# it, whatever the driver's manifest says. A manifest can only make things
+# stricter. A driver family with no table gets no commands at all.
+#
+# What the network driver may do: read the kernel's own statistics counters of
+# one wired interface with `ethtool -S <interface>`, and nothing else. This is
+# what the in-process runner (`PassiveOnly`, which this replaces) allowed:
+# nothing that transmits and nothing that drops or changes a link. So the
+# cable test (`--cable-test` takes the link down while it runs), `iperf3`
+# (bulk traffic), `iw` scans (the radio), a settings change, a reset, a
+# firmware flash, an identify blink and every other `ethtool` call are refused
+# here, by name (forbidden) and by omission (a command line that is not listed
+# is refused too). The interface is the daemon's own configured name, which
+# the link supplies.
+#
+# How a command is read. The daemon builds the argument vector from the
+# manifest's fixed words and the link's interface name, then matches it word
+# by word against the one allowed shape: a `*` stands for any run of
+# characters other than `/`, and a lone `*` also refuses a word that starts
+# with `-`, so an interface name can never be read as a flag. There is no
+# shell. A word with `;` or a byte outside printable ASCII is refused before
+# anything is compared.
+
+schema = 1
+family = "passive-net"
+
+# The manifest driver names (`vendor.family`) this table governs.
+drivers = ["netcheck.passive"]
+
+# The programs a manifest may name. Only ethtool: never iperf3, iw, ip or
+# ping.
+programs = ["ethtool"]
+
+# Forbidden, whatever any manifest says. Matched on every argument. These
+# rules compare exactly (`case_sensitive`): ethtool options are case
+# sensitive, and `-S` (read) must not be taken for `-s` (change).
+
+# 1. Anything that takes a link down or sends test traffic.
+[[forbidden]]
+id = "cable-test-or-self-test"
+case_sensitive = true
+any_arg_starts_with = ["--cable-test", "-t", "--test"]
+
+# 2. Anything that changes the adapter: settings, reset, EEPROM, firmware,
+#    ring and channel sizes, offloads, pause and coalescing, EEE, identify.
+[[forbidden]]
+id = "change-or-reset-the-adapter"
+case_sensitive = true
+any_arg_equals = [
+  "-s", "--change", "-r", "--negotiate", "-E", "--change-eeprom", "-f", "--flash",
+  "-p", "--identify", "-K", "--offload", "-A", "--pause", "-C", "--coalesce",
+  "-G", "--set-ring", "-L", "--set-channels", "-N", "--config-nfc", "-U",
+  "--config-ntuple", "-X", "--set-rxfh-indir", "--reset", "--set-eee", "--set-priv-flags",
+  "--set-dump", "-W", "--set-fec", "--set-phy-tunable", "--set-tunable", "-w",
+]
+
+# Allowed shapes. Anything not listed is refused.
+
+[[allow]]
+id = "statistics"
+class = "query"
+argv = ["-S", "*"]

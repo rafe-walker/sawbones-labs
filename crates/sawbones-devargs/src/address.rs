@@ -63,7 +63,7 @@ impl BluetoothAddress {
     }
 
     /// The form BlueZ uses inside object paths: `00_00_5E_00_53_01`.
-    pub(crate) fn path_form(&self) -> String {
+    pub fn path_form(&self) -> String {
         let o = self.0;
         format!(
             "{:02X}_{:02X}_{:02X}_{:02X}_{:02X}_{:02X}",
@@ -123,12 +123,12 @@ impl AdapterName {
     }
 
     /// `/org/bluez/<adapter>`.
-    pub(crate) fn object_path(&self) -> String {
+    pub fn object_path(&self) -> String {
         format!("/org/bluez/{}", self.0)
     }
 
     /// `/org/bluez/<adapter>/dev_<ADDR>`.
-    pub(crate) fn device_path(&self, address: &BluetoothAddress) -> String {
+    pub fn device_path(&self, address: &BluetoothAddress) -> String {
         format!("{}/dev_{}", self.object_path(), address.path_form())
     }
 }

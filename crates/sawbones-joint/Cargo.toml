@@ -1,0 +1,15 @@
+[package]
+name = "sawbones-joint"
+description = "PROVISIONAL pure solder-joint detector (#534, step 7): finds a joint as a power surge with a tip-temperature dip from an iron's tip, setpoint and power channels, whichever program reads them. Split out of sawbones-pinecil so the daemon runs the analysis over declared channels and does not link the Pinecil reader."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sawbones-reading = { path = "../sawbones-reading" }
+thiserror.workspace = true
