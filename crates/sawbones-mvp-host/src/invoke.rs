@@ -70,6 +70,7 @@ use sha2::{Digest, Sha256};
 use sawbones_policy::ops::{Lane, OpKind};
 use sawbones_reading::UtcNanos;
 
+use crate::capture::{self, CaptureLane};
 use crate::jobs::JobIds;
 use crate::journal::{
     self, Body, Digest32, Effect, IdemKey, Intent, IntentToken, Journal, JournalError, KeyStatus,
@@ -228,6 +229,22 @@ pub trait BenchFacts {
     fn seen(&self, _source: &str) -> Option<crate::operator::Seen> {
         None
     }
+    /// Reads `capture.start`'s arguments for instrument `target` against the
+    /// bench, as `plan` does.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, when the bench keeps no captures or the arguments fail.
+    fn capture_spec(
+        &self,
+        _target: &str,
+        _args: &Map<String, Value>,
+    ) -> Result<capture::Spec, capture::Refusal> {
+        Err(capture::Refusal {
+            code: "not_in_this_phase",
+            reason: "this bench keeps no captures here",
+        })
+    }
 }
 
 /// The planner's view of the bench: the bench's facts, the lane's holds and
@@ -235,16 +252,23 @@ pub trait BenchFacts {
 struct View<'a> {
     facts: &'a dyn BenchFacts,
     holds: &'a HoldStore,
+    captures: &'a CaptureLane,
     journal: &'a Journal,
     /// Read once per view, when a step first needs it (#489).
     index: std::cell::OnceCell<JournalIndex<'a>>,
 }
 
 impl<'a> View<'a> {
-    fn new(facts: &'a dyn BenchFacts, holds: &'a HoldStore, journal: &'a Journal) -> Self {
+    fn new(
+        facts: &'a dyn BenchFacts,
+        holds: &'a HoldStore,
+        captures: &'a CaptureLane,
+        journal: &'a Journal,
+    ) -> Self {
         View {
             facts,
             holds,
+            captures,
             journal,
             index: std::cell::OnceCell::new(),
         }
@@ -274,6 +298,22 @@ impl BenchView for View<'_> {
 
     fn node(&self, name: &str) -> Option<crate::operator::NodeInfo> {
         self.facts.node(name)
+    }
+
+    fn capture_spec(
+        &self,
+        target: &str,
+        args: &Map<String, Value>,
+    ) -> Result<capture::Spec, capture::Refusal> {
+        self.facts.capture_spec(target, args)
+    }
+
+    fn capture_on(&self, instrument: &str) -> Option<capture::JobInfo> {
+        self.captures.on(instrument)
+    }
+
+    fn capture_job(&self, id: &str) -> Option<capture::JobInfo> {
+        self.captures.job(id)
     }
 
     fn hold_on(&self, instrument: &str) -> Option<HoldInfo> {
@@ -505,7 +545,10 @@ fn object_word(k: OpKind) -> &'static str {
         OpKind::NoteAdd => "note",
         OpKind::TimemarkAdd => "timemark",
         OpKind::HoldAcquire | OpKind::HoldRelease => "hold",
-        OpKind::OperatorRequest => "job",
+        OpKind::OperatorRequest
+        | OpKind::CaptureStart
+        | OpKind::CaptureStop
+        | OpKind::JobCancel => "job",
     }
 }
 
@@ -659,6 +702,8 @@ pub struct SafeLane {
     notes: NoteLog,
     /// The requests made to the person at the bench (`operator.request`).
     jobs: OperatorJobs,
+    /// The captures (`capture.start`, `capture.stop`, `job.cancel`).
+    captures: CaptureLane,
     /// The first receipt of each settled intent, by the intent's sequence,
     /// for a replay in the same run. After a restart a replay is rebuilt from
     /// the journal.
@@ -699,6 +744,8 @@ enum Undo {
     RestoreHold(HoldInfo),
     RemoveNote(String),
     CancelJob(String),
+    /// A capture this call started: ended as cancelled.
+    CancelCapture(String),
 }
 
 struct Landed {
@@ -714,6 +761,7 @@ struct Landed {
 /// time. The lane's hooks into `operator` are one call per step.
 struct Ops<'a> {
     jobs: &'a mut OperatorJobs,
+    captures: &'a mut CaptureLane,
     ids: &'a mut JobIds,
     facts: &'a dyn BenchFacts,
     at: UtcNanos,
@@ -748,6 +796,9 @@ fn precheck(
         Some(OpKind::NoteAdd) => Ok(()),
         Some(OpKind::OperatorRequest) if ops.jobs.has_room() => Ok(()),
         Some(OpKind::OperatorRequest) => Err("store_full"),
+        Some(OpKind::CaptureStart) if ops.captures.has_room() => Ok(()),
+        Some(OpKind::CaptureStart) => Err("store_full"),
+        Some(OpKind::CaptureStop | OpKind::JobCancel) => Ok(()),
         Some(OpKind::TimemarkAdd) | None => Err("not_in_this_phase"),
     }
 }
@@ -843,11 +894,60 @@ fn run_step(
                 id: Some(id),
             })
         }
+        Some(OpKind::CaptureStart) => {
+            let spec = ops
+                .facts
+                .capture_spec(target, &step.args)
+                .map_err(|r| r.code)?;
+            let n = ops.ids.allocate();
+            ops.captures
+                .start(n, who.as_str(), spec, ops.at.as_unix_nanos())
+                .map_err(|e| match e {
+                    capture::StartError::AlreadyCapturing { .. } => "already_capturing",
+                    capture::StartError::TooManyJobs | capture::StartError::NumberInUse => {
+                        "store_full"
+                    }
+                })?;
+            let id = JobIds::handle(n);
+            Ok(Landed {
+                pointer: Some(format!("/jobs/{id}")),
+                undo: Undo::CancelCapture(id.clone()),
+                notice: None,
+                id: Some(id),
+            })
+        }
+        Some(kind @ (OpKind::CaptureStop | OpKind::JobCancel)) => {
+            let how = if kind == OpKind::CaptureStop {
+                capture::Ended::Stopped
+            } else {
+                capture::Ended::Cancelled
+            };
+            match ops
+                .captures
+                .act(target, who.as_str(), how, ops.at.as_unix_nanos())
+            {
+                // A job that ended since the plan is a no-op, not a failure.
+                Ok(()) | Err(capture::ActError::NotRunning) => Ok(Landed {
+                    pointer: Some(format!("/jobs/{target}")),
+                    undo: Undo::None,
+                    notice: None,
+                    id: Some(target.to_owned()),
+                }),
+                Err(capture::ActError::Unknown | capture::ActError::NotYours) => Err("no_such_job"),
+            }
+        }
         Some(OpKind::TimemarkAdd) | None => Err("not_in_this_phase"),
     }
 }
 
-fn apply_undo(holds: &mut HoldStore, notes: &mut NoteLog, jobs: &mut OperatorJobs, undo: Undo) {
+fn apply_undo(
+    holds: &mut HoldStore,
+    notes: &mut NoteLog,
+    jobs: &mut OperatorJobs,
+    captures: &mut CaptureLane,
+    at: UtcNanos,
+    undo: Undo,
+) {
     match undo {
         Undo::None => {}
         Undo::ReleaseHold(id) => {
@@ -856,6 +956,7 @@ fn apply_undo(holds: &mut HoldStore, notes: &mut NoteLog, jobs: &mut OperatorJob
         Undo::RestoreHold(h) => holds.restore(h),
         Undo::RemoveNote(id) => notes.remove(&id),
         Undo::CancelJob(id) => jobs.cancel(&id),
+        Undo::CancelCapture(id) => captures.cancel(&id, at.as_unix_nanos()),
     }
 }
 
@@ -947,7 +1048,7 @@ fn execute(
         for (i, l) in landed.drain(..).rev() {
             items[i].id = l.id.clone();
             items[i].outcome = ItemOutcome::RolledBack;
-            apply_undo(holds, notes, ops.jobs, l.undo);
+            apply_undo(holds, notes, ops.jobs, ops.captures, ops.at, l.undo);
             // A put-back that cannot be journaled is still done in memory.
             let _ = journal.record_effect(&token, i as u32, Effect::Undone, at);
             undone = true;
@@ -1044,6 +1145,7 @@ impl SafeLane {
             holds: HoldStore::default(),
             notes: NoteLog::default(),
             jobs: OperatorJobs::default(),
+            captures: CaptureLane::default(),
             first: HashMap::new(),
         }
     }
@@ -1066,10 +1168,20 @@ impl SafeLane {
         &self.jobs
     }
 
+    /// The captures.
+    #[must_use]
+    pub fn captures(&self) -> &CaptureLane {
+        &self.captures
+    }
+
     /// Looks at every waiting request's source and judges the readings that
     /// arrived; each request that ends is written to the bench log as a
     /// host-written note. Called after each host tick.
     pub fn observe_jobs(&mut self, host: &crate::host::Host) {
+        // Each running capture takes the readings that arrived and judges its
+        // conditions; a stop condition ends the job, a mark condition adds a
+        // mark. Both are kept in the job.
+        let _ = self.captures.pump(host);
         for done in self.jobs.observe(host) {
             // A full log drops the note; the job's own state still says how
             // it ended.
@@ -1254,7 +1366,15 @@ impl SafeLane {
                         return refused(shape_now, tripped, e.code(), fix, false);
                     }
                 };
-                match revalidate(planner, journal, &self.holds, &who, &taken, call) {
+                match revalidate(
+                    planner,
+                    journal,
+                    &self.holds,
+                    &self.captures,
+                    &who,
+                    &taken,
+                    call,
+                ) {
                     Ok(()) => {}
                     Err((code, fix)) => {
                         // The plan was taken above: it is used up (#519).
@@ -1273,7 +1393,15 @@ impl SafeLane {
             }
             Request::Direct(op) => {
                 let fp = direct_fingerprint(&op);
-                let planned = match plan_one(planner, journal, &self.holds, &who, &op, call) {
+                let planned = match plan_one(
+                    planner,
+                    journal,
+                    &self.holds,
+                    &self.captures,
+                    &who,
+                    &op,
+                    call,
+                ) {
                     Ok(r) => r,
                     Err((code, fix)) => {
                         return refused(
@@ -1338,10 +1466,12 @@ impl SafeLane {
             holds,
             notes,
             jobs,
+            captures,
             first,
         } = self;
         let mut ops = Ops {
             jobs,
+            captures,
             ids,
             facts: call.facts,
             at: call.at,
@@ -1508,11 +1638,12 @@ fn plan_one(
     planner: &mut Planner,
     journal: &Journal,
     holds: &HoldStore,
+    captures: &CaptureLane,
     who: &Principal,
     op: &OpRequest,
     call: &Call<'_>,
 ) -> Result<PlanRecord, (&'static str, &'static str)> {
-    let view = View::new(call.facts, holds, journal);
+    let view = View::new(call.facts, holds, captures, journal);
     let r = planner
         .plan_transient(who, std::slice::from_ref(op), None, &view, call.now_ms)
         .map_err(|r| refusal_parts(&r))?;
@@ -1529,6 +1660,7 @@ fn revalidate(
     planner: &mut Planner,
     journal: &Journal,
     holds: &HoldStore,
+    captures: &CaptureLane,
     who: &Principal,
     record: &PlanRecord,
     call: &Call<'_>,
@@ -1546,7 +1678,7 @@ fn revalidate(
             if_version: s.if_version.clone(),
         })
         .collect();
-    let view = View::new(call.facts, holds, journal);
+    let view = View::new(call.facts, holds, captures, journal);
     let again = planner
         .plan_transient(who, &ops, Some(record.guarantee), &view, call.now_ms)
         .map_err(|r| refusal_parts(&r))?;

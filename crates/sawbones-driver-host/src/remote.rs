@@ -27,7 +27,6 @@ use crate::admit::AdmittedDriver;
 use crate::broker::{LinkSet, WriteCheck};
 use crate::config::{Limits, SpawnSpec};
 use crate::process::{CallError, DriverProcess, Inbound, LogRing, Stats, StatsSnapshot};
-use crate::sandbox;
 
 /// Everything a [`RemoteInstrument`] needs.
 pub struct RemoteConfig {
@@ -121,6 +120,11 @@ impl StartError {
                 Some("the driver's manifest is not the admitted one".into())
             }
             StartError::NoStage2 => Some("the driver did not install its second sandbox".into()),
+            // Three refused writes between hello and open: the driver is
+            // misbehaving, and a restart would only repeat it.
+            StartError::Call(CallError::TooManyRefusals) => {
+                Some("three writes were refused during start-up".into())
+            }
             StartError::Probe(ProbeResult::Unsupported, _) => {
                 Some("the driver does not support this instrument".into())
             }
@@ -664,7 +668,7 @@ impl RemoteInstrument {
             Reply::Error { error } => return Err(StartError::Driver(error)),
             _ => return Err(StartError::WrongReply),
         }
-        if parts.limits.require_stage2 && !sandbox::stage2_active(proc.pid()) {
+        if parts.limits.require_stage2 && !proc.stage2_active() {
             return Err(StartError::NoStage2);
         }
         // describe: byte for byte the admitted manifest
@@ -776,6 +780,11 @@ impl Instrument for RemoteInstrument {
                     }
                 }
                 kept.extend(self.pending.drain(..));
+                // The time of receipt is the host's, never the driver's.
+                let received = self.clock.now();
+                for o in &mut kept {
+                    o.received_at = received;
+                }
                 if dropped > 0 {
                     self.stats
                         .dropped_observations

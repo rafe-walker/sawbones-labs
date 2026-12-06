@@ -10,8 +10,11 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+#[cfg(feature = "direct-spawn")]
+use std::os::fd::AsRawFd;
+use std::os::fd::OwnedFd;
+#[cfg(feature = "direct-spawn")]
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -254,8 +257,8 @@ impl LogRing {
     }
 }
 
-fn reader_thread(
-    mut out: ChildStdout,
+fn reader_thread<R: Read>(
+    mut out: R,
     inbox: Arc<Inbox>,
     stats: Arc<Stats>,
     limits: Limits,
@@ -314,7 +317,7 @@ fn reader_thread(
     }
 }
 
-fn writer_thread(mut stdin: ChildStdin, rx: mpsc::Receiver<Vec<u8>>) {
+fn writer_thread<W: Write>(mut stdin: W, rx: mpsc::Receiver<Vec<u8>>) {
     while let Ok(frame) = rx.recv() {
         if stdin
             .write_all(&frame)
@@ -326,7 +329,7 @@ fn writer_thread(mut stdin: ChildStdin, rx: mpsc::Receiver<Vec<u8>>) {
     }
 }
 
-fn stderr_thread(mut err: ChildStderr, log: Arc<LogRing>, stats: Arc<Stats>, limits: Limits) {
+fn stderr_thread<E: Read>(mut err: E, log: Arc<LogRing>, stats: Arc<Stats>, limits: Limits) {
     let mut line: Vec<u8> = Vec::new();
     let mut buf = [0u8; 1024];
     loop {
@@ -349,9 +352,71 @@ fn stderr_thread(mut err: ChildStderr, log: Arc<LogRing>, stats: Arc<Stats>, lim
     }
 }
 
+/// The process itself: a child of the daemon (same user: CI and tests), or
+/// one the root spawner started as the driver user.
+enum Handle {
+    #[cfg(feature = "direct-spawn")]
+    Direct(Child),
+    #[cfg(target_os = "linux")]
+    Spawned(crate::spawn_client::SpawnedChild),
+}
+
+/// A started child and its three pipes.
+type Started = (
+    Handle,
+    Box<dyn Write + Send>,
+    Box<dyn Read + Send>,
+    Box<dyn Read + Send>,
+);
+
+impl Handle {
+    fn pid(&self) -> u32 {
+        match self {
+            #[cfg(feature = "direct-spawn")]
+            Handle::Direct(c) => c.id(),
+            #[cfg(target_os = "linux")]
+            Handle::Spawned(c) => c.pid,
+        }
+    }
+
+    fn exited(&mut self) -> bool {
+        match self {
+            #[cfg(feature = "direct-spawn")]
+            Handle::Direct(c) => !matches!(c.try_wait(), Ok(None)),
+            #[cfg(target_os = "linux")]
+            Handle::Spawned(c) => c.exited(),
+        }
+    }
+
+    fn kill(&mut self) {
+        match self {
+            #[cfg(feature = "direct-spawn")]
+            Handle::Direct(c) => {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            #[cfg(target_os = "linux")]
+            Handle::Spawned(c) => c.kill(),
+        }
+    }
+
+    /// Whether the process shows both sandbox stages. Through the spawner
+    /// the spawner answers (the daemon cannot read another user's
+    /// `/proc/<pid>/status`); a direct child is read here, relative to the
+    /// daemon's own filters.
+    fn stage2_active(&mut self) -> bool {
+        match self {
+            #[cfg(feature = "direct-spawn")]
+            Handle::Direct(c) => crate::sandbox::stage2_active(c.id()),
+            #[cfg(target_os = "linux")]
+            Handle::Spawned(c) => c.stage2_active(),
+        }
+    }
+}
+
 /// A running driver process.
 pub struct DriverProcess {
-    child: Child,
+    child: Handle,
     to_driver: Option<SyncSender<Vec<u8>>>,
     inbox: Arc<Inbox>,
     stats: Arc<Stats>,
@@ -372,33 +437,71 @@ impl DriverProcess {
         stats: Arc<Stats>,
         log: Arc<LogRing>,
     ) -> io::Result<Self> {
-        let mut cmd = Command::new(&spec.launcher);
-        cmd.arg("--exec")
-            .arg(format!(
-                "/proc/{}/fd/{}",
-                std::process::id(),
-                sealed.as_raw_fd()
-            ))
-            .arg("--name")
-            .arg(name)
-            .arg("--")
-            .args(&spec.args)
-            .env_clear()
-            .current_dir(&spec.work_dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn()?;
-        Stats::bump(&stats.starts);
-        let (stdin, stdout, stderr) =
-            match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
-                (Some(i), Some(o), Some(e)) => (i, o, e),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(io::Error::other("driver pipes are missing"));
+        let (child, stdin, stdout, stderr): Started = if let Some(socket) = &spec.spawner_socket {
+            // Through the root spawner: it runs the driver as `saw-driver`.
+            #[cfg(target_os = "linux")]
+            {
+                let mut c = crate::spawn_client::SpawnedChild::start(
+                    socket,
+                    sealed,
+                    name,
+                    &spec.args,
+                    limits.proc_limits,
+                )?;
+                match (c.stdin.take(), c.stdout.take(), c.stderr.take()) {
+                    (Some(i), Some(o), Some(e)) => {
+                        (Handle::Spawned(c), Box::new(i), Box::new(o), Box::new(e))
+                    }
+                    _ => {
+                        c.kill();
+                        return Err(io::Error::other("driver pipes are missing"));
+                    }
                 }
-            };
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = socket;
+                return Err(io::Error::other("the spawner needs Linux"));
+            }
+        } else {
+            #[cfg(not(feature = "direct-spawn"))]
+            {
+                return Err(io::Error::other(
+                    "no spawner socket, and direct spawning is not built in",
+                ));
+            }
+            #[cfg(feature = "direct-spawn")]
+            {
+                let mut cmd = Command::new(&spec.launcher);
+                cmd.arg("--exec")
+                    .arg(format!(
+                        "/proc/{}/fd/{}",
+                        std::process::id(),
+                        sealed.as_raw_fd()
+                    ))
+                    .arg("--name")
+                    .arg(name)
+                    .arg("--")
+                    .args(&spec.args)
+                    .env_clear()
+                    .current_dir(&spec.work_dir)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                let mut child = cmd.spawn()?;
+                match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
+                    (Some(i), Some(o), Some(e)) => {
+                        (Handle::Direct(child), Box::new(i), Box::new(o), Box::new(e))
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(io::Error::other("driver pipes are missing"));
+                    }
+                }
+            }
+        };
+        Stats::bump(&stats.starts);
         let inbox = Arc::new(Inbox {
             queue: Mutex::new(VecDeque::new()),
             ready: Condvar::new(),
@@ -438,7 +541,7 @@ impl DriverProcess {
 
     /// The process id.
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.child.pid()
     }
 
     /// The driver's stderr and log lines.
@@ -488,16 +591,21 @@ impl DriverProcess {
         self.inbox.pop(wait)
     }
 
+    /// Whether the process shows both sandbox stages (see the contract,
+    /// section 7, item 7).
+    pub fn stage2_active(&mut self) -> bool {
+        self.child.stage2_active()
+    }
+
     /// Whether the process has exited (and reaps it if so).
     pub fn exited(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
+        self.child.exited()
     }
 
     /// Kills the process and reaps it. Idempotent.
     pub fn kill(&mut self) {
         self.to_driver = None;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.kill();
     }
 }
 

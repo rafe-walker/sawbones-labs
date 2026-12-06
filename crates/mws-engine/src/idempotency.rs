@@ -176,12 +176,25 @@ impl IdempotencyIndex {
     /// session is not part of the scope.
     #[must_use]
     pub fn lookup(&self, who: &Principal, key: &str, digest: &str) -> KeyStatus {
+        self.status(who, key, Some(digest))
+    }
+
+    /// What the agent's key means when the request's digest is not known
+    /// (a commit whose plan is no longer live, or a query by key alone): the
+    /// same answer as [`IdempotencyIndex::lookup`] for a request that matches,
+    /// so it is never [`KeyStatus::Reused`].
+    #[must_use]
+    pub fn lookup_bound(&self, who: &Principal, key: &str) -> KeyStatus {
+        self.status(who, key, None)
+    }
+
+    fn status(&self, who: &Principal, key: &str, digest: Option<&str>) -> KeyStatus {
         let Some(b) = self.keys.get(&id(who, key)) else {
             return KeyStatus::Free;
         };
         match &b.state {
             State::Settled { released: true, .. } => KeyStatus::Free,
-            _ if b.digest != digest => KeyStatus::Reused { intent: b.intent },
+            _ if digest.is_some_and(|d| b.digest != d) => KeyStatus::Reused { intent: b.intent },
             State::Open => KeyStatus::InFlight { intent: b.intent },
             State::Settled {
                 outcome,
@@ -340,6 +353,7 @@ mod tests {
                 fences: vec![FenceExpect {
                     target: "t1".into(),
                     presented: None,
+                    tightens: false,
                 }],
             },
         })

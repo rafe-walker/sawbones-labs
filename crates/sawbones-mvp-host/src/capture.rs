@@ -62,8 +62,10 @@ use serde_json::{Map, Value};
 
 use sawbones_mcp::sterile::is_design_decimal;
 
+use crate::config::Kind;
+use crate::host::Host;
 use crate::store::decimal::{cmp_dec, parse as parse_dec};
-use crate::wait::Cmp;
+use crate::wait::{self, Cmp, Freshness};
 
 /// Most conditions in one capture, `stop_when` and `mark_when` together.
 pub const MAX_CONDITIONS: usize = 4;
@@ -82,13 +84,11 @@ pub const MAX_SOURCES: usize = 8;
 pub const MAX_JOBS: usize = 256;
 
 /// The codes a refusal of [`parse`] carries.
-pub const ERROR_CODES: [&str; 9] = [
+pub const ERROR_CODES: [&str; 7] = [
     "invalid_arguments",
     "not_in_vocabulary",
-    "unknown_source",
     "bad_decimal",
-    "rate_out_of_range",
-    "duration_out_of_range",
+    "no_such_instrument",
     "too_many_conditions",
     "within_too_short",
     "limit_out_of_range",
@@ -183,6 +183,10 @@ pub struct Spec {
 /// instrument inventory (a driver's manifest and the configuration), so this
 /// module names no reader and no driver.
 pub trait Catalog {
+    /// Whether `target` can capture in `mode` on this build. The meter's
+    /// on-board log is a later step (it needs the instrument's own log
+    /// commands), so a catalog may say no.
+    fn mode_available(&self, target: &str, mode: Mode) -> bool;
     /// Whether `source` is a bench-owned, numeric source of instrument
     /// `target`. A source on a listen-only port, or a text channel, is not.
     fn owns_numeric(&self, target: &str, source: &str) -> bool;
@@ -243,7 +247,7 @@ fn parse_cond(
     // job keeps, and a source outside the job could not be shown with it.
     if !spec_sources.contains(&source) {
         return Err(refuse(
-            "unknown_source",
+            "invalid_arguments",
             "a condition's source must be one of the sources the capture records",
         ));
     }
@@ -279,7 +283,7 @@ fn parse_cond(
     }
     let least = cat
         .min_within_ms(&source)
-        .ok_or_else(|| refuse("unknown_source", "no such source"))?;
+        .ok_or_else(|| refuse("invalid_arguments", "no such source"))?;
     if within_ms < least {
         return Err(refuse(
             "within_too_short",
@@ -327,6 +331,26 @@ fn conds_of(
     }
 }
 
+/// Reads the arguments of the `capture.start` operation: `target` is the
+/// operation's target (an instrument id), and the arguments carry no
+/// `target` of their own.
+///
+/// # Errors
+///
+/// A [`Refusal`], as [`parse`].
+pub fn parse_for(
+    target: &str,
+    args: &Map<String, Value>,
+    cat: &dyn Catalog,
+) -> Result<Spec, Refusal> {
+    if args.contains_key("target") {
+        return Err(invalid());
+    }
+    let mut all = args.clone();
+    all.insert("target".to_owned(), Value::String(target.to_owned()));
+    parse(&Value::Object(all), cat)
+}
+
 /// Reads the arguments of `capture.start` against the bench.
 ///
 /// # Errors
@@ -365,26 +389,35 @@ pub fn parse(arguments: &Value, cat: &dyn Catalog) -> Result<Spec, Refusal> {
         }
         if !cat.owns_numeric(&target, s) {
             return Err(refuse(
-                "unknown_source",
+                "invalid_arguments",
                 "a captured source must be a bench-owned numeric source of the target instrument",
             ));
         }
     }
+    if !cat.mode_available(&target, mode) {
+        return Err(refuse(
+            "not_in_this_phase",
+            "this mode is not built for this instrument yet; use host_poll",
+        ));
+    }
     let rate = match m.get("rate").and_then(Value::as_u64) {
         Some(r) => u32::try_from(r).map_err(|_| {
             refuse(
-                "rate_out_of_range",
+                "limit_out_of_range",
                 "rate is from 1 to the instrument's own limit",
             )
         })?,
         None => return Err(invalid()),
     };
-    let max_rate = cat
-        .max_rate(&target, mode)
-        .ok_or_else(|| refuse("unknown_source", "no such instrument"))?;
+    let max_rate = cat.max_rate(&target, mode).ok_or_else(|| {
+        refuse(
+            "no_such_instrument",
+            "target: an instrument id from inventory",
+        )
+    })?;
     if rate < 1 || rate > max_rate {
         return Err(refuse(
-            "rate_out_of_range",
+            "limit_out_of_range",
             "rate is from 1 to the instrument's own limit",
         ));
     }
@@ -392,7 +425,7 @@ pub fn parse(arguments: &Value, cat: &dyn Catalog) -> Result<Spec, Refusal> {
         Some(d) if (1..=MAX_DURATION_S).contains(&d) => d,
         Some(_) => {
             return Err(refuse(
-                "duration_out_of_range",
+                "limit_out_of_range",
                 "duration is from 1 to 28800 seconds",
             ))
         }
@@ -979,6 +1012,21 @@ impl JobStore {
             .collect()
     }
 
+    /// Pushes a sample to one running job.
+    pub fn observe_job(&mut self, id: u64, sample: &Sample) -> Vec<(u64, Vec<Event>)> {
+        match self.jobs.get_mut(&id).filter(|j| j.running()) {
+            Some(j) => {
+                let ev = j.observe(sample);
+                if ev.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![(id, ev)]
+                }
+            }
+            None => Vec::new(),
+        }
+    }
+
     /// Ends every running job on `instrument` (`changed_at_panel` or
     /// `instrument_lost`).
     pub fn end_on(&mut self, instrument: &str, how: Ended, at_ns: i64) {
@@ -998,6 +1046,239 @@ impl JobStore {
     }
 }
 
+// ---- the host as the catalog and the sample source ---------------------------
+
+/// The latency allowed between an instrument's reading and the daemon acting
+/// on it, added to a source's period for the least `within_ms`.
+pub const LATENCY_MS: u64 = 250;
+
+/// The bench's slots as a [`Catalog`]. It reads what the host observes, the
+/// same view `read` and `wait_for` use, so a driver-backed instrument (which
+/// reaches the host through the `Instrument` trait) needs nothing here.
+#[derive(Debug, Clone, Copy)]
+pub struct HostCatalog<'a>(pub &'a Host);
+
+impl HostCatalog<'_> {
+    fn poll_ms(&self, source: &str) -> Option<u64> {
+        let (instrument, _) = source.split_once('/')?;
+        let slot = self.0.slot(instrument)?;
+        (slot.config().kind != Kind::SerialTap).then(|| slot.config().poll_ms.max(1))
+    }
+}
+
+impl Catalog for HostCatalog<'_> {
+    fn mode_available(&self, _target: &str, mode: Mode) -> bool {
+        mode == Mode::HostPoll
+    }
+
+    fn owns_numeric(&self, target: &str, source: &str) -> bool {
+        let Some((instrument, _)) = source.split_once('/') else {
+            return false;
+        };
+        if instrument != target {
+            return false;
+        }
+        let Some(slot) = self.0.slot(instrument) else {
+            return false;
+        };
+        // A tap serves counters, not measurements of the bench.
+        if slot.config().kind == Kind::SerialTap {
+            return false;
+        }
+        match slot.channels().get(source) {
+            Some(ch) => ch
+                .latest()
+                .is_none_or(|r| is_design_decimal(r.value().text())),
+            // No reading yet: no channels to judge from, so a source cannot
+            // be told from a typo. Refuse until the instrument has reported.
+            None => false,
+        }
+    }
+
+    fn period_ms(&self, source: &str) -> Option<u64> {
+        self.poll_ms(source)
+    }
+
+    fn min_within_ms(&self, source: &str) -> Option<u64> {
+        self.poll_ms(source).map(|p| p + LATENCY_MS)
+    }
+
+    fn max_rate(&self, target: &str, mode: Mode) -> Option<u32> {
+        let slot = self.0.slot(target)?;
+        match mode {
+            Mode::HostPoll => {
+                let per_s = 1000 / slot.config().poll_ms.max(1);
+                Some(u32::try_from(per_s.max(1)).unwrap_or(u32::MAX))
+            }
+            Mode::OnboardLog => None,
+        }
+    }
+}
+
+/// Where each running job has read up to: the receive time of the last
+/// reading it was given, per job and source.
+#[derive(Debug, Default)]
+pub struct Cursors(BTreeMap<(u64, String), i64>);
+
+/// One look at the host for every running job: each fresh reading received
+/// since the job's cursor is pushed in order, and a source that is stale or
+/// absent pushes one missed sample. Ends jobs that ran their duration.
+/// Nothing here waits, ticks the host or opens anything. Returns each job's
+/// events.
+pub fn pump(host: &Host, jobs: &mut JobStore, cursors: &mut Cursors) -> Vec<(u64, Vec<Event>)> {
+    let now = host.now().as_unix_nanos();
+    let mut out: Vec<(u64, Vec<Event>)> = Vec::new();
+    let work: Vec<(u64, Vec<String>)> = jobs
+        .all()
+        .filter(|j| j.running())
+        .map(|j| (j.id, j.spec.sources.clone()))
+        .collect();
+    for (id, sources) in work {
+        for source in sources {
+            let key = (id, source.clone());
+            let since = cursors.0.get(&key).copied();
+            let Ok(mut seen) = wait::check(host, std::slice::from_ref(&source), &[since]) else {
+                continue;
+            };
+            let Some(sample) = seen.pop() else { continue };
+            let samples: Vec<Sample> = match sample.state {
+                Freshness::Fresh => sample
+                    .new
+                    .iter()
+                    .map(|(at, v)| Sample {
+                        source: source.clone(),
+                        at_ns: *at,
+                        value: Some(v.clone()),
+                    })
+                    .collect(),
+                Freshness::Stale | Freshness::Absent => vec![Sample {
+                    source: source.clone(),
+                    at_ns: now,
+                    value: None,
+                }],
+            };
+            for s in samples {
+                if s.value.is_some() {
+                    let c = cursors.0.entry(key.clone()).or_insert(s.at_ns);
+                    *c = (*c).max(s.at_ns);
+                }
+                for (jid, ev) in jobs.observe_job(id, &s) {
+                    match out.iter_mut().find(|(i, _)| *i == jid) {
+                        Some((_, v)) => v.extend(ev),
+                        None => out.push((jid, ev)),
+                    }
+                }
+            }
+        }
+    }
+    for id in jobs.tick(now) {
+        cursors.0.retain(|(j, _), _| *j != id);
+    }
+    cursors
+        .0
+        .retain(|(j, _), _| jobs.all().any(|x| x.id == *j && x.running()));
+    out
+}
+
+// ---- the lane's capture state ------------------------------------------------
+
+/// What a plan needs to know of a job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobInfo {
+    /// `job-N`.
+    pub id: String,
+    /// The principal that started it.
+    pub owner: String,
+    /// Whether it is still capturing.
+    pub running: bool,
+}
+
+fn info_of(j: &Job) -> JobInfo {
+    JobInfo {
+        id: j.handle(),
+        owner: j.owner.clone(),
+        running: j.running(),
+    }
+}
+
+/// The safe lane's captures: the job table and where each job has read up
+/// to. Lives in memory: a restart forgets captures (follow-up).
+#[derive(Debug, Default)]
+pub struct CaptureLane {
+    jobs: JobStore,
+    cursors: Cursors,
+}
+
+impl CaptureLane {
+    /// The job table.
+    #[must_use]
+    pub fn jobs(&self) -> &JobStore {
+        &self.jobs
+    }
+
+    /// The running capture on `instrument`.
+    #[must_use]
+    pub fn on(&self, instrument: &str) -> Option<JobInfo> {
+        self.jobs.running_on(instrument).map(info_of)
+    }
+
+    /// The job `job-N`.
+    #[must_use]
+    pub fn job(&self, handle: &str) -> Option<JobInfo> {
+        self.jobs.get(handle).map(info_of)
+    }
+
+    /// Whether another capture can start.
+    #[must_use]
+    pub fn has_room(&self) -> bool {
+        self.jobs.all().filter(|j| j.running()).count() < MAX_JOBS
+    }
+
+    /// Starts job number `id` (see [`JobStore::start`]).
+    ///
+    /// # Errors
+    ///
+    /// [`StartError`].
+    pub fn start(
+        &mut self,
+        id: u64,
+        owner: &str,
+        spec: Spec,
+        now_ns: i64,
+    ) -> Result<(), StartError> {
+        self.jobs.start(id, owner, spec, now_ns, 0)
+    }
+
+    /// Ends the caller's own running job (see [`JobStore::act`]).
+    ///
+    /// # Errors
+    ///
+    /// [`ActError`].
+    pub fn act(
+        &mut self,
+        handle: &str,
+        principal: &str,
+        how: Ended,
+        now_ns: i64,
+    ) -> Result<(), ActError> {
+        self.jobs.act(handle, principal, how, now_ns)
+    }
+
+    /// Takes back a capture this call started (the undo of `capture.start`):
+    /// it ends as cancelled and keeps what it recorded. A job already ended
+    /// is left as it is.
+    pub fn cancel(&mut self, handle: &str, now_ns: i64) {
+        if let Some(owner) = self.jobs.get(handle).map(|j| j.owner.clone()) {
+            let _ = self.jobs.act(handle, &owner, Ended::Cancelled, now_ns);
+        }
+    }
+
+    /// One look at the host for every running job (see [`pump`]).
+    pub fn pump(&mut self, host: &Host) -> Vec<(u64, Vec<Event>)> {
+        pump(host, &mut self.jobs, &mut self.cursors)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1005,6 +1286,9 @@ mod tests {
 
     struct Cat;
     impl Catalog for Cat {
+        fn mode_available(&self, _: &str, _: Mode) -> bool {
+            true
+        }
         fn owns_numeric(&self, target: &str, source: &str) -> bool {
             source.starts_with(&format!("{target}/")) && !source.ends_with("/text")
         }
@@ -1065,16 +1349,19 @@ mod tests {
     }
 
     #[test]
-    fn the_grammar_is_closed() {
+    fn regression_451_the_grammar_is_closed() {
         assert_eq!(code(with("mode", json!("stream"))), "not_in_vocabulary");
-        assert_eq!(code(with("rate", json!(11))), "rate_out_of_range");
-        assert_eq!(code(with("rate", json!(0))), "rate_out_of_range");
+        assert_eq!(code(with("rate", json!(11))), "limit_out_of_range");
+        assert_eq!(code(with("rate", json!(0))), "limit_out_of_range");
+        assert_eq!(code(with("duration", json!(28_801))), "limit_out_of_range");
         assert_eq!(
-            code(with("duration", json!(28_801))),
-            "duration_out_of_range"
+            code(with("source", json!("pwr1/text"))),
+            "invalid_arguments"
         );
-        assert_eq!(code(with("source", json!("pwr1/text"))), "unknown_source");
-        assert_eq!(code(with("source", json!("dmm1/volt"))), "unknown_source");
+        assert_eq!(
+            code(with("source", json!("dmm1/volt"))),
+            "invalid_arguments"
+        );
         assert_eq!(code(with("extra", json!(1))), "invalid_arguments");
         let mut bad = args();
         bad["stop_when"][0]["cmp"] = json!("between");
@@ -1094,11 +1381,11 @@ mod tests {
         // A condition may watch only a source the capture records.
         let mut bad = args();
         bad["mark_when"][0]["source"] = json!("pwr1/vbus");
-        assert_eq!(code(bad), "unknown_source");
+        assert_eq!(code(bad), "invalid_arguments");
     }
 
     #[test]
-    fn at_most_four_conditions_stops_and_marks_together() {
+    fn regression_451_at_most_four_conditions_stops_and_marks_together() {
         let c = json!({"source": "pwr1/ibus", "cmp": "gt", "value": "1", "within_ms": 500});
         let mut a = args();
         a["stop_when"] = json!([c, c, c]);
@@ -1142,7 +1429,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_fires_once_per_rising_edge_with_a_closed_name() {
+    fn regression_451_a_mark_fires_once_per_rising_edge_with_a_closed_name() {
         let mut j = job();
         let m = |j: &mut Job, t, v| j.observe(&s(t, Some(v)));
         let first = m(&mut j, 0, "0.050");
@@ -1167,7 +1454,7 @@ mod tests {
     }
 
     #[test]
-    fn text_that_is_not_a_decimal_is_a_missed_sample_not_a_number() {
+    fn regression_451_text_that_is_not_a_decimal_is_a_missed_sample_not_a_number() {
         let mut j = job();
         for (t, v) in [(0, "OL"), (100, "1-2"), (200, "Inf"), (300, "")] {
             assert!(j.observe(&s(t, Some(v))).is_empty());
@@ -1178,7 +1465,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sample_past_the_planned_end_is_not_mixed_in() {
+    fn regression_451_a_sample_past_the_planned_end_is_not_mixed_in() {
         let mut j = job();
         assert!(j.observe(&s(700_000, Some("9"))).is_empty());
         let State::Ended { how, .. } = j.state else {

@@ -714,6 +714,23 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
     // The version is the bench's own, the "bench" subject: what the wait
     // watched is the bench, and the ledger is only looked up here.
     let (token, version) = bench.bench_version();
+    // The label of a hand-held source's reading (design 9.8, #549): host-
+    // written, one per condition whose newest reading earned one.
+    let now = bench.host().now();
+    let labels: Vec<Option<String>> = spec
+        .conds
+        .iter()
+        .zip(&report.conds)
+        .map(|(cond, state)| {
+            let Condition::Numeric(n) = cond;
+            let value = state
+                .sample
+                .as_ref()
+                .and_then(|s| s.latest.as_ref())
+                .map(|l| l.value.as_str());
+            bench.safe_lane().jobs().label(&n.source, value, now)
+        })
+        .collect();
     let (latch, vocab) = bench.wait_parts();
     let claimed = report
         .conds
@@ -780,6 +797,9 @@ pub(crate) fn render(bench: &mut Bench, spec: &Spec, report: &Report) -> Envelop
             }
         }
         put(&mut env, line);
+        if let Some(label) = &labels[i] {
+            env.host(format!("condition {i}: {label}"));
+        }
         typed.push(Sterile::object(vec![
             ("index", Sterile::uint(i as u64)),
             (

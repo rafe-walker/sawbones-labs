@@ -71,8 +71,8 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 
    Next, in order:
    1. `invoke_safe` (#449, PR #518), the first tool that changes anything on the bench (notes and holds only).
-   2. `operator.request` (#450): built (probe placement, moved-into-band rule, `[[node]]` in the signed configuration, the job store and the label for hand-held sources). Follow-ups: the label on `read` and `wait_for` lines, `rd-N` for the completing reading, the lead-jack line, and `job-N` in `explain`.
-   3. Capture stop and mark conditions (#451); then time marks on charts (#469) and `job-N` handles (#406).
+   2. `operator.request` (#450): built (probe placement, moved-into-band rule, `[[node]]` in the signed configuration, the job store and the label for hand-held sources). The hand-held label shows in the text of `read` and `wait_for` (#549), `orient` lists the nodes in its text and `explain` has rows for the new codes (#551). Still open: the label in the structured halves, nodes in `orient`'s structured half, `job-N` in `explain` (#551), `rd-N` for the completing reading and the lead-jack line (#550).
+   3. Capture stop and mark conditions (#451): the grammar, evaluator and job table are on main (#541, #554); `capture.start`, `capture.stop` and `job.cancel` through `plan` and `invoke_safe` are in the stage 2b PR; then time marks on charts (#469), `job-N` in `render` (#406) and a daemon-minted `rd-N` when a job ends (#550 waits on it).
    4. The approval helper proven on the owner's Mac (#452).
    5. Phase B hardening that must land before phase C makes a signed mark sendable: journal rollback edges (#473, #474, #475) and phase C entry kinds (#507).
 

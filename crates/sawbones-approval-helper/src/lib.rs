@@ -22,16 +22,23 @@
 //! What it does not do, and what the proof on the owner's Mac must show: the
 //! [`Signer`] that holds the keys, sets the prompt's reason line and is the
 //! only thing that can use them; that the agent's client cannot use the keys
-//! and cannot replace the helper. Verifying on the brain is a separate
-//! change. Until that proof, the worst case in design section 9.7 stands.
+//! and cannot replace the helper. The brain's side is [`Verifier`]: it
+//! rebuilds the statement from the daemon's own request, so the daemon,
+//! `sawbones-serial-send` and the configuration check must be switched to it
+//! together (the namespaces `sawbones-serial-send` and `sawbones-config` are
+//! shared with today's verifiers). Until that proof, the worst case in design section 9.7 stands.
 
 mod counter;
 mod helper;
 mod kind;
 mod request;
 mod statement;
+mod verify;
 
-pub use counter::{Counter, CounterError, CounterStore, FileCounters, MemoryCounters};
+pub use counter::{
+    Counter, CounterError, CounterStore, FileCounters, Ledger, LedgerError, MemoryCounters,
+    MemoryLedger,
+};
 pub use helper::{
     Approval, Helper, Monotonic, Refusal, RequestSource, SignError, Signer, SourceError,
     SystemMonotonic,
@@ -41,3 +48,7 @@ pub use request::{
     BadRequest, MarkLine, PowerLine, RawRequest, Request, MAX_ID_BYTES, MAX_LIFE_MS,
 };
 pub use statement::{reason_line, statement, DOMAIN};
+pub use verify::{
+    check_allowed_signers, CheckError, Pending, SignatureCheck, SshKeygenCheck, Verified, Verifier,
+    VerifyRefusal, SECURITY_KEY_TYPES,
+};
