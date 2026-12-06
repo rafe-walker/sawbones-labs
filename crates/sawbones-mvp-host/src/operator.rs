@@ -1079,7 +1079,7 @@ mod tests {
         assert_eq!(a.node, "rail_5v");
         assert_eq!(a.at_ns, 100 * 1_000_000_000);
         // The text and the typed half lapse together.
-        let out = UtcNanos::from_unix_nanos(100 + (LABEL_LAPSE_S + 1) * 1_000_000_000);
+        let out = UtcNanos::from_unix_nanos((100 + LABEL_LAPSE_S + 1) * 1_000_000_000);
         assert_eq!(s.asked("meter/volts_dc", Some("5.02"), out), None);
         assert_eq!(s.label("meter/volts_dc", Some("5.02"), out), None);
         assert_eq!(s.asked("meter/volts_dc", Some("3.30"), at), None);
