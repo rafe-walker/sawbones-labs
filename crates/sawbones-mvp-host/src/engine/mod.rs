@@ -704,9 +704,21 @@ impl<J: Journal> SawEngine<J> {
         }
         match (direct, args.plan_id) {
             (Some(op), _) => {
+                self.load(world, name, std::slice::from_ref(&op));
+                // A `timemark.add` whose `if_version` is not the handle's
+                // version is refused by the engine's check, before any intent,
+                // as it always was: only one that would apply is `not_in_this_phase`.
+                let stale = op.if_version.as_deref().is_some_and(|sent| {
+                    SawPrincipal::new(&who.agent)
+                        .ok()
+                        .and_then(|w| self.facts.handle_version(&w, &op.target))
+                        .as_deref()
+                        != Some(sent)
+                });
                 // The key first: a bound key answers before the kind is looked at.
                 if self.engine.session_query(&who, &key).is_none()
                     && op.op == OpKind::TimemarkAdd.name()
+                    && !stale
                 {
                     return self.refusal(
                         &who,
@@ -717,7 +729,6 @@ impl<J: Journal> SawEngine<J> {
                         "timemark.add has no effect built yet",
                     );
                 }
-                self.load(world, name, std::slice::from_ref(&op));
                 self.invoke_direct(&who, now_ms, &op, &key)
             }
             (None, Some(id)) => {
@@ -860,7 +871,11 @@ impl<J: Journal> SawEngine<J> {
         let settled = mws["code"].as_str() != Some("in_progress");
         let outcome = settled.then(|| KeyOutcome {
             word: mws["outcome"].as_str().unwrap_or("").to_owned(),
-            code: mws["code"].as_str().map(str::to_owned),
+            // A restart's receipt carries its code only in the engine section.
+            code: mws["code"]
+                .as_str()
+                .or_else(|| receipt["engine"]["refusal"]["code"].as_str())
+                .map(str::to_owned),
             handle: intent
                 .as_deref()
                 .and_then(seq_of)
@@ -896,10 +911,7 @@ impl<J: Journal> SawEngine<J> {
         let mut mine: BTreeSet<u64> = BTreeSet::new();
         let mut out = Vec::new();
         let mut from = 1;
-        loop {
-            let Ok(page) = self.engine.journal().records(from, 1024) else {
-                break;
-            };
+        while let Ok(page) = self.engine.journal().records(from, 1024) {
             let Some(end) = page.last().map(record_seq) else {
                 break;
             };

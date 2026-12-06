@@ -583,14 +583,24 @@ fn oracle_receipt_key_shape() {
         direct_note("oracle-key-0040", "another request"),
         false,
     );
-    let keys = |v: &Value| -> Value {
-        let mut k: Vec<&String> = v.as_object().unwrap().keys().collect();
+    // The engine's `mws` also holds these (S.A.W. kept them in `saw`): a
+    // listed difference in `oracle_engine.rs`. With them taken away the key
+    // sets are the old path's.
+    const ENGINE_ONLY: [&str; 4] = ["guarantee", "journal", "principal", "values"];
+    let keys_without = |v: &Value, drop: &[&str]| -> Value {
+        let mut k: Vec<&String> = v
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| !drop.contains(&k.as_str()))
+            .collect();
         k.sort();
         json!(k)
     };
+    let keys = |v: &Value| keys_without(v, &[]);
     let shape = |rc: &Value| {
         json!({
-            "mws": keys(&rc["mws"]),
+            "mws": keys_without(&rc["mws"], &ENGINE_ONLY),
             "mws.object": keys(&rc["mws"]["object"]),
             "saw": keys(&rc["saw"]),
             "shape": rc["mws"]["shape"],
@@ -607,5 +617,10 @@ fn oracle_receipt_key_shape() {
             "refused": shape(&refused),
         }),
     );
+    // What the engine adds to `mws` is there, and a refusal has no journal.
+    for k in ENGINE_ONLY {
+        assert!(applied["mws"].get(k).is_some(), "{k}");
+    }
+    assert!(refused["mws"].get("journal").is_none());
     let _ = fs::remove_dir_all(&dir);
 }

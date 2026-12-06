@@ -1018,7 +1018,9 @@ fn regression_519_a_marker_failure_that_cannot_be_settled_says_the_key_is_not_fr
     // The key is in flight, not free: a retry gets in_progress and no effect.
     let q = e.query_key(&a, KEY);
     assert!(q.bound && !q.settled, "{q:?}");
-    let retry = e.invoke_direct(&a, 2, &note("x"), KEY);
+    // The same request again (a different one under the key is
+    // `idempotency_key_reused`).
+    let retry = e.commit_plan(&a, 2, &p.id(), KEY);
     assert_eq!(code(&retry), "in_progress");
     assert_eq!(e.world(), (0, MAX_NOTES));
 }
@@ -1619,13 +1621,11 @@ fn regression_448_outcome_unknown_does_not_reveal_foreign_ids() {
     // A target the caller can see still answers outcome_unknown.
     f.base.set_unknown("dmm1");
     assert_eq!(code_of(&mut e, &[hold("dmm1")]), "held");
-    assert_eq!(
-        mws(&e.invoke_direct(&them, 2, &release(&hd), KEY2))["outcome"],
-        "applied"
-    );
-    f.base.set_unknown(&hd);
-    assert_eq!(code_of(&mut e, &[hold("dmm1")]), "outcome_unknown");
-    let _ = me;
+    // The caller's own hold, with an unsettled change on it, is visible to
+    // the caller: it answers outcome_unknown.
+    let mine = item_id(&e.invoke_direct(&me, 2, &hold("dmm2"), KEY2));
+    f.base.set_unknown(&mine);
+    assert_eq!(code_of(&mut e, &[release(&mine)]), "outcome_unknown");
 }
 
 /// #501: a refusal keeps every step's verdict, the refused and the ones that
