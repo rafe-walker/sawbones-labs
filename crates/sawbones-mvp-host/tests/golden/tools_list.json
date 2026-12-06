@@ -4342,19 +4342,7 @@
                     ]
                   },
                   "kind": {
-                    "enum": [
-                      "xdm1241",
-                      "km003c",
-                      "sht45",
-                      "ds18b20",
-                      "dht22",
-                      "accel",
-                      "ld2410",
-                      "brain",
-                      "pinecil",
-                      "serial_tap",
-                      "netcheck"
-                    ],
+                    "pattern": "^[a-z0-9_.]{1,32}$",
                     "type": "string"
                   },
                   "poll_ms": {
