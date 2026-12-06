@@ -82,6 +82,24 @@ pub trait HoldStore {
     /// The live hold on `target`, if any.
     fn on(&self, target: &str, now_ms: u64) -> Option<Hold>;
 
+    /// Puts back a hold this store released a moment ago, under its own id,
+    /// fence and expiry: the undo of a release, for a host that rolls a batch
+    /// back. Fences never go back: the store's generation counters are not
+    /// touched, so the next acquire still gets a higher fence. Limits are not
+    /// checked, as the hold was there before. The default refuses with
+    /// [`HoldRefusal::Unavailable`], for a store that cannot do it.
+    ///
+    /// # Errors
+    ///
+    /// [`HoldRefusal::Locked`] if `hold.target` is held now (by anyone), and
+    /// [`HoldRefusal::Unavailable`] if the store cannot put a hold back.
+    fn restore(&mut self, hold: &Hold, now_ms: u64) -> Result<(), HoldRefusal> {
+        let _ = (hold, now_ms);
+        Err(HoldRefusal::Unavailable(
+            "this hold store cannot put a hold back".into(),
+        ))
+    }
+
     /// Every live engine hold, in any order. The default refuses with
     /// [`HoldRefusal::Unavailable`], for a store that cannot enumerate; a
     /// store that shares storage with locks of its own lists engine holds
@@ -133,6 +151,7 @@ pub trait HoldStore {
 pub struct MemoryHolds {
     max_ttl_ms: u64,
     max_per_principal: usize,
+    max_total: Option<usize>,
     next_id: u64,
     generations: BTreeMap<String, u64>,
     holds: BTreeMap<String, Hold>,
@@ -145,6 +164,7 @@ impl MemoryHolds {
         Self {
             max_ttl_ms,
             max_per_principal,
+            max_total: None,
             next_id: 0,
             generations: BTreeMap::new(),
             holds: BTreeMap::new(),
@@ -155,6 +175,16 @@ impl MemoryHolds {
     #[must_use]
     pub fn from_config(config: &crate::config::EngineConfig) -> Self {
         Self::new(config.hold_max_ttl_ms, config.max_holds_per_principal)
+    }
+
+    /// Also caps the live holds across every principal (default: no cap).
+    /// A host that wants "no time to live" sets `hold_max_ttl_ms` to
+    /// `u64::MAX` and acquires with `ttl_ms` of `u64::MAX`: the expiry
+    /// saturates, so the hold lasts until it is released.
+    #[must_use]
+    pub fn with_max_total(mut self, max_total: usize) -> Self {
+        self.max_total = Some(max_total);
+        self
     }
 
     fn live(&self, now_ms: u64) -> impl Iterator<Item = &Hold> {
@@ -191,6 +221,12 @@ impl HoldStore for MemoryHolds {
         if mine >= self.max_per_principal {
             return Err(HoldRefusal::TooMany);
         }
+        if self
+            .max_total
+            .is_some_and(|max| self.live(now_ms).count() >= max)
+        {
+            return Err(HoldRefusal::TooMany);
+        }
         let gen = self.generations.entry(target.to_owned()).or_insert(0);
         *gen += 1;
         self.next_id += 1;
@@ -224,6 +260,16 @@ impl HoldStore for MemoryHolds {
 
     fn list(&self, now_ms: u64) -> Result<Vec<Hold>, HoldRefusal> {
         Ok(self.live(now_ms).cloned().collect())
+    }
+
+    fn restore(&mut self, hold: &Hold, now_ms: u64) -> Result<(), HoldRefusal> {
+        if let Some(h) = self.on(&hold.target, now_ms) {
+            return Err(HoldRefusal::Locked {
+                held_by: Some(h.holder.agent),
+            });
+        }
+        self.holds.insert(hold.target.clone(), hold.clone());
+        Ok(())
     }
 }
 
@@ -279,5 +325,79 @@ mod tests {
         assert_eq!(s.acquire(&a, "T-1", 900_001, 0), Err(HoldRefusal::BadTtl));
         s.acquire(&a, "T-1", 1_000, 0).unwrap();
         assert_eq!(s.acquire(&a, "T-2", 1_000, 0), Err(HoldRefusal::TooMany));
+    }
+
+    #[test]
+    fn a_total_cap_counts_every_principal_and_no_ttl_never_lapses() {
+        let mut s = MemoryHolds::new(u64::MAX, 10).with_max_total(2);
+        let (a, b) = (p("a", "1"), p("b", "1"));
+        let h1 = s.acquire(&a, "T-1", u64::MAX, 0).unwrap();
+        s.acquire(&b, "T-2", u64::MAX, 0).unwrap();
+        assert_eq!(s.acquire(&a, "T-3", u64::MAX, 0), Err(HoldRefusal::TooMany));
+        // Renewing one's own hold is not a new hold.
+        assert_eq!(s.acquire(&a, "T-1", u64::MAX, 5).unwrap().id, h1.id);
+        // Nothing lapses, however late it is.
+        assert!(s.on("T-1", u64::MAX - 1).is_some());
+        assert_eq!(s.list(u64::MAX - 1).unwrap().len(), 2);
+        // A release makes room.
+        s.release(&a, &h1.id, 6).unwrap();
+        assert!(s.acquire(&a, "T-3", u64::MAX, 7).is_ok());
+    }
+
+    #[test]
+    fn restore_puts_a_released_hold_back_with_its_id_and_fence() {
+        let mut s = MemoryHolds::new(900_000, 4);
+        let (a, b) = (p("a", "1"), p("b", "1"));
+        let h = s.acquire(&a, "T-1", 1_000, 0).unwrap();
+        s.release(&a, &h.id, 1).unwrap();
+        assert!(s.on("T-1", 2).is_none());
+        s.restore(&h, 2).unwrap();
+        assert_eq!(s.on("T-1", 3), Some(h.clone()));
+        assert!(s.check(&a, "T-1", Some(h.fence), 3).is_ok());
+        // Not over a live hold.
+        assert_eq!(
+            s.restore(&h, 4),
+            Err(HoldRefusal::Locked {
+                held_by: Some("a".into())
+            })
+        );
+        // The counters did not go back: the next hold on it has a higher fence.
+        s.release(&a, &h.id, 5).unwrap();
+        let next = s.acquire(&b, "T-1", 1_000, 6).unwrap();
+        assert!(next.fence > h.fence);
+        assert_ne!(next.id, h.id);
+    }
+
+    #[test]
+    fn a_store_that_cannot_restore_says_so() {
+        struct Bare;
+        impl HoldStore for Bare {
+            fn acquire(
+                &mut self,
+                _: &Principal,
+                _: &str,
+                _: u64,
+                _: u64,
+            ) -> Result<Hold, HoldRefusal> {
+                Err(HoldRefusal::BadTtl)
+            }
+            fn release(&mut self, _: &Principal, _: &str, _: u64) -> Result<(), HoldRefusal> {
+                Err(HoldRefusal::NoSuchHold)
+            }
+            fn on(&self, _: &str, _: u64) -> Option<Hold> {
+                None
+            }
+        }
+        let h = Hold {
+            id: "hd-1".into(),
+            target: "T-1".into(),
+            holder: p("a", "1"),
+            fence: Fence(1),
+            expires_ms: 9,
+        };
+        assert!(matches!(
+            Bare.restore(&h, 0),
+            Err(HoldRefusal::Unavailable(_))
+        ));
     }
 }
