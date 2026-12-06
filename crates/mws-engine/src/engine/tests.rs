@@ -1252,7 +1252,7 @@ fn plan_and_commit_takes_no_slot_and_ignores_both_caps() {
     // The id it used is not reusable as a plan.
     let gone = e.commit(
         &c(&p, 3),
-        &mws(&r)["object"]["id"].as_str().unwrap().to_owned(),
+        mws(&r)["object"]["id"].as_str().unwrap(),
         "key-direct-002",
     );
     assert_eq!(refusal_code(&gone), "no_such_plan");
