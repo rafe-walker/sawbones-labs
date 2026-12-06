@@ -1803,9 +1803,9 @@ impl Host {
             // The joint watch reads the iron's declared channels from what the
             // poll returned, whichever program made them.
             if let Some(channels) = slot.joint_channels() {
-                if !self.watches.contains_key(&i) {
+                if let std::collections::btree_map::Entry::Vacant(e) = self.watches.entry(i) {
                     if let Ok(w) = JointWatch::new(JointThresholds::default()) {
-                        self.watches.insert(i, w);
+                        e.insert(w);
                     }
                 }
                 joint = Some(crate::joints::sample_on(
