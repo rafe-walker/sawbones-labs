@@ -20,8 +20,9 @@
 //!    another language is admitted.
 //! 4. A broad seccomp deny-list (`no_new_privs` first): sockets, `ptrace`,
 //!    `process_vm_*`, `io_uring_*`, `userfaultfd`, `perf_event_open`, `bpf`,
-//!    `keyctl` and keys, mounts, module loading, `kexec`, `personality`,
-//!    `unshare`, `setns`, and `clone` with a namespace flag answer `EPERM`;
+//!    `keyctl` and keys, mounts (the old calls and the new `open_tree`,
+//!    `move_mount`, `fsopen`, `fsmount`, `fsconfig`, `fspick`), `chroot`,
+//!    module loading, `kexec`, `personality`, `unshare`, `setns`, and `clone` with a namespace flag answer `EPERM`;
 //!    `clone3` answers `ENOSYS` (its flags sit in memory the filter cannot
 //!    read, so libc falls back to `clone`, which it can).
 //!
@@ -29,9 +30,11 @@
 //! empty-environment and empty-directory part is the caller's (`Command`),
 //! the cgroup limits.
 
-/// Number of seccomp filters stage 1 installs. The daemon expects more than
-/// this after `hello`, which means stage 2 is on.
+/// Number of seccomp filters stage 1 installs.
 pub const STAGE1_FILTERS: u32 = 2;
+
+/// Number of seccomp filters the driver SDK installs in stage 2.
+pub const STAGE2_FILTERS: u32 = 1;
 
 /// Why the sandbox could not be set up. Carries only our own text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +94,14 @@ mod linux {
         ("personality", libc::SYS_personality),
         ("unshare", libc::SYS_unshare),
         ("setns", libc::SYS_setns),
+        ("chroot", libc::SYS_chroot),
+        ("kexec_file_load", libc::SYS_kexec_file_load),
+        ("open_tree", libc::SYS_open_tree),
+        ("move_mount", libc::SYS_move_mount),
+        ("fsopen", libc::SYS_fsopen),
+        ("fsmount", libc::SYS_fsmount),
+        ("fsconfig", libc::SYS_fsconfig),
+        ("fspick", libc::SYS_fspick),
     ];
 
     /// Namespace flags to `clone`.
@@ -244,13 +255,54 @@ pub fn parse_seccomp_status(status: &str) -> Option<SeccompStatus> {
     })
 }
 
-/// Whether the process shows the second filter: seccomp mode 2 and more
-/// filters than stage 1 installs. Unreadable or missing lines count as no.
-pub fn stage2_active(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/status"))
+/// The seccomp lines of `/proc/<pid>/status`, if readable.
+pub fn seccomp_status_of(proc_dir: &str) -> Option<SeccompStatus> {
+    std::fs::read_to_string(format!("/proc/{proc_dir}/status"))
         .ok()
         .and_then(|s| parse_seccomp_status(&s))
-        .is_some_and(|s| s.mode == 2 && s.filters > STAGE1_FILTERS)
+}
+
+/// How many seccomp filters the calling thread has: what a child it starts
+/// inherits before stage 1. A service's own sandbox (systemd's
+/// `SystemCallFilter=`) is in this count, so a fixed number of expected
+/// filters would be meaningless. `None` if the kernel does not say.
+pub fn own_filter_count() -> Option<u32> {
+    seccomp_status_of("thread-self").map(|s| s.filters)
+}
+
+/// Whether a child shows both of our filters on top of what it inherited:
+/// seccomp mode 2 and at least `baseline` plus [`STAGE1_FILTERS`] plus
+/// [`STAGE2_FILTERS`] filters. Pure, for tests.
+pub fn stage2_shown(child: SeccompStatus, baseline: u32) -> bool {
+    child.mode == 2 && child.filters >= baseline.saturating_add(STAGE1_FILTERS + STAGE2_FILTERS)
+}
+
+/// Waits up to `wait` for `pid` to show stage 2 (the driver installs it just
+/// after its `hello` reply). Unreadable status, or no `baseline`, counts as
+/// no.
+pub fn wait_stage2(pid: u32, baseline: Option<u32>, wait: std::time::Duration) -> bool {
+    let Some(baseline) = baseline else {
+        return false;
+    };
+    let end = std::time::Instant::now() + wait;
+    loop {
+        if seccomp_status_of(&pid.to_string()).is_some_and(|s| stage2_shown(s, baseline)) {
+            return true;
+        }
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Direct (same-user) mode only: whether the child `pid`, started by the
+/// calling thread, shows stage 2, relative to this thread's own filters.
+/// With the spawner the answer comes from the spawner instead (the daemon
+/// cannot read another user's `/proc/<pid>/status` under
+/// `ProtectProc=invisible`).
+pub fn stage2_active(pid: u32) -> bool {
+    wait_stage2(pid, own_filter_count(), std::time::Duration::from_secs(1))
 }
 
 #[cfg(test)]
@@ -269,6 +321,20 @@ mod tests {
         );
         assert_eq!(parse_seccomp_status("Seccomp:\t2\n"), None);
         assert_eq!(parse_seccomp_status(""), None);
+    }
+
+    #[test]
+    fn stage2_is_judged_against_the_inherited_filters() {
+        let st = |mode, filters| SeccompStatus { mode, filters };
+        // No inherited filters: stage 1 (2) and stage 2 (1) make 3.
+        assert!(!stage2_shown(st(2, 2), 0));
+        assert!(stage2_shown(st(2, 3), 0));
+        // A service with 4 filters of its own: 7 are needed, not "more than 2".
+        assert!(!stage2_shown(st(2, 6), 4));
+        assert!(stage2_shown(st(2, 7), 4));
+        assert!(!stage2_shown(st(1, 9), 0), "strict mode is not a filter");
+        assert!(!stage2_shown(st(0, 0), 0));
+        assert!(!wait_stage2(1, None, std::time::Duration::ZERO));
     }
 
     #[cfg(all(

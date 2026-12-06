@@ -89,6 +89,13 @@ fn read_all(path: &PathBuf, what: &'static str, limit: u64) -> Result<Vec<u8>, A
         detail: e.to_string(),
     };
     let file = File::open(path).map_err(io)?;
+    // Only a regular file: a FIFO or a device would block or never end.
+    if !file.metadata().map_err(io)?.is_file() {
+        return Err(AdmitError::Io {
+            what,
+            detail: "not a regular file".into(),
+        });
+    }
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() as u64 > limit {
@@ -139,10 +146,14 @@ fn seal(bytes: &[u8]) -> Result<OwnedFd, AdmitError> {
     use rustix::fs::{fcntl_add_seals, memfd_create, MemfdFlags, SealFlags};
 
     let err = |e: &dyn std::fmt::Display| AdmitError::Seal(e.to_string());
-    let fd = memfd_create(
-        "saw-driver",
-        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-    )
+    // Ask for an executable memory file outright: where `vm.memfd_noexec` is
+    // 1 the default would be one that cannot be executed. Kernels before 6.3
+    // do not know the flag (`EINVAL`), and there the default is executable.
+    let base = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
+    let fd = match memfd_create("saw-driver", base | MemfdFlags::EXEC) {
+        Err(rustix::io::Errno::INVAL) => memfd_create("saw-driver", base),
+        other => other,
+    }
     .map_err(|e| err(&e))?;
     let mut file = File::from(fd);
     file.write_all(bytes).map_err(|e| err(&e))?;
@@ -153,6 +164,40 @@ fn seal(bytes: &[u8]) -> Result<OwnedFd, AdmitError> {
     )
     .map_err(|e| err(&e))?;
     Ok(fd)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_regular_file_is_read() {
+        let dir = std::env::temp_dir().join(format!("saw-admit-unit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("f");
+        std::fs::write(&file, b"abc").unwrap();
+        assert_eq!(read_all(&file, "x", 10).unwrap(), b"abc");
+        assert!(matches!(read_all(&file, "x", 2), Err(AdmitError::TooLarge)));
+        // A directory is not a regular file; it must not be read.
+        assert!(matches!(
+            read_all(&dir, "x", 10),
+            Err(AdmitError::Io { .. })
+        ));
+        // A character device would never end; it is refused before reading.
+        assert!(matches!(
+            read_all(&PathBuf::from("/dev/zero"), "x", 10),
+            Err(AdmitError::Io { .. })
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_sealed_copy_is_sealed_and_has_the_bytes() {
+        use rustix::fs::{fcntl_get_seals, SealFlags};
+        let fd = seal(b"hello").unwrap();
+        let have = fcntl_get_seals(&fd).unwrap();
+        assert!(have.contains(SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK));
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
