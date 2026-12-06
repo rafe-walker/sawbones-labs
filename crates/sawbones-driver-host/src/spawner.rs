@@ -262,7 +262,7 @@ const REAP_INTERVAL: Duration = Duration::from_millis(250);
 /// where that file is not there. Killing only the driver would leave what it
 /// forked running.
 fn kill_group(dir: &Path) {
-    if std::fs::write(dir.join("cgroup.kill"), "1").is_ok() {
+    if write_existing(&dir.join("cgroup.kill"), "1").is_ok() {
         return;
     }
     if let Ok(list) = std::fs::read_to_string(dir.join("cgroup.procs")) {
