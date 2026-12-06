@@ -92,6 +92,8 @@ pub fn wait_for_cgroup(leaf: &str) -> bool {
 /// its exit code without reading text (#634).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropError {
+    /// Clearing the ambient or inheritable capability set failed (#652).
+    ClearCaps(String),
     /// `setgroups` failed.
     Setgroups(String),
     /// `setgid` failed.
@@ -104,10 +106,11 @@ pub enum DropError {
 }
 
 impl DropError {
-    /// The launcher's exit code: 76 setgroups, 77 setgid, 78 setuid, 73 the
-    /// check after.
+    /// The launcher's exit code: 79 clearing capabilities, 76 setgroups, 77
+    /// setgid, 78 setuid, 73 the check after.
     pub fn exit_code(&self) -> u8 {
         match self {
+            Self::ClearCaps(_) => 79,
             Self::Setgroups(_) => 76,
             Self::Setgid(_) => 77,
             Self::Setuid(_) => 78,
@@ -119,6 +122,7 @@ impl DropError {
 impl std::fmt::Display for DropError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ClearCaps(e) => write!(f, "clearing capabilities: {e}"),
             Self::Setgroups(e) => write!(f, "setgroups: {e}"),
             Self::Setgid(e) => write!(f, "setgid: {e}"),
             Self::Setuid(e) => write!(f, "setuid: {e}"),
@@ -128,6 +132,20 @@ impl std::fmt::Display for DropError {
 }
 
 impl std::error::Error for DropError {}
+
+/// Empties the ambient and inheritable capability sets of this thread,
+/// keeping permitted and effective (the drop still needs `CAP_SETUID` and
+/// `CAP_SETGID`; `setresuid` clears them).
+#[cfg(target_os = "linux")]
+fn clear_inherited_caps() -> rustix::io::Result<()> {
+    use rustix::thread::{
+        capabilities, clear_ambient_capability_set, set_capabilities, CapabilitySet,
+    };
+    clear_ambient_capability_set()?;
+    let mut sets = capabilities(None)?;
+    sets.inheritable = CapabilitySet::empty();
+    set_capabilities(None, sets)
+}
 
 /// Drops to `uid` and `gid` with no supplementary groups, then reads
 /// `/proc/self/status` to confirm. The launcher is single threaded, so the
@@ -143,6 +161,11 @@ pub fn drop_to(uid: u32, gid: u32) -> Result<(), DropError> {
         rustix::process::Uid::from_raw(uid),
         rustix::process::Gid::from_raw(gid),
     );
+    // The spawner runs with ambient capabilities (systemd puts them in the
+    // inheritable set too). setresuid to a non-root user clears permitted,
+    // effective and ambient, but the kernel keeps the inheritable set, so
+    // clear ambient and inheritable here, while still root (#652).
+    clear_inherited_caps().map_err(|e| DropError::ClearCaps(e.to_string()))?;
     // Groups first, then the group, then the user: after the user changes,
     // the process may no longer change the others.
     set_thread_groups(&[]).map_err(|e| DropError::Setgroups(e.to_string()))?;
@@ -198,6 +221,25 @@ mod tests {
         assert!(parse_creds(&STATUS.replace("Groups:\t", "Groups:\tx")).is_none());
     }
 
+    /// #652: lowering the ambient and inheritable sets needs no privilege,
+    /// so this runs as the runner user. After it both sets read as zero in
+    /// the process status, the same text the check after the drop reads.
+    /// (The real case, a spawner with ambient capabilities under systemd, is
+    /// the install-to-working job.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn regression_652_inherited_capabilities_are_cleared_before_the_drop() {
+        std::thread::spawn(|| {
+            clear_inherited_caps().expect("clearing needs no privilege");
+            let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+            let c = parse_creds(&status).unwrap();
+            assert!(c.cap_inh.bytes().all(|b| b == b'0'), "{}", c.cap_inh);
+            assert!(c.cap_amb.bytes().all(|b| b == b'0'), "{}", c.cap_amb);
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn drop_errors_map_to_their_exit_codes_and_say_the_step() {
         let e = |v: DropError| (v.exit_code(), v.to_string());
@@ -214,6 +256,10 @@ mod tests {
             (78, "setuid: EPERM".into())
         );
         assert_eq!(e(DropError::NotDriverUser("no".into())), (73, "no".into()));
+        assert_eq!(
+            e(DropError::ClearCaps("EPERM".into())),
+            (79, "clearing capabilities: EPERM".into())
+        );
     }
 
     #[test]
