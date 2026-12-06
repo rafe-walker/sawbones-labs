@@ -130,7 +130,10 @@ IPAddressDeny=any
 # System calls. @privileged stays allowed: setuid, setgroups and chown are in
 # it, and the launcher the spawner starts needs them.
 SystemCallArchitectures=native
-SystemCallFilter=@system-service @privileged
+# seccomp: every driver installs its own two filters (stage 1 in the
+# launcher, stage 2 in the driver), and children inherit this filter, so the
+# call must be allowed here. It is in neither set above (@sandbox).
+SystemCallFilter=@system-service @privileged seccomp
 SystemCallFilter=~@resources @mount @swap @reboot @raw-io @module @debug
 SystemCallErrorNumber=EPERM
 
