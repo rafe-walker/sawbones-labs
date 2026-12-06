@@ -209,7 +209,7 @@ if ! command -v systemd-analyze >/dev/null 2>&1; then
     row SPAWN_SYSCALLS "$SC_ROW" "not present" "no systemd-analyze"
 elif [ -z "$filters" ]; then
     row SPAWN_SYSCALLS "$SC_ROW" "not present" "no SystemCallFilter= read from the installed unit (run with sudo; is the unit installed?)"
-elif ! { SEEN_SETS=' '; expand @known; } | grep -qx 'seccomp'; then
+elif ! { SEEN_SETS=' '; expand @known; } | grep -x 'seccomp' >/dev/null; then
     row SPAWN_SYSCALLS "$SC_ROW" fail "systemd $sdver: syscall-filter @known does not list seccomp, so its sets cannot be trusted"
 else
     allow_tokens=$(printf '%s\n' "$filters" | grep -v '^~' | tr ' ' '\n')
@@ -223,8 +223,8 @@ else
     missing=''
     denied2=''
     for c in $need; do
-        if [ -n "$allow" ] && ! printf '%s\n' "$allow" | grep -qx "$c"; then missing="$missing $c"; fi
-        if printf '%s\n' "$deny" | grep -qx "$c"; then denied2="$denied2 $c"; fi
+        if [ -n "$allow" ] && ! grep -qx "$c" <<<"$allow"; then missing="$missing $c"; fi
+        if grep -qx "$c" <<<"$deny"; then denied2="$denied2 $c"; fi
     done
     if [ -n "$missing$denied2" ]; then
         row SPAWN_SYSCALLS "$SC_ROW" fail "systemd $sdver: not allowed:${missing:- none}; denied:${denied2:- none} (add them to the unit's SystemCallFilter)"

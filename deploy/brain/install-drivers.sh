@@ -87,7 +87,7 @@ run() {
 
 # The drivers this brain uses today: binary name and the crate that holds its
 # manifest.
-DRIVERS="saw-driver-owon-xdm saw-driver-sysfs-sensors"
+DRIVERS="saw-driver-owon-xdm saw-driver-sysfs-sensors saw-driver-brain saw-driver-ld2410 saw-driver-serial-tap saw-driver-pinecil saw-driver-netcheck"
 
 for b in saw-driver-spawn saw-driver-launch $DRIVERS; do
     if [ ! -f "$BIN_DIR/$b" ] || [ -L "$BIN_DIR/$b" ]; then
@@ -139,6 +139,20 @@ run systemctl restart saw-driver-spawn
 # ---- the drivers ----------------------------------------------------------------
 
 run install -d -o root -g root -m 0755 /usr/local/lib/sawbones "$DRIVERS_ROOT"
+# for_entries BINARY: which [[instrument]] entries take that driver's lines.
+for_entries() {
+    case $1 in
+        saw-driver-owon-xdm) printf 'the xdm1241 meter entry' ;;
+        saw-driver-sysfs-sensors) printf 'km003c, sht45, ds18b20, dht22 and accel entries' ;;
+        saw-driver-brain) printf 'the brain entry' ;;
+        saw-driver-ld2410) printf 'the ld2410 radar entry' ;;
+        saw-driver-serial-tap) printf 'serial tap entries' ;;
+        saw-driver-pinecil) printf 'the pinecil entry' ;;
+        saw-driver-netcheck) printf 'the netcheck entry' ;;
+        *) printf 'its entries' ;;
+    esac
+}
+
 TOML=''
 for b in $DRIVERS; do
     m="$REPO/crates/$b/manifest.json"
@@ -156,7 +170,7 @@ for b in $DRIVERS; do
         man_sum=$(sha256sum "$dir/manifest.json" | cut -d' ' -f1)
     fi
     TOML="$TOML
-# $b: for $( [ "$b" = saw-driver-owon-xdm ] && printf 'the xdm1241 meter entry' || printf 'km003c, sht45, ds18b20, dht22 and accel entries' )
+# $b: for $(for_entries "$b")
 driver = \"$name\"
 driver_version = \"$version\"
 driver_exe = \"$dir/$b\"

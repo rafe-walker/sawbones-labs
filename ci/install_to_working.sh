@@ -641,7 +641,10 @@ sudo "$ROOT/deploy/brain/install-drivers.sh" --repo "$ROOT" "$(dirname "$BIN")" 
 # The block after "# saw-driver-sysfs-sensors:" up to the next blank line.
 awk '/^# saw-driver-sysfs-sensors:/ { on = 1; next } on && /^$/ { exit } on' "$WORK/install-drivers.txt" >"$WORK/sensor-driver.txt"
 [ "$(grep -c '^driver' "$WORK/sensor-driver.txt")" = 6 ] || die "install-drivers.sh did not print the six driver_* lines for the sysfs sensors: $(cat "$WORK/sensor-driver.txt")"
-python3 -I "$HELPER" config "$FAKE" "${CONFIG_ARGS[@]}" --sensor-driver "$WORK/sensor-driver.txt" >"$WORK/saw-driver.toml"
+# Since #534 step 8 the brain's health is a driver program too.
+awk '/^# saw-driver-brain:/ { on = 1; next } on && /^$/ { exit } on' "$WORK/install-drivers.txt" >"$WORK/brain-driver.txt"
+[ "$(grep -c '^driver' "$WORK/brain-driver.txt")" = 6 ] || die "install-drivers.sh did not print the six driver_* lines for the brain: $(cat "$WORK/brain-driver.txt")"
+python3 -I "$HELPER" config "$FAKE" "${CONFIG_ARGS[@]}" --sensor-driver "$WORK/sensor-driver.txt" --brain-driver "$WORK/brain-driver.txt" >"$WORK/saw-driver.toml"
 sudo install -m 0644 "$WORK/saw-driver.toml" "$CONFIG"
 cat "$WORK/saw-driver.toml"
 wait_for 20 "the driver spawner to be active" bash -c "[ \"\$(sudo systemctl is-active $SPAWN_UNIT)\" = active ]"
@@ -654,7 +657,7 @@ journal 20
 sleep 5
 sudo "$ROOT/deploy/brain/spawner-checks.sh" || true
 sudo journalctl -u "$SPAWN_UNIT" --no-pager -n 40 || true
-row "drivers" "pass" "install-drivers.sh ran on $(dirname "$BIN") (saw-driver user, $SPAWN_UNIT active, drivers under /usr/local/lib/sawbones/drivers); the sysfs sensors' six driver_* lines are in $CONFIG; sawd restarted and active"
+row "drivers" "pass" "install-drivers.sh ran on $(dirname "$BIN") (saw-driver user, $SPAWN_UNIT active, drivers under /usr/local/lib/sawbones/drivers); the sysfs sensors' and the brain's driver_* lines are in $CONFIG; sawd restarted and active"
 
 # ---- 4. an agent connects the way the runbook says ---------------------------
 

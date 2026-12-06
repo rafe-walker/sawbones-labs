@@ -15,3 +15,8 @@ sawbones-driver-host
 # The driver programs deploy/brain/install-drivers.sh installs.
 saw-driver-owon-xdm
 saw-driver-sysfs-sensors
+saw-driver-brain
+saw-driver-ld2410
+saw-driver-serial-tap
+saw-driver-pinecil
+saw-driver-netcheck

@@ -7,7 +7,7 @@ right, and to test, in Python:
 
   fake-tree ROOT            write the fake /sys and /proc trees the file readers use
   set-value ROOT NAME VAL   change one fake reading (NAME: vbus, ibus, climate, probe, dht)
-  config ROOT [--principal NAME=UID]... [--socket-group GROUP] [--sensor-driver FILE]
+  config ROOT [--principal NAME=UID]... [--socket-group GROUP] [--sensor-driver FILE] [--brain-driver FILE]
                             print the sawd configuration that points at ROOT, with the
                             daemon's [daemon] and [[principal]] sections. FILE holds the
                             six driver_* lines install-drivers.sh printed for the sysfs
@@ -150,12 +150,26 @@ def set_value(root, name, value):
     _write(root, rel, template.format(milli=milli))
 
 
-def config_text(root, principals=(), socket_group=None, sensor_driver=None):
+def _with_driver(text, idents, driver_lines):
+    """`text` with the driver_* lines added at the end of each named entry."""
+    lines = "".join(l.strip() + "\n" for l in driver_lines.splitlines() if l.strip())
+    for ident in idents:
+        marker = f'[[instrument]]\nid = "{ident}"\n'
+        if marker not in text:
+            raise ValueError(f"no instrument {ident} to give a driver")
+        head, sep, tail = text.partition(marker)
+        first, nl, rest = tail.partition("\n\n")
+        text = head + sep + first + "\n" + lines + nl[1:] + rest
+    return text
+
+
+def config_text(root, principals=(), socket_group=None, sensor_driver=None, brain_driver=None):
     """The sawd configuration for the fake tree at `root`.
 
     The serial instruments (the meter, the radar) and the iron are left out of
     this version: see the SERIAL FAKES HOOK in ci/install_to_working.sh.
     `principals` is a list of (name, uid); the daemon's sections follow.
+    `brain_driver` is the same for the brain entry (#534 step 8).
     `sensor_driver` is the six driver_* lines (text) for the sysfs sensors (#611):
     they are added to the usbpower, climate, probe and dht entries, which then run
     as driver programs. None leaves the entries as they were."""
@@ -212,12 +226,10 @@ absolute = "0.5"
 max_skew_ms = 2000
 """
     if sensor_driver:
-        lines = "".join(l.strip() + "\n" for l in sensor_driver.splitlines() if l.strip())
-        for ident in ("usbpower", "climate", "probe", "dht"):
-            marker = f'[[instrument]]\nid = "{ident}"\n'
-            head, sep, tail = text.partition(marker)
-            first, nl, rest = tail.partition("\n\n")
-            text = head + sep + first + "\n" + lines + nl[1:] + rest
+        text = _with_driver(text, ("usbpower", "climate", "probe", "dht"), sensor_driver)
+    if brain_driver:
+        # Since #534 step 8 the brain's health is a driver program too.
+        text = _with_driver(text, ("brain",), brain_driver)
     if principals or socket_group:
         text += "\n[daemon]\n"
         if socket_group:
@@ -1048,6 +1060,9 @@ def self_test():
         assert with_driver.replace(six, "") == plain
         brain = with_driver.split('id = "brain"')[1].split("[[pair]]")[0]
         assert "driver" not in brain
+        both = config_text(d, sensor_driver=six, brain_driver=six.replace("sysfs.sensors", "brain.health"))
+        assert both.count('driver = "brain.health"') == 1
+        assert 'driver = "brain.health"' in both.split('id = "brain"')[1].split("[[pair]]")[0]
         assert 'kind = "dht22"\nsysfs = "' in with_driver and with_driver.index("driver_exe_sha256") > with_driver.index('id = "usbpower"')
     # The words the daemon and the front end write are the ones copied here.
     crate = Path(__file__).resolve().parent.parent / "crates" / "sawbones-mvp-host" / "src"
@@ -1094,7 +1109,7 @@ def main(argv):
         elif len(argv) == 5 and argv[1] == "set-value":
             set_value(argv[2], argv[3], argv[4])
         elif len(argv) >= 3 and argv[1] == "config":
-            principals, group, driver, rest = [], None, None, argv[3:]
+            principals, group, driver, brain, rest = [], None, None, None, argv[3:]
             while rest:
                 if rest[0] == "--principal" and len(rest) >= 2 and "=" in rest[1]:
                     name, uid = rest[1].split("=", 1)
@@ -1104,10 +1119,12 @@ def main(argv):
                     group, rest = rest[1], rest[2:]
                 elif rest[0] == "--sensor-driver" and len(rest) >= 2:
                     driver, rest = Path(rest[1]).read_text(), rest[2:]
+                elif rest[0] == "--brain-driver" and len(rest) >= 2:
+                    brain, rest = Path(rest[1]).read_text(), rest[2:]
                 else:
                     print(__doc__, file=sys.stderr)
                     return 2
-            sys.stdout.write(config_text(argv[2], principals, group, driver))
+            sys.stdout.write(config_text(argv[2], principals, group, driver, brain))
         elif len(argv) >= 5 and argv[1] == "two-latches":
             cmd_a, cmd_b = split_commands(argv[4:])
             print("| Check | Result |")
