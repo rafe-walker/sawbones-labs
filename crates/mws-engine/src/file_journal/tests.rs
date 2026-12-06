@@ -47,6 +47,7 @@ fn intent(key: &str, digest: &str) -> Intent {
             json!({"op": "set", "target": "b"}),
         ],
         at_ms: 1_000,
+        meta: None,
     }
 }
 
@@ -778,4 +779,33 @@ fn a_malformed_intent_is_refused_and_nothing_is_written() {
     assert!(!j.is_poisoned());
     assert!(j.is_empty());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn intent_meta_is_optional_carried_and_leaves_the_bytes_alone() {
+    // Absent: not written, so an old line and a new one without meta are the
+    // same bytes, and older lines still parse.
+    let plain = intent("key-meta-00001", "d1");
+    assert!(plain.meta.is_none());
+    let v = serde_json::to_value(&plain).unwrap();
+    assert!(v.get("meta").is_none(), "{v}");
+    let back: Intent = serde_json::from_value(v).unwrap();
+    assert_eq!(back, plain);
+
+    // Present: written, read back, in the key index's records, across reopen.
+    let dir = scratch("meta");
+    let mut j = open(&dir);
+    let mut with = intent("key-meta-00002", "d2");
+    with.meta = Some(json!({"latch": {"gen": 4}}));
+    let seq = j.append_intent(&with).unwrap();
+    let h = j.entry_hash_hex(seq).unwrap();
+    assert_eq!(h.len(), 64);
+    assert_eq!(j.entry_hash_hex(seq + 1), None);
+    drop(j);
+    let j = open(&dir);
+    assert_eq!(j.entry_hash_hex(seq).unwrap(), h);
+    let got = j.unsettled().unwrap();
+    assert_eq!(got[0].1.meta, with.meta);
+    assert!(matches!(&j.records(1, 10).unwrap()[0], Record::Intent(_, i) if i.meta == with.meta));
+    let _ = fs::remove_dir_all(&dir);
 }

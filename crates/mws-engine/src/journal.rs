@@ -50,6 +50,15 @@ pub struct Intent {
     pub steps: Vec<Value>,
     /// Milliseconds on the host's clock.
     pub at_ms: u64,
+    /// Opaque, host-owned JSON the engine carries unchanged: written to the
+    /// journal with the intent, handed back by [`Journal::records`] and
+    /// [`Journal::unsettled`], and never read by the engine. The host
+    /// supplies it per commit through [`crate::domain::HostHook::intent_meta`].
+    /// Absent (`None`) is not written, so an entry without it keeps the
+    /// bytes, and so the chain hash, it always had; older entries parse with
+    /// `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
 }
 
 /// How an intent ended.
@@ -241,4 +250,13 @@ pub trait Journal {
     /// numbers rise but need not be contiguous or start at 1 (a ledger may
     /// share its numbering with other records).
     fn records(&self, from: Seq, limit: usize) -> Result<Vec<Record>, JournalError>;
+
+    /// The hash that chains the entry `seq`, as lowercase hex, if this
+    /// journal has one. The engine puts it in a receipt's `journal.sha256`
+    /// in ordered mode. Default: `None`, and the engine then hashes the
+    /// intent's JSON as before.
+    fn entry_hash_hex(&self, seq: Seq) -> Option<String> {
+        let _ = seq;
+        None
+    }
 }
