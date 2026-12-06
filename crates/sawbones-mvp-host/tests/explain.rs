@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sawbones_mcp::Backend;
 use sawbones_mvp_host::explain::{LATER_PREFIXES, REFUSALS};
 use sawbones_mvp_host::sim::SimWorld;
-use sawbones_mvp_host::tools::{find, TOOLS};
+use sawbones_mvp_host::tools::{find, find_any, TOOLS};
 use sawbones_mvp_host::Bench;
 use sawbones_reading::UtcNanos;
 
@@ -150,7 +150,7 @@ fn every_refusal_code_in_the_crate_is_in_explains_table() {
         assert!(!row.tools.is_empty(), "{}", row.code);
         for t in row.tools {
             assert!(
-                find(t).is_some(),
+                find_any(t).is_some(),
                 "{} names a tool that is not there: {t}",
                 row.code
             );
