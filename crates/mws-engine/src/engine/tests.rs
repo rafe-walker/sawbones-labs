@@ -797,7 +797,7 @@ fn id_taken_prepares_again_once() {
 
 #[test]
 fn atomic_tightening_step_mints_a_version_and_skips_the_hold() {
-    let (mut e, toy) = atomic();
+    let (mut e, _) = atomic();
     let (me, them) = (who("a", "s1"), who("b", "s1"));
     let hold = e
         .journal_mut()
@@ -819,7 +819,11 @@ fn atomic_tightening_step_mints_a_version_and_skips_the_hold() {
     let m = mws(&e.commit(&c(&me, 2), &t.id(), "key-tight-1"));
     assert_eq!(m["outcome"], "applied", "{m}");
     assert!(m["items"][0]["version"].is_string(), "{m}");
-    assert!(toy.st.borrow().items["T-1"].cancelled);
+    // Atomic mode: the effect is the journal's record, not the toy's store.
+    assert_eq!(
+        e.journal().effects_of(1).unwrap()[0][0]["op"],
+        "item.cancel"
+    );
     e.journal_mut()
         .holds_mut()
         .release(&them, &hold.id, 3)
