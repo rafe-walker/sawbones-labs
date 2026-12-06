@@ -544,6 +544,7 @@ impl Touch<'_> {
 /// Runs the tool. Reads the host, the caller's store and the vocabularies,
 /// and touches the latch only through [`Envelope::claim`] and the structured
 /// claim, for lines a device's report shapes.
+#[allow(clippy::too_many_arguments)] // the bench's parts, passed one by one so this module owns no bench type
 pub fn run(
     host: &Host,
     latch: &mut HostLatch,
