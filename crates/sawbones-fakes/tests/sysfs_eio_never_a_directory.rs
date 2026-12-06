@@ -11,7 +11,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::path::PathBuf;
 use std::thread;
 
-use sawbones_fakes::{FakeBench, Fault, Options};
+use sawbones_fakes::{FakeUnit, Fault, Options};
 
 const NAME: &str = "sys/class/hwmon/hwmon3/name";
 
@@ -19,7 +19,7 @@ const NAME: &str = "sys/class/hwmon/hwmon3/name";
 fn regression_390_sysfs_eio_is_a_stable_open_error_never_a_directory() {
     let dir: PathBuf = std::env::temp_dir().join(format!("sbf390-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let bench = FakeBench::create(&dir, &Options::default()).expect("create the fake bench");
+    let bench = FakeUnit::create(&dir, &Options::default()).expect("create the fake bench");
     let path = dir.join(NAME);
     let eio = Fault::parse(&format!("sysfs eio {NAME}")).unwrap();
     let value = Fault::parse(&format!("sysfs value {NAME} cpu_thermal")).unwrap();

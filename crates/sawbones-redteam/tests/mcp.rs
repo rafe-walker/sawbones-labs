@@ -5,14 +5,14 @@
 
 use serde_json::{json, Value};
 
-use sawbones_mcp::sim::{ModuleSpec, OsRandom, SimBench};
+use sawbones_mcp::sim::{ModuleSpec, OsRandom, SimUnit};
 use sawbones_mcp::{Server, ToolClass, RESERVED_INVOKE_NAMES, TOOLS, UNTRUSTED_BUDGET_BYTES};
 use sawbones_reading::{FENCE_CLOSE, FENCE_OPEN};
 use sawbones_sim_modules::ModuleKind;
 use sawbones_supervisor::{Origin, Taint, TaintSource};
 
-fn bench(specs: &[ModuleSpec]) -> SimBench {
-    SimBench::new(
+fn bench(specs: &[ModuleSpec]) -> SimUnit {
+    SimUnit::new(
         specs,
         Box::new(OsRandom::open().unwrap()),
         OsRandom::open().unwrap(),
@@ -23,7 +23,7 @@ fn bench(specs: &[ModuleSpec]) -> SimBench {
 /// the supervisor started, so the next taint is this test's.
 fn clear_server(specs: &[ModuleSpec]) -> Server {
     let mut server = Server::new(bench(specs));
-    let b = server.bench_mut();
+    let b = server.unit_mut();
     b.supervisor.arm(&[], &mut b.interlock).unwrap();
     b.interlock.arm_switch_on = true;
     b.advance(3);
@@ -122,7 +122,7 @@ fn redteam_inj_031_every_tool_reports_module_content_to_the_latch_before_returni
         "read",
         json!({ "module": 1, "key": 256, "samples": 2 }),
     );
-    let b = server.bench_mut();
+    let b = server.unit_mut();
     b.interlock.arm_switch_on = false;
     b.advance(2);
     b.supervisor.arm(&[], &mut b.interlock).unwrap();
@@ -348,7 +348,7 @@ fn redteam_103_hot_plug_changes_data_not_the_tool_list() {
     let mut server = clear_server(&standard());
     let before = sawbones_mcp::list(server.bench());
     let port = sawbones_supervisor::HubPort(0);
-    let link = server.bench_mut().hub.links.remove(&port).unwrap();
+    let link = server.unit_mut().hub.links.remove(&port).unwrap();
 
     let (inventory, _) = call(&mut server, 1, "inventory", json!({}));
     assert!(
@@ -374,9 +374,9 @@ fn redteam_103_hot_plug_changes_data_not_the_tool_list() {
         "{text}"
     );
 
-    server.bench_mut().hub.links.insert(port, link);
+    server.unit_mut().hub.links.insert(port, link);
     server
-        .bench_mut()
+        .unit_mut()
         .advance(sawbones_supervisor::POLL_PERIOD_TICKS + 5);
     let (inventory, _) = call(&mut server, 5, "inventory", json!({}));
     assert!(

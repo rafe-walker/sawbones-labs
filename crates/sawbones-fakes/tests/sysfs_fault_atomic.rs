@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use sawbones_fakes::{FakeBench, Fault, Options};
+use sawbones_fakes::{FakeUnit, Fault, Options};
 
 /// What is at `path` right now: file type, inode, link target and the type
 /// of its parent, for a failure message (#390).
@@ -51,7 +51,7 @@ const NAME: &str = "sys/class/hwmon/hwmon3/name";
 fn regression_371_sysfs_value_and_restore_never_leave_the_file_missing() {
     let dir: PathBuf = std::env::temp_dir().join(format!("sbf371-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let bench = FakeBench::create(&dir, &Options::default()).expect("create the fake bench");
+    let bench = FakeUnit::create(&dir, &Options::default()).expect("create the fake bench");
     let path = dir.join(NAME);
     let original = std::fs::read_to_string(&path).expect("the original name");
     assert_eq!(original.trim(), "powerz");

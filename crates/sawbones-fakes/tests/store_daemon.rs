@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use sawbones_fakes::{Device, FakeBench, Fault, Options};
+use sawbones_fakes::{Device, FakeUnit, Fault, Options};
 use sawbones_mvp_host::peer::current_uid;
 use sawbones_mvp_host::store::{
     peek_versions, RangeQuery, ReadingStore, SeriesKey, StoreConfig, MAX_ROWS, STORE_DIR,
@@ -103,7 +103,7 @@ fn stop_child(child: &mut Child, grace: Duration) {
 }
 
 struct Rig {
-    bench: FakeBench,
+    bench: FakeUnit,
     dir: PathBuf,
     config: PathBuf,
 }
@@ -127,7 +127,7 @@ impl Rig {
         std::fs::create_dir_all(&root).expect("the test root");
         let dir = root.join(format!("store{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let bench = FakeBench::create(&dir, &Options { poll_ms: 50 }).expect("the fake bench");
+        let bench = FakeUnit::create(&dir, &Options { poll_ms: 50 }).expect("the fake bench");
         let uid = std::fs::metadata(&dir).expect("the bench directory").uid();
         let run = dir.join("r");
         std::fs::create_dir_all(&run).expect("the socket directory");

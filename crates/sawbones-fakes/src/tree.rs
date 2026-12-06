@@ -140,7 +140,7 @@ const RADAR_GARBAGE: &[u8] = &[
 /// A fake bench under one directory. Dropping it stops the device threads
 /// and removes the serial links; the directory itself belongs to the
 /// caller.
-pub struct FakeBench {
+pub struct FakeUnit {
     dir: PathBuf,
     meter: SerialFake,
     radar: SerialFake,
@@ -148,7 +148,7 @@ pub struct FakeBench {
     hidden: Mutex<u64>,
 }
 
-impl std::fmt::Debug for FakeBench {
+impl std::fmt::Debug for FakeUnit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FakeBench")
             .field("dir", &self.dir)
@@ -156,7 +156,7 @@ impl std::fmt::Debug for FakeBench {
     }
 }
 
-impl FakeBench {
+impl FakeUnit {
     /// Builds the bench under `dir` (made if needed): the `sys` and `proc`
     /// trees, `dev/meter` and `dev/radar` on pseudo-terminals, an empty
     /// `state/` and `saw.toml`.

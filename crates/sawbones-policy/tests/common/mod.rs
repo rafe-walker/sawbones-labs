@@ -32,7 +32,7 @@ pub const TIERS: [Trust; 5] = [
     Trust::Unverified,
 ];
 
-pub const MASTERSHIPS: [Mastership; 2] = [Mastership::BenchOnly, Mastership::OtherMasterActive];
+pub const MASTERSHIPS: [Mastership; 2] = [Mastership::UnitOnly, Mastership::OtherMasterActive];
 
 /// The unit the helpers' entries and requests name.
 pub const UNIT: u8 = 1;

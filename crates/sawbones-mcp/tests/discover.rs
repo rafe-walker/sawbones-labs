@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use sawbones_mcp::sim::SimBench;
+use sawbones_mcp::sim::SimUnit;
 use sawbones_mcp::Server;
 
 const META: &str = "io.modelcontextprotocol/protocolVersion";
@@ -27,7 +27,7 @@ fn check(file: &str, got: &Value) {
 }
 
 fn server() -> Server {
-    Server::new(SimBench::standard().unwrap())
+    Server::new(SimUnit::standard().unwrap())
 }
 
 fn send(server: &mut Server, message: &Value) -> Value {

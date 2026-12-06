@@ -51,7 +51,7 @@ fn oracle_write_rank(entry: &WriteEntry, bus: Option<&BusFact>) -> Option<u8> {
     };
     let energy = if entry.energy_relevant { 2 } else { 0 };
     let rank = class_rank(entry.class).max(kind_min).max(energy).max(2);
-    let bus_ok = bus.is_some_and(|f| trusted(f.trust) && f.mastership == Mastership::BenchOnly);
+    let bus_ok = bus.is_some_and(|f| trusted(f.trust) && f.mastership == Mastership::UnitOnly);
     (rank < 4 && bus_ok).then_some(rank)
 }
 
@@ -200,7 +200,7 @@ fn random_decisions_obey_every_property() {
 /// gives a less demanding decision.
 #[test]
 fn context_only_raises() {
-    let buses = BusFacts::new([fact("p", Mastership::BenchOnly, Trust::Measured)]).unwrap();
+    let buses = BusFacts::new([fact("p", Mastership::UnitOnly, Trust::Measured)]).unwrap();
     let strictness = |e: &WriteEntry| {
         let d = classify(
             &write("p", "s", WriteValue::Bool(true)),

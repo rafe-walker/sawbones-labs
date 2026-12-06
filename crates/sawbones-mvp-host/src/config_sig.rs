@@ -98,9 +98,9 @@ pub enum UnsignedReason {
     VerifyOutputUnexpected,
     /// The signature verified, but the signed text names no `unit_id`, or the
     /// daemon was started without `--unit-id`.
-    NoBenchId,
+    NoUnitId,
     /// The signature verified, for another bench's id.
-    OtherBench,
+    OtherUnit,
     /// The signature verified, but its `config_serial` is lower than the
     /// highest one accepted before: an older signed configuration.
     SerialRolledBack,
@@ -127,8 +127,8 @@ impl UnsignedReason {
             UnsignedReason::BadSignature => "bad_signature",
             UnsignedReason::VerifierFailed => "verifier_failed",
             UnsignedReason::VerifyOutputUnexpected => "verify_output_unexpected",
-            UnsignedReason::NoBenchId => "no_unit_id",
-            UnsignedReason::OtherBench => "other_unit",
+            UnsignedReason::NoUnitId => "no_unit_id",
+            UnsignedReason::OtherUnit => "other_unit",
             UnsignedReason::SerialRolledBack => "serial_rolled_back",
             UnsignedReason::SerialStateBad => "serial_state_bad",
             UnsignedReason::SerialTextChanged => "serial_text_changed",
@@ -672,10 +672,10 @@ pub fn verify_with(
     // Bound to this bench and not older than the last accepted: checked
     // after the signature, and the serial kept only on acceptance.
     let (Some(signed_id), Some(daemon_id)) = (signed_unit_id, daemon_unit_id) else {
-        return no(R::NoBenchId);
+        return no(R::NoUnitId);
     };
     if signed_id != daemon_id {
-        return no(R::OtherBench);
+        return no(R::OtherUnit);
     }
     let Ok(highest) = accepted_serial(state_dir) else {
         return no(R::SerialStateBad);

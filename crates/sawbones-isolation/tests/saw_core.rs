@@ -2,10 +2,10 @@
 
 use sawbones_isolation::{Edge, Finding, IsolationMap, Report, Severity};
 
-const BENCH_CORE: &str = include_str!("../fixtures/saw-core.json");
+const UNIT_CORE: &str = include_str!("../fixtures/saw-core.json");
 
 fn saw_core() -> IsolationMap {
-    IsolationMap::from_json(BENCH_CORE).expect("the fixture is a valid map")
+    IsolationMap::from_json(UNIT_CORE).expect("the fixture is a valid map")
 }
 
 /// The names of everything bonded to mains earth.
@@ -263,5 +263,5 @@ fn the_fixture_declares_no_voltage_differences_yet() {
     // Nothing on the Bench Core has a declared maximum difference across a
     // barrier, so the rating check has nothing to compare. This test fails
     // when that changes, as a reminder to assert on the result.
-    assert!(!BENCH_CORE.contains("max_difference_volts"));
+    assert!(!UNIT_CORE.contains("max_difference_volts"));
 }

@@ -5,15 +5,15 @@
 use std::collections::BTreeMap;
 
 use sawbones_isolation::{
-    build_plan, BenchConfig, Connection, Edge, Finding, GroundDomain, MacPower, ModuleDeclaration,
-    Node, PlanProblem, Role, TerminalSpec,
+    build_plan, Connection, Edge, Finding, GroundDomain, MacPower, ModuleDeclaration, Node,
+    PlanProblem, Role, TerminalSpec, UnitConfig,
 };
 
 const SCOPE: u32 = 1;
 const METER: u32 = 2;
 
-fn config(mac: MacPower) -> BenchConfig {
-    BenchConfig::new(mac)
+fn config(mac: MacPower) -> UnitConfig {
+    UnitConfig::new(mac)
         .node(Node::new("pi", Role::Brain))
         .node(Node::new("hub", Role::Other))
         .node(Node::new("floating-bus", Role::Other))
@@ -53,7 +53,7 @@ fn declarations() -> BTreeMap<u32, ModuleDeclaration> {
 }
 
 fn stops(
-    config: &BenchConfig,
+    config: &UnitConfig,
     decls: &BTreeMap<u32, ModuleDeclaration>,
     plan: &[Connection],
 ) -> Vec<Finding> {
@@ -62,7 +62,7 @@ fn stops(
 }
 
 fn problems(
-    config: &BenchConfig,
+    config: &UnitConfig,
     decls: &BTreeMap<u32, ModuleDeclaration>,
     plan: &[Connection],
 ) -> Vec<PlanProblem> {
@@ -151,7 +151,7 @@ fn two_isolation_claims_take_the_lower_rating() {
         }
     );
     // And the other way round: the config's lower figure wins.
-    let cfg = BenchConfig {
+    let cfg = UnitConfig {
         modules: vec![],
         ..config(MacPower::OnBattery)
     }
@@ -310,7 +310,7 @@ fn a_config_reads_from_json_and_builds_the_same_map() {
           "terminals": [ { "name": "probe", "claim": { "kind": "isolated", "rating_volts": 1000 } } ] }
       ]
     }"#;
-    let cfg = BenchConfig::from_json(json).unwrap();
+    let cfg = UnitConfig::from_json(json).unwrap();
     assert!(cfg.modules[0].must_float, "must_float defaults to true");
     let decls = BTreeMap::from([(
         2,
@@ -318,7 +318,7 @@ fn a_config_reads_from_json_and_builds_the_same_map() {
     )]);
     let found = stops(&cfg, &decls, &[Connection::new("truck-chassis", "mac")]);
     assert!(matches!(&found[..], [Finding::IsolationBroken { .. }]));
-    assert!(BenchConfig::from_json(r#"{"schema":"x","mac":"on_charger","bogus":1}"#).is_err());
+    assert!(UnitConfig::from_json(r#"{"schema":"x","mac":"on_charger","bogus":1}"#).is_err());
 }
 
 #[test]

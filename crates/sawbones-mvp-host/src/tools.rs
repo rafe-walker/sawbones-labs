@@ -384,8 +384,8 @@ impl Bench {
         let at = host.now();
         safe.observe_jobs(host);
         let mut seen: Vec<(String, Value)> = Vec::with_capacity(host.slots().len() + 6);
-        let bench_fields = bench_stable(host, vocab, config_signed.is_signed());
-        seen.push(("bench".to_owned(), bench_content(host, &bench_fields)));
+        let bench_fields = unit_stable(host, vocab, config_signed.is_signed());
+        seen.push(("bench".to_owned(), unit_content(host, &bench_fields)));
         seen.push(("inventory".to_owned(), inventory_content(host)));
         if let Ok(inventory) = sawbones_brain::usb::read_inventory(&host.config().usb_sys_root) {
             seen.push(("usb".to_owned(), usb_content(&inventory)));
@@ -568,13 +568,13 @@ impl Bench {
     /// The latch and the vocabularies, for [`crate::wait`] to build a result.
     /// The bench's version token, as `orient` gives it (looked up, never
     /// advanced).
-    pub(crate) fn bench_version(&self) -> (String, Sterile) {
-        let stable = bench_stable(&self.host, &self.vocab, self.config_signed.is_signed());
+    pub(crate) fn unit_version(&self) -> (String, Sterile) {
+        let stable = unit_stable(&self.host, &self.vocab, self.config_signed.is_signed());
         live_version(
             &*self.ledger,
             &self.vocab,
             "bench",
-            &bench_content(&self.host, &stable),
+            &unit_content(&self.host, &stable),
             true,
         )
     }
@@ -2286,7 +2286,7 @@ fn pair_counts(host: &Host) -> (u64, u64, u64, u64, Vec<String>) {
 /// The fields of `orient` that change only when the bench does (no
 /// clock, no age, no handle count): what its version covers. Shared by the
 /// tool and by [`Bench::observe`].
-fn bench_stable(host: &Host, vocab: &Vocab, signed: bool) -> Vec<(&'static str, Sterile)> {
+fn unit_stable(host: &Host, vocab: &Vocab, signed: bool) -> Vec<(&'static str, Sterile)> {
     let mut stable: Vec<(&'static str, Sterile)> = Vec::new();
     let (serving, starting, withheld) = state_counts(host);
     stable.push((
@@ -2389,7 +2389,7 @@ fn serial_port_counts(host: &Host) -> (usize, usize) {
 /// What the version of `orient` is made of: its stable fields, and how
 /// many times each instrument's reader has been opened, so a reopen with
 /// the same figures still moves the version (#380).
-fn bench_content(host: &Host, stable: &[(&'static str, Sterile)]) -> Value {
+fn unit_content(host: &Host, stable: &[(&'static str, Sterile)]) -> Value {
     json!({
         "content": obj(stable.to_vec()).as_value(),
         "opens": host.slots().iter().map(|s| s.opens()).collect::<Vec<_>>(),
@@ -3537,12 +3537,12 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         );
     }
     data.push(("handles", count(bench.store.len())));
-    let stable = bench_stable(&bench.host, &bench.vocab, bench.config_signed.is_signed());
+    let stable = unit_stable(&bench.host, &bench.vocab, bench.config_signed.is_signed());
     let (token, typed) = live_version(
         &*bench.ledger,
         &bench.vocab,
         "bench",
-        &bench_content(&bench.host, &stable),
+        &unit_content(&bench.host, &stable),
         true,
     );
     env.host(version_line(&token, "bench", true));
@@ -5458,7 +5458,7 @@ mod tests {
         assert_eq!(signed.len(), unsigned.len());
         assert!(signed.iter().all(|w| w == "signed"), "{signed:?}");
         // Any other reason is still unsigned.
-        bench.set_config_signed(ConfigSigned::unsigned(UnsignedReason::OtherBench));
+        bench.set_config_signed(ConfigSigned::unsigned(UnsignedReason::OtherUnit));
         let (again, orient_signed) = words(&mut bench);
         assert!(!orient_signed);
         assert!(again.iter().all(|w| w == "unsigned"), "{again:?}");
@@ -5525,7 +5525,7 @@ mod tests {
         // The inventory and the bench status carry the count too.
         let inv = inventory_content(host);
         assert_eq!(inv["instruments"][0]["opens"], json!(slot.opens()));
-        let status = bench_content(host, &bench_stable(host, vocab, false));
+        let status = unit_content(host, &unit_stable(host, vocab, false));
         assert_eq!(status["opens"][0], json!(slot.opens()));
     }
 

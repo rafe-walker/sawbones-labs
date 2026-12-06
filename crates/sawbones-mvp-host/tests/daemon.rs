@@ -1758,14 +1758,14 @@ fn review_369_4_the_daemon_stops_when_the_state_directory_opens_up_while_it_runs
     let mut d = d;
     let j = d.join.take().unwrap();
     wait_until("the daemon to stop", || j.is_finished());
-    assert_eq!(j.join().unwrap(), Err(DaemonError::BenchEnded));
+    assert_eq!(j.join().unwrap(), Err(DaemonError::UnitEnded));
     // The directory itself opening up is found before the next call.
     std::fs::remove_file(&stray).unwrap();
     let mut d = start(&w, &[("mac-1", me)]);
     std::fs::set_permissions(&w.state, std::fs::Permissions::from_mode(0o750)).unwrap();
     let j = d.join.take().unwrap();
     wait_until("the daemon to stop", || j.is_finished());
-    assert_eq!(j.join().unwrap(), Err(DaemonError::BenchEnded));
+    assert_eq!(j.join().unwrap(), Err(DaemonError::UnitEnded));
     std::fs::set_permissions(&w.state, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
@@ -1800,7 +1800,7 @@ fn review_369_5_a_panic_on_the_bench_thread_ends_the_daemon_and_cuts_every_conne
     assert!(!f.call("orient", json!({})).1);
     ARMED.store(true, Ordering::SeqCst);
     wait_until("the daemon to end", || join.is_finished());
-    assert_eq!(join.join().unwrap(), Err(DaemonError::BenchEnded));
+    assert_eq!(join.join().unwrap(), Err(DaemonError::UnitEnded));
     let (code, err) = f.wait_exit();
     assert_eq!(code, Some(3), "{err}");
     assert!(!w.socket().exists(), "the socket is removed on the way out");

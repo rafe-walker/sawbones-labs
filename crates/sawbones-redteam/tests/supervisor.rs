@@ -246,10 +246,10 @@ mod sim {
         ])
     }
 
-    fn bench_config() -> sawbones_isolation::BenchConfig {
-        use sawbones_isolation::{BenchConfig, Edge, MacPower, Node, Role};
+    fn bench_config() -> sawbones_isolation::UnitConfig {
+        use sawbones_isolation::{Edge, MacPower, Node, Role, UnitConfig};
         let terminals = || declaration().terminals;
-        BenchConfig::new(MacPower::OnBattery)
+        UnitConfig::new(MacPower::OnBattery)
             .node(Node::new("pi", Role::Brain))
             .node(Node::new("hub", Role::Other))
             .edge(Edge::bonded("pi-usb", "pi", "hub"))

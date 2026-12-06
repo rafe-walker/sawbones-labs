@@ -31,9 +31,9 @@ use crate::map::{
     Edge, IsolationMap, IsolationRule, MapError, MapSpec, Node, NodeId, Role, SwitchId,
 };
 
-/// Schema label a [`BenchConfig`] must carry. It says "provisional" on
+/// Schema label a [`UnitConfig`] must carry. It says "provisional" on
 /// purpose: the JSON shape may change once the design settles.
-pub const BENCH_SCHEMA: &str = "sawbones.bench-config/0-provisional";
+pub const UNIT_SCHEMA: &str = "sawbones.bench-config/0-provisional";
 
 /// The node the builder adds for the building's protective earth.
 pub const MAINS_EARTH: &str = "mains-earth";
@@ -174,7 +174,7 @@ pub enum MacPower {
 
 /// The owner's description of the fixed bench: what is wired, what each
 /// enrolled module's terminals are, and the Mac's state. Read from a JSON
-/// file with [`BenchConfig::from_json`] or assembled with the builder
+/// file with [`UnitConfig::from_json`] or assembled with the builder
 /// methods.
 ///
 /// The builder adds the nodes [`MAINS_EARTH`], [`MAC`] and one per ground
@@ -184,8 +184,8 @@ pub enum MacPower {
 /// different domains by definition, so a path between two is a finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BenchConfig {
-    /// Schema label; must be [`BENCH_SCHEMA`].
+pub struct UnitConfig {
+    /// Schema label; must be [`UNIT_SCHEMA`].
     pub schema: String,
     /// Whether the Mac is on its charger.
     pub mac: MacPower,
@@ -206,11 +206,11 @@ pub struct BenchConfig {
     pub modules: Vec<ModuleWiring>,
 }
 
-impl BenchConfig {
+impl UnitConfig {
     /// A config with the Mac in this state and nothing else.
     pub fn new(mac: MacPower) -> Self {
         Self {
-            schema: BENCH_SCHEMA.to_owned(),
+            schema: UNIT_SCHEMA.to_owned(),
             mac,
             nodes: Vec::new(),
             edges: Vec::new(),
@@ -445,14 +445,14 @@ fn duplicate_terminal(module: &str, specs: &[TerminalSpec], out: &mut Vec<PlanPr
 /// A [`PlanRefusal`] with every [`PlanProblem`] found.
 #[allow(clippy::too_many_lines)]
 pub fn build_plan(
-    config: &BenchConfig,
+    config: &UnitConfig,
     declarations: &BTreeMap<u32, ModuleDeclaration>,
     connections: &[Connection],
 ) -> Result<IsolationMap, PlanRefusal> {
     let mut problems = Vec::new();
-    if config.schema != BENCH_SCHEMA {
+    if config.schema != UNIT_SCHEMA {
         problems.push(invalid(format!(
-            "bench config schema is {:?}, expected {BENCH_SCHEMA:?}",
+            "bench config schema is {:?}, expected {UNIT_SCHEMA:?}",
             config.schema
         )));
     }

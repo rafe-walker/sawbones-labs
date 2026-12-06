@@ -16,7 +16,7 @@ struct View {
     settled: BTreeMap<String, u64>,
 }
 
-impl BenchView for View {
+impl UnitView for View {
     fn latch_clear(&self, _: &Principal) -> bool {
         !self.tripped
     }

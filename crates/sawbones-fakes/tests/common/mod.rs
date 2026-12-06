@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use sawbones_fakes::{FakeBench, Fault, Options};
+use sawbones_fakes::{FakeUnit, Fault, Options};
 use serde_json::{json, Value};
 
 /// The longest any one MCP reply may take. The host polls on the thread
@@ -88,7 +88,7 @@ pub fn via_daemon() -> bool {
 /// Which `sawd` the tests run and when it was built, for failure
 /// messages: a binary that is not this tree's shows up here.
 #[must_use]
-pub fn bench_binary_note() -> String {
+pub fn unit_binary_note() -> String {
     let bin = sawd();
     let built = std::fs::metadata(bin)
         .and_then(|m| m.modified())
@@ -99,7 +99,7 @@ pub fn bench_binary_note() -> String {
 }
 
 pub struct Rig {
-    pub bench: FakeBench,
+    pub bench: FakeUnit,
     dir: PathBuf,
     /// The process that holds the devices: `sawd --config`, or in the
     /// daemon path the daemon.
@@ -139,7 +139,7 @@ impl Rig {
         let _ = std::fs::create_dir_all(&root);
         let dir = root.join(format!("sbf{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let bench = FakeBench::create(&dir, &Options { poll_ms }).expect("create the fake bench");
+        let bench = FakeUnit::create(&dir, &Options { poll_ms }).expect("create the fake bench");
         let (mut child, front) = if daemon {
             use std::os::unix::fs::MetadataExt;
             let uid = std::fs::metadata(&dir).expect("the bench directory").uid();

@@ -1511,7 +1511,7 @@ mod tests {
         let bus = BusFact {
             port: port.clone(),
             bench_port: 0,
-            mastership: Mastership::BenchOnly,
+            mastership: Mastership::UnitOnly,
             trust: Trust::OperatorAttested,
         };
         let identity = DeviceIdentity {

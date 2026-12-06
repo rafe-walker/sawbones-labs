@@ -123,7 +123,7 @@ fn bus_fact() -> BusFact {
     BusFact {
         port: port_id("rs485-1"),
         bench_port: 1,
-        mastership: Mastership::BenchOnly,
+        mastership: Mastership::UnitOnly,
         trust: Trust::OperatorAttested,
     }
 }

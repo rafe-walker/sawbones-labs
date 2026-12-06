@@ -53,7 +53,7 @@ fn write_to(unit: u8, value: WriteValue) -> EffectRequest {
 fn bench_buses() -> BusFacts {
     BusFacts::new([fact(
         "rs485-1",
-        Mastership::BenchOnly,
+        Mastership::UnitOnly,
         Trust::OperatorAttested,
     )])
     .unwrap()
@@ -121,10 +121,10 @@ fn regression_203_entries_need_a_real_unit_and_ports_one_wire_each() {
         );
     }
     assert!(WriteMap::new([limit_entry(1, 1), limit_entry(247, 1)]).is_ok());
-    let mut b = fact("rs485-2", Mastership::BenchOnly, Trust::Measured);
+    let mut b = fact("rs485-2", Mastership::UnitOnly, Trust::Measured);
     b.bench_port = bench_port_of("rs485-1");
     assert_eq!(
-        BusFacts::new([fact("rs485-1", Mastership::BenchOnly, Trust::Measured), b]),
+        BusFacts::new([fact("rs485-1", Mastership::UnitOnly, Trust::Measured), b]),
         Err(FactError::DuplicateBenchPort {
             bench_port: bench_port_of("rs485-1"),
             first: port("rs485-1"),
@@ -288,7 +288,7 @@ fn regression_203_policy_interlock_approval_and_guard_agree_on_one_action() {
         let map = WriteMap::new([limit_entry(unit, register)]).unwrap();
         // Bench port 0..RAIL_B_PORTS, so the interlock gates it.
         let p = format!("rs485-{}", rng.below(RAIL_B_PORTS));
-        let mut bus = fact(&p, Mastership::BenchOnly, Trust::OperatorAttested);
+        let mut bus = fact(&p, Mastership::UnitOnly, Trust::OperatorAttested);
         bus.bench_port = rng.below(RAIL_B_PORTS) as u8;
         let buses = BusFacts::new([bus.clone()]).unwrap();
         let request = EffectRequest::BusWrite(BusWrite {

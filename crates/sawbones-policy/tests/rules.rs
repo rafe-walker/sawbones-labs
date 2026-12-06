@@ -151,13 +151,13 @@ fn writes() -> WriteMap {
 
 fn buses() -> BusFacts {
     BusFacts::new([
-        fact(BENCH, Mastership::BenchOnly, Trust::OperatorAttested),
+        fact(BENCH, Mastership::UnitOnly, Trust::OperatorAttested),
         fact(
             SHARED,
             Mastership::OtherMasterActive,
             Trust::OperatorAttested,
         ),
-        fact(GUESSED, Mastership::BenchOnly, Trust::AgentInferred),
+        fact(GUESSED, Mastership::UnitOnly, Trust::AgentInferred),
     ])
     .unwrap()
 }
@@ -415,7 +415,7 @@ fn duplicate_facts_are_rejected() {
         })
     );
     let dup = BusFacts::new([
-        fact(BENCH, Mastership::BenchOnly, Trust::Measured),
+        fact(BENCH, Mastership::UnitOnly, Trust::Measured),
         fact(BENCH, Mastership::OtherMasterActive, Trust::Measured),
     ]);
     assert_eq!(dup, Err(FactError::DuplicateBusFact { port: port(BENCH) }));

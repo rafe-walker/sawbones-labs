@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sawbones_fakes::{Device, FakeBench, Fault, Options};
+use sawbones_fakes::{Device, FakeUnit, Fault, Options};
 use sawbones_instrument::{ConfigChange, Configurable, InstrumentError, SystemClock};
 use sawbones_reading::Ident;
 use sawbones_serial::{Port, SerialSettings};
@@ -52,11 +52,11 @@ impl Drop for TempDir {
     }
 }
 
-fn bench(name: &str) -> (TempDir, FakeBench) {
+fn bench(name: &str) -> (TempDir, FakeUnit) {
     let dir = std::env::temp_dir().join(format!("sbw-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let guard = TempDir(dir.clone());
-    let bench = FakeBench::create(&dir, &Options::default()).expect("create the fake bench");
+    let bench = FakeUnit::create(&dir, &Options::default()).expect("create the fake bench");
     (guard, bench)
 }
 
@@ -80,7 +80,7 @@ fn change(setting: &str, value: &str) -> ConfigChange {
     }
 }
 
-fn inject(bench: &FakeBench, line: &str) {
+fn inject(bench: &FakeUnit, line: &str) {
     let fault = Fault::parse(line).expect("a fault line");
     bench.inject(&fault).expect("inject");
 }
@@ -107,7 +107,7 @@ fn command(line: &[u8]) -> EffectCause {
 
 /// Whatever else happened, the meter was only queried and given
 /// instrument-only set lines.
-fn assert_instrument_only(bench: &FakeBench) {
+fn assert_instrument_only(bench: &FakeUnit) {
     assert!(
         !bench.meter_received_stimulus_set(),
         "a stimulus set line reached the meter: {:?}",

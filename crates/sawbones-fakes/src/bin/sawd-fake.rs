@@ -23,7 +23,7 @@ fn main() {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use sawbones_fakes::{FakeBench, Fault, Options};
+    use sawbones_fakes::{FakeUnit, Fault, Options};
 
     const USAGE: &str = "usage: sawd-fake --dir DIR [--poll-ms N]";
     let mut dir: Option<PathBuf> = None;
@@ -54,7 +54,7 @@ fn main() {
         eprintln!("{USAGE}");
         std::process::exit(2);
     };
-    let bench = match FakeBench::create(&dir, &options) {
+    let bench = match FakeUnit::create(&dir, &options) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("sawd-fake: {e}");
@@ -124,7 +124,7 @@ fn main() {
 /// write that fails partway (a full disk) can leave a cut line before the
 /// retried one; a reader treats a line that does not parse as damage.
 #[cfg(target_os = "linux")]
-fn flush_effects(bench: &sawbones_fakes::FakeBench, path: &std::path::Path, written: &mut usize) {
+fn flush_effects(bench: &sawbones_fakes::FakeUnit, path: &std::path::Path, written: &mut usize) {
     use std::io::Write;
 
     let effects = bench.meter_effects();

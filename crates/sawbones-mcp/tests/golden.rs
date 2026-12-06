@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use sawbones_mcp::sim::{ModuleSpec, OsRandom, SimBench};
+use sawbones_mcp::sim::{ModuleSpec, OsRandom, SimUnit};
 use sawbones_mcp::Server;
 use sawbones_sim_modules::ModuleKind;
 
@@ -26,7 +26,7 @@ fn check(file: &str, got: &Value) {
 #[test]
 fn the_tool_list_is_pinned() {
     // The standard simulated bench, all three modules available.
-    let list = sawbones_mcp::list(&SimBench::standard().unwrap());
+    let list = sawbones_mcp::list(&SimUnit::standard().unwrap());
     check("tools_list.json", &list);
     let mut names: Vec<&str> = list["tools"]
         .as_array()
@@ -83,7 +83,7 @@ fn no_input_field_can_carry_authority() {
         "permission",
         "grant",
     ];
-    for (tool, field) in properties(&sawbones_mcp::list(&SimBench::standard().unwrap())) {
+    for (tool, field) in properties(&sawbones_mcp::list(&SimUnit::standard().unwrap())) {
         let lower = field.to_ascii_lowercase();
         for word in FORBIDDEN {
             assert!(!lower.contains(word), "{tool}.{field} looks like authority");
@@ -110,7 +110,7 @@ fn a_hostile_manifest_does_not_change_the_tool_list() {
         ..ModuleSpec::of(ModuleKind::DcMeter)
     };
     let one = |spec: ModuleSpec| {
-        Server::new(SimBench::new(
+        Server::new(SimUnit::new(
             &[spec],
             Box::new(OsRandom::open().unwrap()),
             OsRandom::open().unwrap(),

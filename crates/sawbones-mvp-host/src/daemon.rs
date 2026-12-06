@@ -159,11 +159,11 @@ pub const REFUSED_UNMAPPED: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code"
 pub const REFUSED_BUSY: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32003,"message":"refused: too many connections for this principal, or for the bench"}}"#;
 /// What a principal is told when it replaces its connections too fast.
 pub const REFUSED_TOO_FAST: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32005,"message":"refused: this principal is opening replacement connections too fast; wait a moment"}}"#;
-const BENCH_GONE: &str = "the bench host is not running; this connection is closing";
+const UNIT_GONE: &str = "the bench host is not running; this connection is closing";
 /// What a call gets when the taint its reply would carry could not be
 /// recorded. Host-written, fixed.
 const RECORD_REFUSED: &str = "refused: this reply would carry outside text, and the host could not record that you read it (the latch record is not writable), so none was sent; orient says whether the record can be written";
-const BENCH_SLOW: &str = "the bench host did not answer in time";
+const UNIT_SLOW: &str = "the bench host did not answer in time";
 
 /// Why the daemon would not start or stopped. Host-written; no path text and
 /// nothing from a peer.
@@ -192,7 +192,7 @@ pub enum DaemonError {
     Host(String),
     /// The bench thread ended.
     #[error("the bench thread ended; the daemon is stopping")]
-    BenchEnded,
+    UnitEnded,
     /// An operating-system error.
     #[error("an operating-system error: {0}")]
     Io(String),
@@ -408,7 +408,7 @@ impl Daemon {
             .collect();
         let closed: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
         let stores: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-        let ctx = BenchCtx {
+        let ctx = UnitCtx {
             principals: names,
             state_dir: settings.state_dir.clone(),
             config_path: settings.config_path.clone(),
@@ -425,7 +425,7 @@ impl Daemon {
             .spawn(move || {
                 // A panic here ends the daemon, on purpose: see the bounds.
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    bench_thread(make_host, &ctx, &rx, &ready_tx);
+                    unit_thread(make_host, &ctx, &rx, &ready_tx);
                 }));
                 if ran.is_err() {
                     eprintln!("sawd: the bench thread panicked; the daemon is stopping");
@@ -438,7 +438,7 @@ impl Daemon {
                 let _ = bench.join();
                 return Err(DaemonError::Host(m));
             }
-            Err(_) => return Err(DaemonError::BenchEnded),
+            Err(_) => return Err(DaemonError::UnitEnded),
         }
 
         let listener = match bind_socket(&settings.config, me) {
@@ -497,7 +497,7 @@ impl Daemon {
     ///
     /// # Errors
     ///
-    /// [`DaemonError::BenchEnded`] when the bench thread stopped by itself.
+    /// [`DaemonError::UnitEnded`] when the bench thread stopped by itself.
     pub fn serve(mut self) -> Result<(), DaemonError> {
         let watcher = {
             let inner = Arc::clone(&self.inner);
@@ -530,7 +530,7 @@ impl Daemon {
         let ended = self.inner.bench_ended.load(Ordering::SeqCst);
         let _ = watcher.join();
         if ended {
-            Err(DaemonError::BenchEnded)
+            Err(DaemonError::UnitEnded)
         } else {
             Ok(())
         }
@@ -813,7 +813,7 @@ fn group_id(name: &str) -> Result<u32, DaemonError> {
 /// The bench thread: builds the host, opens every port once, then serves
 /// calls and ticks the host when an instrument is due.
 /// What the bench thread is given besides its host.
-struct BenchCtx {
+struct UnitCtx {
     principals: Vec<String>,
     state_dir: PathBuf,
     config_path: Option<PathBuf>,
@@ -826,15 +826,15 @@ struct BenchCtx {
     held: Arc<AtomicUsize>,
 }
 
-fn bench_thread<F>(
+fn unit_thread<F>(
     make_host: F,
-    ctx: &BenchCtx,
+    ctx: &UnitCtx,
     rx: &Receiver<Req>,
     ready: &SyncSender<Result<(), String>>,
 ) where
     F: FnOnce() -> Result<Host, String>,
 {
-    let BenchCtx {
+    let UnitCtx {
         principals,
         state_dir,
         config_path,
@@ -1160,15 +1160,15 @@ impl ConnBackend<'_> {
     fn ask<T>(&self, make: impl FnOnce(SyncSender<T>) -> Req) -> Result<T, ToolResult> {
         let (reply, answer) = mpsc::sync_channel(1);
         if self.tx.send(make(reply)).is_err() {
-            return Err(ToolResult::text_only(BENCH_GONE.to_owned(), true));
+            return Err(ToolResult::text_only(UNIT_GONE.to_owned(), true));
         }
         match answer.recv_timeout(CALL_BOUND) {
             Ok(r) => Ok(r),
             Err(RecvTimeoutError::Timeout) => {
-                Err(ToolResult::text_only(BENCH_SLOW.to_owned(), true))
+                Err(ToolResult::text_only(UNIT_SLOW.to_owned(), true))
             }
             Err(RecvTimeoutError::Disconnected) => {
-                Err(ToolResult::text_only(BENCH_GONE.to_owned(), true))
+                Err(ToolResult::text_only(UNIT_GONE.to_owned(), true))
             }
         }
     }

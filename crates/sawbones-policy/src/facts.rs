@@ -310,7 +310,7 @@ impl From<WriteMap> for Vec<WriteEntry> {
 pub enum Mastership {
     /// The bench is the only master. Its requests cannot collide with anyone
     /// else's.
-    BenchOnly,
+    UnitOnly,
     /// Another master is active on the bus, for example an inverter's own
     /// monitor polling it. The bench must not transmit.
     OtherMasterActive,

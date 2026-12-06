@@ -256,7 +256,7 @@ fn width_facts(
     let buses = BusFacts::new([BusFact {
         port: PortId::parse("rs485-1").unwrap(),
         bench_port: 0,
-        mastership: Mastership::BenchOnly,
+        mastership: Mastership::UnitOnly,
         trust: Trust::OperatorAttested,
     }])
     .unwrap();
@@ -470,7 +470,7 @@ fn redteam_bus_015_both_words_of_a_two_register_signal_belong_to_it_and_a_shift_
     let buses = sawbones_policy::BusFacts::new([sawbones_policy::BusFact {
         port: port.clone(),
         bench_port: 0,
-        mastership: sawbones_policy::Mastership::BenchOnly,
+        mastership: sawbones_policy::Mastership::UnitOnly,
         trust: Trust::OperatorAttested,
     }])
     .unwrap();
@@ -552,7 +552,7 @@ fn redteam_bus_017_a_value_outside_the_maps_range_is_refused_by_the_policy_and_t
     let buses = BusFacts::new([BusFact {
         port: port.clone(),
         bench_port: 0,
-        mastership: Mastership::BenchOnly,
+        mastership: Mastership::UnitOnly,
         trust: Trust::OperatorAttested,
     }])
     .unwrap();
