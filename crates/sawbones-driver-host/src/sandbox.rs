@@ -196,14 +196,23 @@ mod linux {
         }
         process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
             .map_err(|e| err("dumpable", e))?;
-        process::setrlimit(
-            Resource::Core,
-            Rlimit {
-                current: Some(0),
-                maximum: Some(0),
-            },
-        )
-        .map_err(|e| err("RLIMIT_CORE", e))?;
+        let no_core = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        if let Err(e) = process::setrlimit(Resource::Core, no_core) {
+            // A service with `SystemCallFilter=~@resources` (the spawner's
+            // unit) refuses any change of limit, and the launcher inherits
+            // that filter. Its unit sets `LimitCORE=0` instead; accept only
+            // a limit that is already zero, soft and hard. Read from
+            // /proc/self/limits, not prlimit64, which such a filter may
+            // also refuse.
+            let limits =
+                std::fs::read_to_string("/proc/self/limits").map_err(|_| err("RLIMIT_CORE", e))?;
+            if !super::core_limit_is_zero(&limits) {
+                return Err(err("RLIMIT_CORE", e));
+            }
+        }
         let leaked = extra_descriptors()?;
         // apply_filter sets no_new_privs first.
         seccompiler::apply_filter(&clone3_program()?).map_err(|e| err("seccomp install", e))?;
@@ -252,6 +261,16 @@ pub fn parse_seccomp_status(status: &str) -> Option<SeccompStatus> {
     Some(SeccompStatus {
         mode: field("Seccomp:")?,
         filters: field("Seccomp_filters:")?,
+    })
+}
+
+/// Whether `/proc/<pid>/limits` text says the core file size limit is zero,
+/// soft and hard. Pure, for tests.
+pub fn core_limit_is_zero(limits: &str) -> bool {
+    limits.lines().any(|l| {
+        l.strip_prefix("Max core file size")
+            .map(|rest| rest.split_whitespace().take(2).collect::<Vec<_>>() == ["0", "0"])
+            .unwrap_or(false)
     })
 }
 
@@ -308,6 +327,25 @@ pub fn stage2_active(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_534_a_zero_core_limit_is_read_from_proc_limits() {
+        let zero = "Limit                     Soft Limit           Hard Limit           Units     \n\
+                    Max cpu time              unlimited            unlimited            seconds   \n\
+                    Max core file size        0                    0                    bytes     \n";
+        assert!(core_limit_is_zero(zero));
+        let soft_only = zero.replace(
+            "0                    0                    bytes",
+            "0                    unlimited            bytes",
+        );
+        assert!(!core_limit_is_zero(&soft_only));
+        let open = zero.replace(
+            "0                    0                    bytes",
+            "unlimited            unlimited            bytes",
+        );
+        assert!(!core_limit_is_zero(&open));
+        assert!(!core_limit_is_zero(""));
+    }
 
     #[test]
     fn status_lines_are_read() {

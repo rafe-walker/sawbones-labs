@@ -76,6 +76,9 @@ Delegate=memory pids cpu
 DelegateSubgroup=spawner
 UMask=0077
 LimitNOFILE=1024
+# No core files from drivers. ~@resources below stops the launcher from
+# setting this itself, so the unit sets it and every child inherits it.
+LimitCORE=0
 
 # The socket's directory: root's, mode 0711, so only a path through it is
 # possible; the socket itself is 0600 and the daemon's user's.
