@@ -217,7 +217,7 @@ where
             "session_query" => session_query(&engine, &who, &arguments),
             "hold_acquire" => hold_acquire(&mut engine, &ctx, &arguments),
             "hold_release" => hold_release(&mut engine, &ctx, &arguments),
-            _ => hold_list(&engine, now_ms),
+            _ => hold_list(&engine, &who, now_ms),
         })
     }
 }
@@ -330,12 +330,28 @@ fn hold_release<D: Domain, J: Journal, H: HoldStore>(
 
 fn hold_list<D: Domain, J: Journal, H: HoldStore>(
     engine: &Engine<D, J, H>,
+    who: &Principal,
     now_ms: u64,
 ) -> CallToolResult {
     match engine.holds().list(now_ms) {
         Ok(mut holds) => {
             holds.sort_by(|a, b| a.id.cmp(&b.id));
-            let rows: Vec<Value> = holds.iter().map(wire::hold_json).collect();
+            // Another principal's hold id and fence are never shown: with a
+            // self-asserted principal they are all it takes to write
+            // through, or release, that hold.
+            let rows: Vec<Value> = holds
+                .iter()
+                .map(|h| {
+                    let mut v = wire::hold_json(h);
+                    if h.holder.plan_scope() != who.plan_scope() {
+                        if let Some(o) = v.as_object_mut() {
+                            o.remove("fence");
+                            o.remove("hold_id");
+                        }
+                    }
+                    v
+                })
+                .collect();
             tool_ok(json!({"count": rows.len(), "holds": rows}))
         }
         Err(r) => wire::hold_refusal(&r),

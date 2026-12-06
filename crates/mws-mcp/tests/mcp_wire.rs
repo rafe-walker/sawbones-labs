@@ -250,6 +250,8 @@ async fn a_hold_blocks_another_principal() {
     let (_, listed) = c.tool(B, "hold_list", json!({})).await;
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["holds"][0]["holder"]["agent"], "agent-a");
+    assert!(listed["holds"][0].get("fence").is_none(), "{listed}");
+    assert!(listed["holds"][0].get("hold_id").is_none(), "{listed}");
 
     // B cannot take it, nor write it.
     let (err, refused) = c
