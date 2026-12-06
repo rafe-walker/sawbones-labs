@@ -40,7 +40,7 @@
 //!   daemon's. In process (`in_process::HostTap`, only with the
 //!   `in-process-taps` feature: the simulated world and the tests) a
 //!   `sawbones_serial_tap::Tap` does the same over a frame scanner on the link.
-//! - Both implement [`Instrument`] and nothing more: their observations
+//! - Both implement `Instrument` and nothing more: their observations
 //!   are built from integers; their identity is `None` (no model, serial or
 //!   firmware text); the errors they return carry fixed text only (an error
 //!   kind, never bytes).

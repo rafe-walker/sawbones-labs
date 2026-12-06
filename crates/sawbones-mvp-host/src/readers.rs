@@ -1074,7 +1074,7 @@ mod tests {
     fn a_radar_with_driver_keys_is_admitted_before_anything_is_read() {
         let h = "a".repeat(64);
         let text = format!(
-            "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nport = \"/dev/x\"\n\
+            "[[instrument]]\nid = \"r\"\nkind = \"ld2410\"\nport = \"/dev/x\"\nmark_set = \"2026-12-08\"\n\
              driver = \"ld2410.radar\"\ndriver_version = \"0.1.0\"\ndriver_exe = \"/nonexistent/exe\"\n\
              driver_exe_sha256 = \"{h}\"\ndriver_manifest = \"/nonexistent/manifest.json\"\ndriver_manifest_sha256 = \"{h}\""
         );
