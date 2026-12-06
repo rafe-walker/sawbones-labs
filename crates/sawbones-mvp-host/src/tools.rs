@@ -5107,7 +5107,7 @@ fn joint_typed(vocab: &Vocab, j: &crate::host::Joint) -> Sterile {
 fn irons_of(host: &Host) -> usize {
     host.slots()
         .iter()
-        .filter(|s| s.config().kind == crate::config::Kind::Pinecil)
+        .filter(|s| s.joint_channels().is_some())
         .count()
 }
 
@@ -5605,6 +5605,30 @@ mod tests {
     use crate::sim::SimWorld;
     use std::sync::Mutex;
 
+    /// #534 step 9b: the iron count comes from the `joint` capability, with
+    /// the channel names the driver declares, before and after the in-process
+    /// iron has opened.
+    #[test]
+    fn regression_534_capability_irons_of_counts_joint_drivers_with_their_channels() {
+        let world = SimWorld::new().unwrap();
+        let mut host = world.host().unwrap();
+        assert_eq!(irons_of(&host), 1, "before the first open");
+        for _ in 0..3 {
+            world.clock().advance_nanos(1_000_000_000);
+            host.tick();
+        }
+        assert_eq!(irons_of(&host), 1, "with the iron's driver attached");
+        let iron = host
+            .slots()
+            .iter()
+            .find(|s| s.joint_channels().is_some())
+            .unwrap();
+        let ch = iron.joint_channels().unwrap();
+        assert_eq!(
+            (ch.tip, ch.setpoint, ch.heater),
+            ("tip", "setpoint", "heater")
+        );
+    }
     /// A ledger that counts what it is asked, and shares its state with the
     /// test that installed it.
     #[derive(Clone)]

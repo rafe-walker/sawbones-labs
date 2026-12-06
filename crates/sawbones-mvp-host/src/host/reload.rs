@@ -33,7 +33,6 @@ use sawbones_reading::{Ident, UtcNanos};
 use super::{Driver, Energy, Host, Kind, Slot, SlotState, SwapFailure};
 use crate::config::{Config, DriverEntry, InstrumentConfig};
 use sawbones_driver_host::Widening;
-use sawbones_joint::{JointThresholds, JointWatch};
 
 /// What happened to a driver, for the journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -404,11 +403,6 @@ impl Host {
         if config.kind == Kind::Km003c {
             self.energy.insert(i, Energy::new(config.poll_ms));
         }
-        if config.kind == Kind::Pinecil {
-            if let Ok(w) = JointWatch::new(JointThresholds::default()) {
-                self.watches.insert(i, w);
-            }
-        }
         self.bump_epoch();
         self.events.push(LifecycleEvent {
             kind: LifecycleKind::Attach,
@@ -447,13 +441,18 @@ impl Host {
                 Vec::new(),
             );
         };
+        let mut new_caps = None;
         let outcome = match attacher.admit(wanted) {
             Err(why) => Err((SwapFailure::NotAdmitted(why), Widening::default())),
             Ok(to) => match self.slots[i].driver.as_mut() {
                 Some(Driver::Facts(f)) => {
                     let widening = f.swap_widening(&to);
                     match f.swap_driver(to) {
-                        Ok(()) => Ok(widening),
+                        Ok(()) => {
+                            // The new version may declare other capabilities.
+                            new_caps = Some(f.capabilities().to_vec());
+                            Ok(widening)
+                        }
                         Err(why) => Err((why, widening)),
                     }
                 }
@@ -462,6 +461,9 @@ impl Host {
                 _ => Ok(Widening::default()),
             },
         };
+        if let Some(caps) = new_caps {
+            self.slots[i].caps = caps;
+        }
         let result = match outcome {
             Ok(widening) => {
                 let opener = attacher.opener(wanted);

@@ -43,6 +43,18 @@ fn text<'a>(
         .map(|o| o.value.text())
 }
 
+/// The names of the three channels the watch reads, as the iron's driver
+/// declares them in its `joint` capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JointChannels<'a> {
+    /// The tip temperature channel.
+    pub tip: &'a str,
+    /// The setpoint channel.
+    pub setpoint: &'a str,
+    /// The heater power channel.
+    pub heater: &'a str,
+}
+
 /// What a poll's observations gave the watch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sampled {
@@ -60,16 +72,48 @@ pub enum Sampled {
 /// `at` (the host's receive time).
 #[must_use]
 pub fn sample(at: UtcNanos, id: &Ident, observations: &[Observation]) -> Sampled {
+    sample_on(
+        at,
+        id,
+        observations,
+        &JointChannels {
+            tip: TIP_CHANNEL,
+            setpoint: SETPOINT_CHANNEL,
+            heater: POWER_CHANNEL,
+        },
+    )
+}
+
+/// [`sample`] over the channel names a driver declared.
+#[must_use]
+pub fn sample_on(
+    at: UtcNanos,
+    id: &Ident,
+    observations: &[Observation],
+    channels: &JointChannels<'_>,
+) -> Sampled {
     let (Some(tip), Some(set), Some(power)) = (
-        text(id, observations, TIP_CHANNEL, quantity::TEMP, unit::CELSIUS),
         text(
             id,
             observations,
-            SETPOINT_CHANNEL,
+            channels.tip,
             quantity::TEMP,
             unit::CELSIUS,
         ),
-        text(id, observations, POWER_CHANNEL, quantity::POWER, unit::WATT),
+        text(
+            id,
+            observations,
+            channels.setpoint,
+            quantity::TEMP,
+            unit::CELSIUS,
+        ),
+        text(
+            id,
+            observations,
+            channels.heater,
+            quantity::POWER,
+            unit::WATT,
+        ),
     ) else {
         return Sampled::Incomplete;
     };

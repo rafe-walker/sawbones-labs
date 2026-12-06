@@ -62,7 +62,6 @@ use serde_json::{Map, Value};
 
 use sawbones_mcp::sterile::is_design_decimal;
 
-use crate::config::Kind;
 use crate::handles::{Fact, HandleBackend, Span};
 use crate::host::Host;
 use crate::store::decimal::{cmp_dec, parse as parse_dec};
@@ -1141,7 +1140,7 @@ impl HostCatalog<'_> {
     fn poll_ms(&self, source: &str) -> Option<u64> {
         let (instrument, _) = source.split_once('/')?;
         let slot = self.0.slot(instrument)?;
-        (slot.config().kind != Kind::SerialTap).then(|| slot.config().poll_ms.max(1))
+        (!slot.has_capability("capture")).then(|| slot.config().poll_ms.max(1))
     }
 }
 
@@ -1161,7 +1160,7 @@ impl Catalog for HostCatalog<'_> {
             return false;
         };
         // A tap serves counters, not measurements of the S.A.W.
-        if slot.config().kind == Kind::SerialTap {
+        if slot.has_capability("capture") {
             return false;
         }
         match slot.channels().get(source) {
