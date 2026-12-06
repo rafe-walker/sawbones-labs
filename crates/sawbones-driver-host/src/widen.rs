@@ -24,6 +24,9 @@ pub struct Widening {
     pub sysfs_added: usize,
     /// Link kinds the new manifest needs and the old one did not.
     pub links_added: Vec<String>,
+    /// The safety table the new manifest names, when it differs from the
+    /// old one's: `Some(None)` when the new one names none. A checked name.
+    pub safety_changed: Option<Option<String>>,
 }
 
 impl Widening {
@@ -35,6 +38,7 @@ impl Widening {
             && self.commands_added == 0
             && self.sysfs_added == 0
             && self.links_added.is_empty()
+            && self.safety_changed.is_none()
     }
 
     /// One short host-written phrase per kind of growth.
@@ -61,6 +65,11 @@ impl Widening {
         }
         if !self.links_added.is_empty() {
             out.push(format!("new link kind(s): {}", self.links_added.join(", ")));
+        }
+        match &self.safety_changed {
+            Some(Some(name)) => out.push(format!("safety table now {name}")),
+            Some(None) => out.push("safety table removed".to_owned()),
+            None => {}
         }
         out
     }
@@ -89,6 +98,9 @@ pub fn widening(old: &Manifest, new: &Manifest) -> Widening {
         .filter(|l| !old.links.contains(l))
         .map(|l| format!("{l:?}").to_ascii_lowercase())
         .collect();
+    if old.safety != new.safety {
+        w.safety_changed = Some(new.safety.clone());
+    }
     w
 }
 
@@ -135,5 +147,23 @@ mod tests {
             text.contains("extra") && !text.contains("ethtool") && !text.contains("eth0"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn regression_534_safety_table_change_is_a_widening() {
+        let old = manifest();
+        let mut new = manifest();
+        new.safety = Some("passive_net".to_owned());
+        let w = widening(&old, &new);
+        assert!(!w.is_empty());
+        assert_eq!(w.safety_changed, Some(Some("passive_net".to_owned())));
+        assert!(w
+            .words()
+            .join("; ")
+            .contains("safety table now passive_net"));
+        let back = widening(&new, &old);
+        assert_eq!(back.safety_changed, Some(None));
+        assert!(back.words().join("; ").contains("safety table removed"));
+        assert!(widening(&new, &new).is_empty());
     }
 }

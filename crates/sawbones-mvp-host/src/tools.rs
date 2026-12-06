@@ -418,6 +418,7 @@ impl Bench {
                 commands_added: count(e.widening.commands_added),
                 sysfs_added: count(e.widening.sysfs_added),
                 links_added: count(e.widening.links_added.len()),
+                safety_changed: e.widening.safety_changed.is_some(),
             });
             let record = DriverRecord {
                 event,
