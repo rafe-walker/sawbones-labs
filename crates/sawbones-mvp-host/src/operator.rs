@@ -731,6 +731,18 @@ impl OperatorJobs {
     /// the reading that earned it.
     #[must_use]
     pub fn label(&self, source: &str, latest: Option<&str>, now: UtcNanos) -> Option<String> {
+        self.asked(source, latest, now).map(|a| {
+            format!(
+                "asked: {} | plausible at {} | not verified",
+                a.node,
+                UtcNanos::from_unix_nanos(a.at_ns).to_rfc3339()
+            )
+        })
+    }
+
+    /// The parts of [`OperatorJobs::label`], for the typed half of a result.
+    #[must_use]
+    pub fn asked(&self, source: &str, latest: Option<&str>, now: UtcNanos) -> Option<Asked> {
         let (idx, job) = self
             .jobs
             .iter()
@@ -751,12 +763,21 @@ impl OperatorJobs {
         if !in_band(latest?, &job.low, &job.high) {
             return None;
         }
-        Some(format!(
-            "asked: {} | plausible at {} | not verified",
-            job.node,
-            UtcNanos::from_unix_nanos(ev.at_ns).to_rfc3339()
-        ))
+        Some(Asked {
+            node: job.node.clone(),
+            at_ns: ev.at_ns,
+        })
     }
+}
+
+/// What a hand-held source's reading may say of where the probe was asked to
+/// go (design 9.8): the node and when it read plausible. Never verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    /// The node the person was asked about.
+    pub node: String,
+    /// When the plausible reading was received, nanoseconds since the epoch.
+    pub at_ns: i64,
 }
 
 /// The note written when a job ends: host-written, with the reading as
@@ -1048,6 +1069,20 @@ mod tests {
         // Not that source, or no reading to judge.
         assert_eq!(s.label("meter/ohms", Some("5.02"), at(120)), None);
         assert_eq!(s.label("meter/volts_dc", None, at(120)), None);
+    }
+
+    #[test]
+    fn regression_549_the_typed_half_carries_the_same_asked_node_and_time() {
+        let s = store_with(JobState::Completed(ev(100)), true);
+        let at = UtcNanos::from_unix_nanos(120 * 1_000_000_000);
+        let a = s.asked("meter/volts_dc", Some("5.02"), at).unwrap();
+        assert_eq!(a.node, "rail_5v");
+        assert_eq!(a.at_ns, 100 * 1_000_000_000);
+        // The text and the typed half lapse together.
+        let out = UtcNanos::from_unix_nanos((100 + LABEL_LAPSE_S + 1) * 1_000_000_000);
+        assert_eq!(s.asked("meter/volts_dc", Some("5.02"), out), None);
+        assert_eq!(s.label("meter/volts_dc", Some("5.02"), out), None);
+        assert_eq!(s.asked("meter/volts_dc", Some("3.30"), at), None);
     }
 
     #[test]

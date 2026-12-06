@@ -1234,6 +1234,20 @@ pub(crate) fn s_dec_or_null() -> Value {
     json!({ "type": ["string", "null"], "pattern": DECIMAL_PATTERN })
 }
 
+/// Where a hand-held probe's reading was asked to be (design 9.8, #549):
+/// the typed half of the `asked: <node> | plausible at <time> | not verified`
+/// label. `verified` is always false.
+pub(crate) fn s_asked() -> Value {
+    s_object(
+        json!({
+            "node": s_id(),
+            "plausible_at": s_time(),
+            "verified": { "type": "boolean", "const": false },
+        }),
+        &["node", "plausible_at", "verified"],
+    )
+}
+
 pub(crate) fn s_id() -> Value {
     json!({ "type": "string", "pattern": "^[A-Za-z0-9_./-]{1,128}$" })
 }
@@ -1666,6 +1680,10 @@ fn orient_output() -> Value {
             json!({ "total": s_uint(), "untested": s_uint() }),
             &["total", "untested"],
         ),
+        "nodes": s_array(s_object(
+            json!({ "name": s_id(), "source": s_source_or_null(), "by_hand": { "type": "boolean" } }),
+            &["name", "source", "by_hand"],
+        )),
         "serial_taps": s_object(
             json!({ "capturing": s_uint(), "nothing_heard": s_uint(), "stopped_or_refused": s_uint() }),
             &["capturing", "nothing_heard", "stopped_or_refused"],
@@ -1748,6 +1766,15 @@ fn read_output() -> Value {
                 ),
             }),
             &["source", "q", "v", "rounded", "u", "tier", "received_at", "age_ms", "time_source", "stale", "corroboration"],
+        )),
+        "asked": s_array(s_object(
+            json!({
+                "source": s_source_or_null(),
+                "node": s_id(),
+                "plausible_at": s_time(),
+                "verified": { "type": "boolean", "const": false },
+            }),
+            &["source", "node", "plausible_at", "verified"],
         )),
         "handle": json!({ "type": ["string", "null"], "pattern": "^rd-[1-9][0-9]{0,8}$" }),
         "covers": s_object(
@@ -2068,6 +2095,18 @@ pub(crate) fn obj(fields: Vec<(&'static str, Sterile)>) -> Sterile {
 /// version subject: a member of the names vocabulary, `null` otherwise.
 pub(crate) fn name_of(v: &Vocab, s: &str) -> Sterile {
     Sterile::member(&v.names, s).unwrap_or_else(Sterile::null)
+}
+
+/// The typed form of a hand-held reading's label.
+pub(crate) fn asked_of(v: &Vocab, a: &crate::operator::Asked) -> Sterile {
+    obj(vec![
+        ("node", name_of(v, &a.node)),
+        (
+            "plausible_at",
+            Sterile::time(UtcNanos::from_unix_nanos(a.at_ns)),
+        ),
+        ("verified", Sterile::flag(false)),
+    ])
 }
 
 /// A source id (`<instrument>/<channel>`): both parts members.
@@ -3570,9 +3609,28 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         obj(vec![("total", count(ports)), ("untested", count(untested))]),
     ));
     // The nodes `operator.request` may name, from the owner's signed
-    // configuration: the agent cannot learn them anywhere else (#551). Text
-    // half only; names and sources passed the configuration's id checks.
+    // configuration: the agent cannot learn them anywhere else (#551). Names
+    // and sources passed the configuration's id checks.
     if !host.config().nodes.is_empty() {
+        data.push((
+            "nodes",
+            Sterile::list(
+                host.config()
+                    .nodes
+                    .iter()
+                    .map(|n| {
+                        obj(vec![
+                            ("name", name_of(vocab, n.name.as_str())),
+                            ("source", source_of(vocab, n.source.as_str())),
+                            (
+                                "by_hand",
+                                Sterile::flag(n.placement == crate::config::Placement::ByHand),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ));
         let list: Vec<String> = host
             .config()
             .nodes
@@ -4584,12 +4642,22 @@ fn read(bench: &mut Bench, arguments: Value) -> Envelope {
     }
     // A reading from a hand-held probe says where the person was asked to put
     // it and that nothing verified it (design 9.8, #549). Host-written.
+    let mut asked: Vec<Sterile> = Vec::new();
     for r in slot.channels().values().filter_map(|c| c.latest()) {
-        if let Some(label) = safe
-            .jobs()
-            .label(r.source_id().as_str(), Some(r.value().text()), now)
-        {
+        let source = r.source_id().as_str();
+        if let Some(label) = safe.jobs().label(source, Some(r.value().text()), now) {
             env.host(format!("{}: {label}", r.source_id()));
+        }
+        if let Some(a) = safe.jobs().asked(source, Some(r.value().text()), now) {
+            asked.push(obj(vec![
+                ("source", source_of(vocab, source)),
+                ("node", name_of(vocab, &a.node)),
+                (
+                    "plausible_at",
+                    Sterile::time(UtcNanos::from_unix_nanos(a.at_ns)),
+                ),
+                ("verified", Sterile::flag(false)),
+            ]));
         }
     }
     for line in lines {
@@ -4609,6 +4677,9 @@ fn read(bench: &mut Bench, arguments: Value) -> Envelope {
             ]),
         ));
         data.push(("evidence", evidence_of(handle, &content_hash)));
+    }
+    if !asked.is_empty() {
+        data.push(("asked", Sterile::list(asked)));
     }
     data.push(("version", version));
     attach(&mut env, latch, true, obj(data));
