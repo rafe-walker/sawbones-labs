@@ -111,10 +111,10 @@ pub trait DriverFacts: Instrument {
     /// resistance. `None` when that is not known (no poll has succeeded
     /// yet, the last poll failed, or the dial moved during it). Unknown is
     /// treated as the most restricted case. A reader with no dial is
-    /// [`ConfigEffect::InstrumentOnly`].
-    fn dial_effect(&self) -> Option<ConfigEffect> {
-        Some(ConfigEffect::InstrumentOnly)
-    }
+    /// [`ConfigEffect::InstrumentOnly`]. Deliberately has no default: a new
+    /// implementor must say what its dial applies, so a configurable reader
+    /// cannot be taken as dial-free by omission (#332).
+    fn dial_effect(&self) -> Option<ConfigEffect>;
 
     /// Whether the function the meter reported at its last successful poll
     /// is a current function (design 9.8: the lead may still sit in a

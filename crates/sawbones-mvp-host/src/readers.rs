@@ -244,6 +244,10 @@ impl Instrument for NoSettings {
 }
 
 impl DriverFacts for NoSettings {
+    fn dial_effect(&self) -> Option<ConfigEffect> {
+        // No dial: a sensor without settings, or a listen-only tap.
+        Some(ConfigEffect::InstrumentOnly)
+    }
     fn driver_run(&self) -> Option<DriverRun> {
         Some(driver_run_of(&self.0))
     }

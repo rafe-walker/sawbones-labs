@@ -305,6 +305,10 @@ impl<L: ListenLink, W: Write> HostTap<L, W> {
 }
 
 impl<L: ListenLink, W: Write> DriverFacts for HostTap<L, W> {
+    fn dial_effect(&self) -> Option<sawbones_instrument::ConfigEffect> {
+        // No dial: a sensor without settings, or a listen-only tap.
+        Some(sawbones_instrument::ConfigEffect::InstrumentOnly)
+    }
     fn capture_state(&self) -> Option<CaptureState> {
         Some(self.capture())
     }
