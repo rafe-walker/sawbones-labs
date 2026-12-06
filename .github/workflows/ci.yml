@@ -303,6 +303,10 @@ jobs:
         with:
           shared-key: x86-lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: regression_534_sawd_links_no_instrument_crate
+        # Instruments are driver programs; sawd's default build links only
+        # core crates (#534, step 9). No compile: cargo tree only.
+        run: ci/check_sawd_no_instruments.sh
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Doc tests

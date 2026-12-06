@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# regression_534_sawd_links_no_instrument_crate (#534, migration step 9)
+#
+# Every instrument is a separate driver program; the daemon (sawd, crate
+# sawbones-mvp-host) carries no instrument code in its default build. This
+# check walks sawd's normal dependency tree with default features and fails
+# if any crate from this workspace is not on the core allow-list below. A new
+# instrument crate therefore fails by default until someone decides, in a
+# reviewed change to this protected file, that it is core.
+#
+# It also proves it can see an instrument: with `in-process-meter` (the sim
+# and test build) the same walk must find the meter crate.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+# Workspace crates sawd may link. Generic plumbing only: no crate here may
+# speak to one instrument model or family.
+core=(
+  mws-engine
+  sawbones-capture
+  sawbones-devargs
+  sawbones-driver-host
+  sawbones-driver-protocol
+  sawbones-export
+  sawbones-instrument
+  sawbones-interlock
+  sawbones-isolation
+  sawbones-joint
+  sawbones-mcp
+  sawbones-modbus-encode
+  sawbones-module-protocol
+  sawbones-mvp-host
+  sawbones-policy
+  sawbones-reading
+  sawbones-serial
+  sawbones-sim-modules
+  sawbones-supervisor
+  sawbones-usb
+)
+
+# Workspace crate names (path dependencies), from the lock-free metadata.
+mapfile -t workspace < <(cargo metadata --format-version 1 --no-deps --locked \
+  | python3 -I -c 'import json,sys; [print(p["name"]) for p in json.load(sys.stdin)["packages"]]')
+
+tree() {
+  cargo tree --locked -p sawbones-mvp-host -e normal --target all --prefix none -f '{p}' "$@" \
+    | awk '{print $1}' | sort -u
+}
+
+in_list() {
+  local needle="$1"; shift
+  local x
+  for x in "$@"; do [ "$x" = "$needle" ] && return 0; done
+  return 1
+}
+
+# mapfile hides a failing command, so check that each walk saw something.
+if [ "${#workspace[@]}" -lt 2 ] || ! in_list sawbones-mvp-host "${workspace[@]}"; then
+  echo "::error::cargo metadata gave no usable workspace list; the check cannot run."
+  exit 1
+fi
+
+status=0
+mapfile -t linked < <(tree)
+if ! in_list sawbones-mvp-host "${linked[@]}"; then
+  echo "::error::cargo tree gave no usable dependency list for sawd; the check cannot run."
+  exit 1
+fi
+for c in "${linked[@]}"; do
+  if in_list "$c" "${workspace[@]}" && ! in_list "$c" "${core[@]}"; then
+    echo "::error::sawd's default build links workspace crate '$c', which is not on the core allow-list in ci/check_sawd_no_instruments.sh. Instruments run as driver programs (#534); put instrument code in a driver, or, if '$c' really is core, add it here in a reviewed change."
+    status=1
+  fi
+done
+
+# The check must be able to fail: the sim build links the meter crate.
+mapfile -t sim < <(tree --features in-process-meter)
+for want in sawbones-xdm1241 sawbones-sysfs-sensors sawbones-ld2410 sawbones-serial-tap sawbones-pinecil sawbones-brain sawbones-netcheck; do
+  if ! in_list "$want" "${sim[@]}"; then
+    echo "::error::self-test: the in-process-meter build should link $want but the walk did not see it; the check is blind."
+    status=1
+  fi
+done
+
+if [ "$status" -eq 0 ]; then
+  echo "sawd's default build links ${#linked[@]} crates; every workspace crate among them is core."
+fi
+exit "$status"
