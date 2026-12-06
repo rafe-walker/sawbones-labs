@@ -6,6 +6,10 @@
 # commands are read out of that file and run word for word, from a staging
 # folder whose file names are the ones the README uses. Then it starts the real
 # unit with its real hardening and checks, in order:
+#   - (#611) before the first check that needs readings, the drivers: the sysfs
+#     sensors are driver programs on the Pi build, so deploy/brain/install-drivers.sh
+#     runs as the README's "First power-up" section says, the driver_* lines go
+#     into saw.toml and sawd restarts. Only the legs that read (steps 4 to 7) do it;
 #   - the service is active and stays active; its journal; its sandbox
 #     (no capabilities, no new privileges, a seccomp filter, nothing writable
 #     outside the state directory);
@@ -81,6 +85,10 @@ STRANGER_USER=sawstranger
 OUTSIDER_USER=sawoutsider
 ALL_USERS="$LOGIN_USER $LOGIN2_USER $LOGIN3_USER $STRANGER_USER $OUTSIDER_USER"
 SERVICE_USER=sawbones
+# What deploy/brain/install-drivers.sh installs (#611).
+DRIVER_USER=saw-driver
+SPAWN_UNIT=saw-driver-spawn
+DRIVER_PATHS="/etc/systemd/system/$SPAWN_UNIT.service /etc/systemd/system/multi-user.target.wants/$SPAWN_UNIT.service /usr/local/bin/saw-driver-spawn /usr/local/bin/saw-driver-launch /usr/local/lib/sawbones /run/saw-driver-spawn"
 INSTALLED_BLUEZ=0
 CLEANED=0
 # CLEAN_CHECKED=1 only once the guard has shown that none of the paths, users or
@@ -145,13 +153,20 @@ cleanup() {
     sudo systemctl stop sawd 2>/dev/null || true
     sudo systemctl disable sawd 2>/dev/null || true
     sudo systemctl reset-failed sawd 2>/dev/null || true
+    # The driver spawner (#611) goes before the sawbones user does: it runs for that user.
+    sudo systemctl stop "$SPAWN_UNIT" 2>/dev/null || true
+    sudo systemctl disable "$SPAWN_UNIT" 2>/dev/null || true
+    sudo systemctl reset-failed "$SPAWN_UNIT" 2>/dev/null || true
+    # shellcheck disable=SC2086 # DRIVER_PATHS is a list of paths without spaces
+    sudo rm -rf $DRIVER_PATHS
     sudo rm -f /etc/systemd/system/sawd.service "$BIN_PATH" /etc/udev/rules.d/99-sawbones.rules
     sudo rm -rf /etc/sawbones "$STATE" "$FAKE" /etc/systemd/system/multi-user.target.wants/sawd.service
     sudo systemctl daemon-reload || true
     sudo udevadm control --reload || true
-    for u in $ALL_USERS "$SERVICE_USER"; do
+    for u in $ALL_USERS "$SERVICE_USER" "$DRIVER_USER"; do
         if getent passwd "$u" >/dev/null; then sudo userdel "$u" || true; fi
     done
+    if getent group "$DRIVER_USER" >/dev/null; then sudo groupdel "$DRIVER_USER" || true; fi
     for u in $ALL_USERS; do
         if getent group "$u" >/dev/null; then sudo groupdel "$u" || true; fi
     done
@@ -159,12 +174,13 @@ cleanup() {
     if getent group sawbones-mcp >/dev/null; then sudo groupdel sawbones-mcp || true; fi
     if [ "$INSTALLED_BLUEZ" = 1 ]; then sudo apt-get remove -y bluez >/dev/null 2>&1 || echo "note: could not remove bluez"; fi
     local left=""
-    for p in /etc/systemd/system/sawd.service "$BIN_PATH" /etc/udev/rules.d/99-sawbones.rules /etc/sawbones "$STATE" "$FAKE"; do
-        if [ -e "$p" ]; then left="$left $p"; fi
+    for p in /etc/systemd/system/sawd.service "$BIN_PATH" /etc/udev/rules.d/99-sawbones.rules /etc/sawbones "$STATE" "$FAKE" $DRIVER_PATHS; do
+        if [ -e "$p" ] || [ -L "$p" ]; then left="$left $p"; fi
     done
-    for u in $ALL_USERS "$SERVICE_USER"; do
+    for u in $ALL_USERS "$SERVICE_USER" "$DRIVER_USER"; do
         if getent passwd "$u" >/dev/null; then left="$left user:$u"; fi
     done
+    if getent group "$DRIVER_USER" >/dev/null; then left="$left group:$DRIVER_USER"; fi
     if getent group sawbones >/dev/null; then left="$left group:sawbones"; fi
     if getent group sawbones-mcp >/dev/null; then left="$left group:sawbones-mcp"; fi
     left="$left $(aa_present)"
@@ -173,7 +189,7 @@ cleanup() {
         row "cleanup" "fail" "left behind:$left"
         return 1
     fi
-    row "cleanup" "pass" "units, binary, rules, configuration, state, fake tree, users and groups removed; the access kit, its user, sudo rules, sshd block, device filter and test sshd settings removed"
+    row "cleanup" "pass" "units (sawd and the driver spawner), binaries, drivers, rules, configuration, state, fake tree, users (including saw-driver) and groups removed; the access kit, its user, sudo rules, sshd block, device filter and test sshd settings removed"
 }
 
 finish() {
@@ -209,12 +225,13 @@ refuse() {
 install_present() {
     local found="" p u
     for p in /etc/sawbones "$STATE" "$FAKE" "$BIN_PATH" /etc/systemd/system/sawd.service \
-        /etc/udev/rules.d/99-sawbones.rules /etc/systemd/system/multi-user.target.wants/sawd.service; do
+        /etc/udev/rules.d/99-sawbones.rules /etc/systemd/system/multi-user.target.wants/sawd.service $DRIVER_PATHS; do
         if [ -e "$p" ] || [ -L "$p" ]; then found="$found $p"; fi
     done
-    for u in "$SERVICE_USER" $ALL_USERS; do
+    for u in "$SERVICE_USER" $ALL_USERS "$DRIVER_USER"; do
         if getent passwd "$u" >/dev/null; then found="$found user:$u"; fi
     done
+    if getent group "$DRIVER_USER" >/dev/null; then found="$found group:$DRIVER_USER"; fi
     if getent group sawbones >/dev/null; then found="$found group:sawbones"; fi
     if getent group sawbones-mcp >/dev/null; then found="$found group:sawbones-mcp"; fi
     found="$found $(aa_present)"
@@ -450,8 +467,8 @@ python3 -I "$HELPER" fake-tree "$FAKE"
 mkdir -p "$STAGE"
 cp "$BIN" "$STAGE/sawd"
 cp "$ROOT/deploy/brain/sawd.service" "$ROOT/deploy/brain/99-sawbones.rules" "$STAGE/"
-python3 -I "$HELPER" config "$FAKE" --socket-group sawbones-mcp \
-    --principal "mac-1=$UID1" --principal "mac-2=$UID2" --principal "mac-3=$UID3" >"$STAGE/saw.toml"
+CONFIG_ARGS=(--socket-group sawbones-mcp --principal "mac-1=$UID1" --principal "mac-2=$UID2" --principal "mac-3=$UID3")
+python3 -I "$HELPER" config "$FAKE" "${CONFIG_ARGS[@]}" >"$STAGE/saw.toml"
 chmod 0755 "$STAGE/sawd"
 cat "$STAGE/saw.toml"
 row "fake trees" "pass" "powerz hwmon, SHT45, DS18B20, DHT22, brain health, USB tree, under $FAKE; five logins made ($ALL_USERS), three mapped to principals mac-1, mac-2, mac-3"
@@ -605,6 +622,30 @@ if [ "$KIT_ONLY" = 1 ]; then
 fi
 
 if [ -z "$DOOR_STEPS" ]; then # steps 4 to 7 are skipped in a --doors leg (#565)
+
+# ---- 3b. the drivers (#611) ---------------------------------------------------
+
+say "3b. the drivers: install-drivers.sh, the driver_* lines in saw.toml, restart"
+# The Pi build of sawd has no in-process sensor readers: the sysfs sensors are
+# driver programs, and an entry without driver_* keys is withheld (open_failed).
+# This is deploy/brain/README.md "First power-up", after "Order of use": run
+# install-drivers.sh on the folder that holds the binaries (the CI artifact has
+# them beside sawd), put the sysfs sensors' six lines into saw.toml, restart sawd.
+# Only this leg reads (steps 4 to 7); the --doors legs and --kit-only never do,
+# so they stay as they were.
+sudo "$ROOT/deploy/brain/install-drivers.sh" --repo "$ROOT" "$(dirname "$BIN")" | tee "$WORK/install-drivers.txt"
+# The block after "# saw-driver-sysfs-sensors:" up to the next blank line.
+awk '/^# saw-driver-sysfs-sensors:/ { on = 1; next } on && /^$/ { exit } on' "$WORK/install-drivers.txt" >"$WORK/sensor-driver.txt"
+[ "$(grep -c '^driver' "$WORK/sensor-driver.txt")" = 6 ] || die "install-drivers.sh did not print the six driver_* lines for the sysfs sensors: $(cat "$WORK/sensor-driver.txt")"
+python3 -I "$HELPER" config "$FAKE" "${CONFIG_ARGS[@]}" --sensor-driver "$WORK/sensor-driver.txt" >"$WORK/saw-driver.toml"
+sudo install -m 0644 "$WORK/saw-driver.toml" "$CONFIG"
+cat "$WORK/saw-driver.toml"
+wait_for 20 "the driver spawner to be active" bash -c "[ \"\$(sudo systemctl is-active $SPAWN_UNIT)\" = active ]"
+sudo systemctl restart sawd
+wait_for 20 "sawd to be active with the driver configuration" is_active
+stays_active 3
+journal 20
+row "drivers" "pass" "install-drivers.sh ran on $(dirname "$BIN") (saw-driver user, $SPAWN_UNIT active, drivers under /usr/local/lib/sawbones/drivers); the sysfs sensors' six driver_* lines are in $CONFIG; sawd restarted and active"
 
 # ---- 4. an agent connects the way the runbook says ---------------------------
 

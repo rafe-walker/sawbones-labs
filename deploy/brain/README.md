@@ -85,7 +85,7 @@ Build both binaries with `cargo build --release --locked -p sawbones-driver-host
 | `/run/saw-driver-spawn` | directory | `root` | `0711` |
 | `/run/saw-driver-spawn/spawn.sock` | socket | `sawbones` (the daemon's user) | `0600` |
 
-The spawner also checks each caller's user id, accepts only a sealed memory file as the executable, and refuses to start if the driver user is root or the daemon's user. These lines are not part of "Order of use" above, so `ci/install_to_working.sh` does not run them. **Not yet proved on the real Pi:** the cgroup delegation (`Delegate=`, `DelegateSubgroup=`), the user switch and the capability list; the unit's own header says what CI does and does not prove.
+The spawner also checks each caller's user id, accepts only a sealed memory file as the executable, and refuses to start if the driver user is root or the daemon's user. These lines are not part of "Order of use" above. `ci/install_to_working.sh` runs them through `install-drivers.sh` in its MCP-session leg (step 3b), after the README's commands, on a hosted aarch64 runner. **Not yet proved on the real Pi:** the cgroup delegation (`Delegate=`, `DelegateSubgroup=`), the user switch and the capability list; the unit's own header says what CI does and does not prove.
 
 ## How an MCP client reaches the S.A.W.
 
