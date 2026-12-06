@@ -186,6 +186,15 @@ fn refused(index: usize, code: &str, fix: &str) -> Check {
     )])
 }
 
+/// The refusal for a plan whose highest step is not in the safe lane: the
+/// code and the name of the tool that takes it (#449).
+#[must_use]
+pub(crate) fn lane_refusal(
+    lane: sawbones_policy::ops::Lane,
+) -> Option<(&'static str, &'static str)> {
+    (lane != sawbones_policy::ops::Lane::Safe).then(|| ("wrong_tool", lane.tool()))
+}
+
 /// The planner's request for an engine step.
 #[must_use]
 pub fn op_request(step: &Step) -> OpRequest {
@@ -417,10 +426,7 @@ impl Domain for SawDomain {
         // A plan above the safe lane goes through another tool; this engine's
         // commit tool is invoke_safe. (No kind is above safe today.)
         let lane = kinds.iter().map(|k| k.declaration().lane).max();
-        if let Some((code, tool)) = lane
-            .filter(|l| *l != sawbones_policy::ops::Lane::Safe)
-            .map(|l| ("wrong_tool", l.tool()))
-        {
+        if let Some((code, tool)) = lane.and_then(lane_refusal) {
             out.problems.push(problem(
                 None,
                 code,

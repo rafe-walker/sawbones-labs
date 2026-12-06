@@ -68,6 +68,8 @@ pub use principal::{connection_id, SawPrincipals, SESSION};
 use crate::journal::{Digest32, Guarantee, IdemKey, Principal as SawPrincipal};
 
 #[cfg(test)]
+mod regression_tests;
+#[cfg(test)]
 mod tests;
 
 /// The engine's limits, pinned to the S.A.W.'s own constants: 64 steps, 600 s

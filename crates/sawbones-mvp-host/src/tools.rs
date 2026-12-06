@@ -6693,6 +6693,35 @@ mod tests {
         assert_eq!(saw_of(&other)["receipts"]["count"], 0);
     }
 
+    /// #477 (review): a journal that failed a write refuses every write, so
+    /// `orient` says read-only and does not offer `invoke_safe`. The engine
+    /// journal's head mirror is made unwritable, so the next append fails
+    /// after its line is on disk and poisons the journal.
+    #[test]
+    fn regression_477_orient_says_read_only_when_the_journal_is_poisoned() {
+        let mut bench = journaled("poisoned");
+        let dir = std::env::temp_dir().join(format!("saw-orient-poisoned-{}", std::process::id()));
+        std::fs::create_dir(dir.join("journal-head.tmp")).unwrap();
+        let id = bench.host().slots()[0].id().as_str().to_owned();
+        let mut latch = HostLatch::new();
+        let mut store = Store::default();
+        let r = bench.call_tool_result_as(
+            "agent-1",
+            &mut latch,
+            &mut store,
+            "invoke_safe",
+            hold_args(&id, "key-00000001"),
+        );
+        assert!(r.is_error, "{}", r.text);
+        assert!(!bench.writes_on());
+        let r = orient_as(&mut bench, "agent-1", &mut HostLatch::new(), json!({}));
+        let lines = orient_text(&r);
+        assert!(lines[0].ends_with("writes: read-only"), "{}", lines[0]);
+        assert_eq!(saw_of(&r)["writes"], "read_only");
+        assert!(!lines[1].contains("invoke_safe"), "{}", lines[1]);
+        conforms_to_orient_schema(&r);
+    }
+
     /// #544: an intent with no outcome is listed by its `jr-N` handle in the
     /// `unfinished:` line and in `structuredContent.saw.unfinished`.
     #[test]

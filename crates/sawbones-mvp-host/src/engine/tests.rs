@@ -13,7 +13,7 @@ use super::*;
 use crate::daemon_config::PrincipalMap;
 use crate::engine::check::{check_step, UnitView};
 
-fn who(name: &str) -> Principal {
+pub(super) fn who(name: &str) -> Principal {
     Principal {
         agent: name.to_owned(),
         session: SESSION.to_owned(),
@@ -21,7 +21,7 @@ fn who(name: &str) -> Principal {
     }
 }
 
-fn op(kind: &str, target: &str, args: Value) -> OpRequest {
+pub(super) fn op(kind: &str, target: &str, args: Value) -> OpRequest {
     OpRequest {
         op: kind.to_owned(),
         target: target.to_owned(),
@@ -30,7 +30,7 @@ fn op(kind: &str, target: &str, args: Value) -> OpRequest {
     }
 }
 
-fn note(text: &str) -> OpRequest {
+pub(super) fn note(text: &str) -> OpRequest {
     op("note.add", "unit", json!({ "text": text }))
 }
 
@@ -41,9 +41,9 @@ fn rig() -> (SawEngine<MemoryJournal>, Arc<MemoryFacts>) {
     (e, facts)
 }
 
-const KEY: &str = "unit-test-key-01";
+pub(super) const KEY: &str = "unit-test-key-01";
 
-fn mws(r: &Reply) -> Value {
+pub(super) fn mws(r: &Reply) -> Value {
     r.receipt.as_ref().unwrap()["mws"].clone()
 }
 

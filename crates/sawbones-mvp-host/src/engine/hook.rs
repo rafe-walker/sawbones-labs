@@ -29,7 +29,7 @@ use mws_engine::engine::PlanRecord;
 use sawbones_policy::ops::{Lane, LatchNeed, OpKind};
 use serde_json::{json, Map, Value};
 
-use super::domain::SawFacts;
+use super::domain::{SawFacts, UNDO_KIND};
 use crate::journal::Principal as SawPrincipal;
 
 /// The key of the S.A.W.'s section, in the intent's meta and in the receipt.
@@ -106,6 +106,17 @@ impl HostHook for SawHook {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(summary.to_owned());
+        }
+        // A request that was put back is a cancelled job: the person is not
+        // asked about it (#551). The put-back runs newest first, so the
+        // notice to drop is the last one.
+        if step.step.kind == UNDO_KIND
+            && step.step.args.get("how").and_then(Value::as_str) == Some("cancel_job")
+        {
+            self.notices
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop();
         }
         if let Ok(who) = SawPrincipal::new(&ctx.principal.agent) {
             self.facts

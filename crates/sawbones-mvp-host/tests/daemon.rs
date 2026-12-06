@@ -2820,6 +2820,24 @@ fn assert_fenced(w: &World, why: &str, before: &[u8], mirror_before: Option<&[u8
     text
 }
 
+/// There is no option any more: every start fences a legacy journal. A
+/// settled one is set aside, untouched, and the engine's journal starts.
+#[test]
+fn regression_538_the_daemon_always_fences_a_legacy_journal_at_start() {
+    let w = World::new("ej-always");
+    write_legacy_journal(&w.state, 1, false);
+    let before = std::fs::read(legacy_file(&w.state)).unwrap();
+    let d = start(&w, &[("mac-1", current_uid())]);
+    let text = orient_text(&w);
+    assert!(text.contains("engine journal: ready"), "{text}");
+    assert!(text.contains("old journal: set aside, 2 entries"), "{text}");
+    assert!(text.contains("writes: on"), "{text}");
+    d.stop();
+    let aside = named(&w.state.join("journal"), "intents.jrn.saw1.");
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    assert_eq!(std::fs::read(&aside[0]).unwrap(), before);
+}
+
 #[test]
 fn regression_538_fresh_state_starts_an_empty_engine_journal() {
     let w = World::new("ej-fresh");
