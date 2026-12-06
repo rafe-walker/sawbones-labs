@@ -43,7 +43,7 @@ use sawbones_driver_host::{RemoteInstrument, SwapTo, Widening};
 
 use super::vocab_names::{BYTES, CAPTURING, CHUNKS, FILE_BYTES, LAST_BYTE_UNIX_S, QUIET_READS};
 use super::{TapSettings, CLOCK_UNCERTAINTY_NS};
-use crate::host::{DriverRun, SwapFailure, TapReader};
+use crate::host::{DriverFacts, DriverRun, SwapFailure};
 use crate::taps::CaptureState;
 
 /// The most reads that heard something one tap makes in one capture (the tap
@@ -470,9 +470,13 @@ impl Instrument for DriverTap {
     }
 }
 
-impl TapReader for DriverTap {
-    fn capture_state(&self) -> CaptureState {
-        self.capture.state()
+impl DriverFacts for DriverTap {
+    fn dial_effect(&self) -> Option<sawbones_instrument::ConfigEffect> {
+        // No dial: a sensor without settings, or a listen-only tap.
+        Some(sawbones_instrument::ConfigEffect::InstrumentOnly)
+    }
+    fn capture_state(&self) -> Option<CaptureState> {
+        Some(self.capture.state())
     }
 
     fn driver_run(&self) -> Option<DriverRun> {

@@ -127,9 +127,7 @@ impl Attacher for SimAttacher {
             );
             remote.limits = limits();
             remote.write_check = to.write_check;
-            Ok(Driver::Configurable(Box::new(RemoteInstrument::new(
-                remote,
-            )?)))
+            Ok(Driver::Facts(Box::new(RemoteInstrument::new(remote)?)))
         })
     }
 

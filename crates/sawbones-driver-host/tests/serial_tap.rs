@@ -23,7 +23,7 @@ use sawbones_driver_host::{
 };
 use sawbones_instrument::ManualClock;
 use sawbones_instrument::{Clock, Instrument, InstrumentError, InstrumentKind, ListenLink};
-use sawbones_mvp_host::host::TapReader;
+use sawbones_mvp_host::host::DriverFacts;
 use sawbones_mvp_host::taps::driver::{DriverTap, TapCapture};
 use sawbones_mvp_host::taps::{CaptureState, TapSettings};
 use sawbones_reading::{Ident, Observation, UtcNanos};
@@ -218,7 +218,7 @@ fn the_daemon_writes_the_capture_and_the_driver_counts_the_frames() {
     assert_eq!(count(&obs, "capturing"), Some(1));
     // The capture is the raw bytes, written by the daemon.
     assert_eq!(rig.file.captured(), sent);
-    assert_eq!(rig.tap.capture_state(), CaptureState::Capturing);
+    assert_eq!(rig.tap.capture_state(), Some(CaptureState::Capturing));
     assert!(rig.tap.driver_run().is_some());
     assert_eq!(rig.tap.driver_crashes(), 0);
 }
@@ -255,7 +255,10 @@ fn regression_534_the_daemon_stops_the_capture_at_the_byte_cap() {
     });
     assert_eq!(count(&obs, "bytes"), Some(cap));
     assert_eq!(rig.file.captured().len() as u64, cap);
-    assert_eq!(rig.tap.capture_state(), CaptureState::StoppedAtByteCap);
+    assert_eq!(
+        rig.tap.capture_state(),
+        Some(CaptureState::StoppedAtByteCap)
+    );
     // After the final answer the tap says nothing more.
     assert_eq!(rig.tap.poll().unwrap(), Vec::new());
     assert_eq!(rig.tap.driver_crashes(), 0);

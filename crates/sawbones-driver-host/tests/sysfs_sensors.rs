@@ -386,6 +386,7 @@ mod host_loop {
     use sawbones_instrument::{Clock, ManualClock};
     use sawbones_mvp_host::config;
     use sawbones_mvp_host::host::{Driver, DriverRun, Host};
+    use sawbones_mvp_host::readers::NoSettings;
     use sawbones_reading::UtcNanos;
 
     const SECOND: i64 = 1_000_000_000;
@@ -435,7 +436,9 @@ mod host_loop {
                 remote.clock = Arc::new(clock.clone());
                 remote.settings.insert("family".into(), "km003c".into());
                 remote.settings.insert("endpoint".into(), "usbpower".into());
-                Ok(Driver::Sensor(Box::new(RemoteInstrument::new(remote)?)))
+                Ok(Driver::Facts(Box::new(NoSettings(RemoteInstrument::new(
+                    remote,
+                )?))))
             })
         })
     }

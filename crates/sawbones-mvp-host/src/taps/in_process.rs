@@ -21,7 +21,7 @@ use sawbones_serial_tap::{StopReason, Tap, TapConfig, TapCounters};
 
 use super::vocab_names::{CAPTURING, FILE_BYTES, LAST_BYTE_UNIX_S, QUIET_READS, UNFRAMED_RUNS};
 use super::{CaptureState, TapSettings, CLOCK_UNCERTAINTY_NS, MAX_READS_PER_POLL};
-use crate::host::TapReader;
+use crate::host::DriverFacts;
 
 /// Counters the link keeps about the bytes that pass it. Numbers only.
 #[derive(Debug, Default)]
@@ -272,7 +272,7 @@ impl<L: ListenLink, W: Write> Instrument for HostTap<L, W> {
         if h.state == HealthState::Absent && h.link_errors == 0 {
             h.state = HealthState::Degraded;
         }
-        if h.state == HealthState::Ok && !self.capture_state().is_live_and_heard() {
+        if h.state == HealthState::Ok && !self.capture().is_live_and_heard() {
             h.state = HealthState::Degraded;
         }
         h
@@ -289,8 +289,8 @@ impl<L: ListenLink, W: Write> HostTap<L, W> {
     }
 }
 
-impl<L: ListenLink, W: Write> TapReader for HostTap<L, W> {
-    fn capture_state(&self) -> CaptureState {
+impl<L: ListenLink, W: Write> HostTap<L, W> {
+    fn capture(&self) -> CaptureState {
         if self.write_failed {
             return CaptureState::StoppedAtFault;
         }
@@ -301,5 +301,15 @@ impl<L: ListenLink, W: Write> TapReader for HostTap<L, W> {
             None if self.tap.counters().bytes == 0 => CaptureState::NothingHeardYet,
             None => CaptureState::Capturing,
         }
+    }
+}
+
+impl<L: ListenLink, W: Write> DriverFacts for HostTap<L, W> {
+    fn dial_effect(&self) -> Option<sawbones_instrument::ConfigEffect> {
+        // No dial: a sensor without settings, or a listen-only tap.
+        Some(sawbones_instrument::ConfigEffect::InstrumentOnly)
+    }
+    fn capture_state(&self) -> Option<CaptureState> {
+        Some(self.capture())
     }
 }
