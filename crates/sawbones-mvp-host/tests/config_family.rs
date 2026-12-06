@@ -395,9 +395,6 @@ fn regression_534_config_family_unknown_family_without_a_driver_entry_is_refused
 fn regression_534_config_family_unknown_family_takes_no_endpoint_or_kind_specific_key() {
     for extra in [
         "discover = \"/sys/class/hwmon\"\n",
-        "sysfs = \"/sys/x\"\n",
-        "port = \"/dev/x\"\n",
-        "line = \"9600-8N1\"\n",
         "sys_root = \"/sys\"\n",
         "proc_root = \"/proc\"\n",
         "max_seconds = 10\n",

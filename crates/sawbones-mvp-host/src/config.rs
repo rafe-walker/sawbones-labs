@@ -669,6 +669,20 @@ pub enum Endpoint {
     /// No endpoint key: the driver of a [`Kind::Other`] instrument finds its
     /// own device. Nothing of it is in the file.
     Driver,
+    /// The generic endpoint keys of a [`Kind::Other`] instrument (#534
+    /// step 9b.6), from the closed set `port` (with `line`) and `sysfs`.
+    /// At least one is set; with none the endpoint is [`Endpoint::Driver`].
+    /// What the host opens is the intersection with the links the admitted
+    /// manifest declares, and any mismatch is refused when it opens.
+    Generic {
+        /// A serial device path, for a manifest with a `serial` or
+        /// `serial_listen` link.
+        port: Option<PathBuf>,
+        /// The port's line settings, short form (present with `port`).
+        line: Option<String>,
+        /// A device directory, for a manifest with a `sysfs` link.
+        sysfs: Option<PathBuf>,
+    },
 }
 
 impl Endpoint {
@@ -689,6 +703,17 @@ impl Endpoint {
             // The address stays out of every description.
             Endpoint::Bluetooth { adapter, .. } => format!("Bluetooth on {}", adapter.as_str()),
             Endpoint::Driver => "found by its driver".to_owned(),
+            Endpoint::Generic { port, line, sysfs } => {
+                let mut parts = Vec::new();
+                if let Some(port) = port {
+                    let line = line.as_deref().unwrap_or("115200-8N1");
+                    parts.push(format!("{}@{line}", port.display()));
+                }
+                if let Some(dir) = sysfs {
+                    parts.push(dir.display().to_string());
+                }
+                parts.join(" ")
+            }
         }
     }
 }
@@ -1127,20 +1152,42 @@ fn endpoint(raw: &RawInstrument, id: &Ident) -> Result<Endpoint, ConfigError> {
         forbid(raw.net_root.is_some(), "net_root", id, family)?;
     }
     if kind == Kind::Other {
-        // A family the host does not know takes no endpoint key at all: its
-        // driver finds its own device. Any key of a known kind is refused,
-        // so a new key has to be added here on purpose.
+        // A family the host does not know takes only the generic endpoint
+        // keys: `port` (with `line`) and `sysfs`. Any other key of a known
+        // kind is refused, so a new key has to be added here on purpose.
         for (present, key) in [
-            (raw.port.is_some(), "port"),
-            (raw.line.is_some(), "line"),
-            (raw.sysfs.is_some(), "sysfs"),
             (raw.discover.is_some(), "discover"),
             (raw.sys_root.is_some(), "sys_root"),
             (raw.proc_root.is_some(), "proc_root"),
         ] {
             forbid(present, key, id, family)?;
         }
-        return Ok(Endpoint::Driver);
+        if raw.line.is_some() && raw.port.is_none() {
+            return Err(invalid(format!("instrument {id}: 'line' goes with 'port'")));
+        }
+        let port = match raw.port.as_deref() {
+            Some(port) => Some(path(port, &what("port"))?),
+            None => None,
+        };
+        let line = match (&port, &raw.line) {
+            (None, _) => None,
+            (Some(_), Some(line)) => Some(
+                sawbones_serial::SerialSettings::parse(line)
+                    .map_err(|_| {
+                        invalid(format!("instrument {id}: 'line' must look like 115200-8N1"))
+                    })?
+                    .summary(),
+            ),
+            (Some(_), None) => Some("115200-8N1".to_owned()),
+        };
+        let sysfs = match raw.sysfs.as_deref() {
+            Some(dir) => Some(path(dir, &what("sysfs"))?),
+            None => None,
+        };
+        if port.is_none() && sysfs.is_none() {
+            return Ok(Endpoint::Driver);
+        }
+        return Ok(Endpoint::Generic { port, line, sysfs });
     }
     if kind == Kind::Netcheck {
         for (present, key) in [

@@ -437,7 +437,14 @@ impl Attacher for RealAttacher {
             .driver
             .as_ref()
             .ok_or_else(|| "the instrument names no driver".to_owned())?;
-        admit_driver(entry)
+        let to = admit_driver(entry)?;
+        if config.kind == Kind::Other {
+            // A version swap or attach whose links the configuration does
+            // not supply is refused here, before anything runs.
+            generic_plan(&to.driver.manifest, &config.endpoint)
+                .map_err(|why| format!("driver not admitted: {why}"))?;
+        }
+        Ok(to)
     }
 }
 
@@ -525,6 +532,215 @@ pub fn driver_sensor(
             remote.settings.insert("dir_name".to_owned(), name);
         }
     }
+    Ok(Driver::Facts(Box::new(NoSettings(RemoteInstrument::new(
+        remote,
+    )?))))
+}
+
+/// The name of the serial link of a third-party family (`serial` or
+/// `serial_listen` in its manifest).
+pub const GENERIC_PORT_LINK: &str = "port";
+/// The name of the `sysfs` link of a third-party family.
+pub const GENERIC_SYSFS_LINK: &str = "device";
+/// The name of the `command` link of a third-party family.
+pub const GENERIC_COMMAND_LINK: &str = "command";
+
+/// What a third-party family's manifest and its configuration together
+/// allow to be opened (#534 step 9b.6). Built by [`generic_plan`], which
+/// refuses every mismatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericPlan {
+    /// The serial port, its line settings, and whether the link is
+    /// listen-only (`serial_listen`).
+    pub serial: Option<(PathBuf, String, bool)>,
+    /// The device directory for a `sysfs` link.
+    pub sysfs: Option<PathBuf>,
+    /// Whether a `command` link is held (it runs nothing the manifest and
+    /// its safety table do not allow, and the host names no program for it).
+    pub command: bool,
+}
+
+/// Matches the links `manifest` declares against the generic endpoint keys of
+/// `endpoint`, fail closed: a declared `serial` or `serial_listen` link needs
+/// `port`, a `sysfs` link needs `sysfs`, a `command` link needs a safety
+/// table for commands, and a key with no declared link to use it is refused
+/// (no device access nobody uses). A `none` link needs nothing. Opens
+/// nothing.
+///
+/// # Errors
+///
+/// The reason for the first mismatch, in host-written words.
+pub fn generic_plan(manifest: &Manifest, endpoint: &Endpoint) -> Result<GenericPlan, String> {
+    use sawbones_driver_protocol::LinkKind;
+    let (port, line, sysfs) = match endpoint {
+        Endpoint::Generic { port, line, sysfs } => (port.as_ref(), line.as_ref(), sysfs.as_ref()),
+        Endpoint::Driver => (None, None, None),
+        _ => return Err("not a generic endpoint".to_owned()),
+    };
+    let has = |k: LinkKind| manifest.links.contains(&k);
+    let listen = has(LinkKind::SerialListen);
+    if listen && has(LinkKind::Serial) {
+        return Err(
+            "driver not admitted: the manifest declares both a serial and a serial_listen link"
+                .to_owned(),
+        );
+    }
+    let serial = if listen || has(LinkKind::Serial) {
+        let Some(port) = port else {
+            return Err(
+                "the driver declares a serial link and the instrument has no 'port'".into(),
+            );
+        };
+        let line = line.cloned().unwrap_or_else(|| "115200-8N1".to_owned());
+        Some((port.clone(), line, listen))
+    } else {
+        if port.is_some() {
+            return Err(
+                "the instrument has a 'port' and the driver declares no serial link".into(),
+            );
+        }
+        None
+    };
+    let sysfs = if has(LinkKind::Sysfs) {
+        match sysfs {
+            Some(dir) => Some(dir.clone()),
+            None => {
+                return Err(
+                    "the driver declares a sysfs link and the instrument has no 'sysfs'".into(),
+                )
+            }
+        }
+    } else {
+        if sysfs.is_some() {
+            return Err(
+                "the instrument has a 'sysfs' and the driver declares no sysfs link".into(),
+            );
+        }
+        None
+    };
+    let command = has(LinkKind::Command);
+    if command {
+        let is_command_table = match manifest.safety.as_deref() {
+            Some(name) => safety_table(name)?.is_some_and(|t| t.link == LinkKind::Command),
+            None => false,
+        };
+        if !is_command_table {
+            return Err(
+                "the driver declares a command link and its manifest names no command safety table"
+                    .into(),
+            );
+        }
+    }
+    Ok(GenericPlan {
+        serial,
+        sysfs,
+        command,
+    })
+}
+
+/// The links of a third-party driver for `plan`, the serial one opened by
+/// `open_serial` (path, settings, listen-only) and returned with the text
+/// that names it as an endpoint.
+///
+/// # Errors
+///
+/// The refusal of the serial opener, or a line setting that does not parse.
+pub fn generic_links(
+    plan: &GenericPlan,
+    open_serial: impl FnOnce(
+        &Path,
+        &SerialSettings,
+        bool,
+    ) -> Result<(HostLink, String), InstrumentError>,
+) -> Result<(LinkSet, Option<String>), InstrumentError> {
+    let mut links = LinkSet::new();
+    let mut at = None;
+    if let Some((path, line, listen)) = &plan.serial {
+        let settings = SerialSettings::parse(line)
+            .map_err(|_| InstrumentError::Unsupported("line settings"))?;
+        let (link, endpoint) = open_serial(path, &settings, *listen)?;
+        links = links.with(GENERIC_PORT_LINK, link);
+        at = Some(endpoint);
+    }
+    if let Some(dir) = &plan.sysfs {
+        links = links.with(GENERIC_SYSFS_LINK, HostLink::Sysfs(SysfsLink::new(dir)));
+    }
+    if plan.command {
+        // No program is named: the link can run nothing until a later step
+        // gives the configuration a way to name one.
+        links = links.with(
+            GENERIC_COMMAND_LINK,
+            HostLink::Command(CommandLink::new(ProcessExec)),
+        );
+    }
+    Ok((links, at))
+}
+
+/// A third-party family as a driver program, opened from its admitted
+/// manifest's links and the generic endpoint keys of its configuration
+/// ([`generic_plan`]). It gets no capability beyond the manifest's own, no
+/// settings and no dial, and no mark: a serial link is a `serial_listen` one
+/// or a `serial` one whose writes all pass the manifest's safety table (none
+/// named: all denied).
+///
+/// # Errors
+///
+/// The driver is not admitted, the manifest and the configuration do not
+/// match, the port cannot be opened, or the id is refused.
+pub fn driver_generic(
+    config: &InstrumentConfig,
+    entry: &DriverEntry,
+    clock: &Arc<dyn Clock>,
+) -> Result<Driver, InstrumentError> {
+    let to = admit_driver(entry).map_err(InstrumentError::Io)?;
+    driver_generic_with(config, to, clock, |path, settings, listen| {
+        if listen {
+            let port = ListenPort::open(path, settings)?.with_label(&config.label);
+            let at = port.endpoint().to_owned();
+            Ok((HostLink::Listen(Box::new(port)), at))
+        } else {
+            let port = Port::open(path, settings)?.with_label(&config.label);
+            let at = port.endpoint().to_owned();
+            Ok((HostLink::Serial(Box::new(port)), at))
+        }
+    })
+}
+
+/// [`driver_generic`] with the admitted driver given and the serial opener
+/// supplied, for the tests.
+///
+/// # Errors
+///
+/// As [`driver_generic`].
+pub fn driver_generic_with(
+    config: &InstrumentConfig,
+    to: SwapTo,
+    clock: &Arc<dyn Clock>,
+    open_serial: impl FnOnce(
+        &Path,
+        &SerialSettings,
+        bool,
+    ) -> Result<(HostLink, String), InstrumentError>,
+) -> Result<Driver, InstrumentError> {
+    let plan = generic_plan(&to.driver.manifest, &config.endpoint)
+        .map_err(|why| InstrumentError::Io(format!("driver not admitted: {why}")))?;
+    let (links, at) = generic_links(&plan, open_serial)?;
+    let kind = if plan.serial.is_some() {
+        InstrumentKind::SerialSensor
+    } else {
+        InstrumentKind::SysfsSensor
+    };
+    let mut remote = RemoteConfig::new(config.id.clone(), kind, to.driver, to.spawn, links);
+    remote.limits.startup_deadline = Duration::from_secs(15);
+    remote.limits.request_deadline = Duration::from_secs(10);
+    remote.write_check = to.write_check;
+    remote.clock = Arc::clone(clock);
+    // The label is the reading's endpoint, as for a sensor: a port path is
+    // never put in a reading unless the serial link names it.
+    remote.settings.insert(
+        "endpoint".to_owned(),
+        at.unwrap_or_else(|| config.label.as_str().to_owned()),
+    );
     Ok(Driver::Facts(Box::new(NoSettings(RemoteInstrument::new(
         remote,
     )?))))
@@ -1241,6 +1457,12 @@ fn open(
             }
         }
         (Kind::Pinecil, _) => Err(InstrumentError::Unsupported("not a Bluetooth endpoint")),
+        (Kind::Other, _) => {
+            let entry = config.driver.as_ref().ok_or(InstrumentError::Unsupported(
+                "the instrument names no driver",
+            ))?;
+            driver_generic(config, entry, clock)
+        }
         _ => sysfs_reader(config, clock),
     }
 }

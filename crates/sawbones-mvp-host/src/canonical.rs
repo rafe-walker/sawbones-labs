@@ -95,6 +95,23 @@ fn instrument_lines(out: &mut String, i: &InstrumentConfig) {
         }
         // No endpoint key of a third-party family: nothing to write.
         Endpoint::Driver => {}
+        // The generic keys of a third-party family, in a fixed order, each
+        // only when present.
+        Endpoint::Generic {
+            port,
+            line: l,
+            sysfs,
+        } => {
+            if let Some(port) = port {
+                line("port", &port.display().to_string());
+            }
+            if let Some(l) = l {
+                line("line", l);
+            }
+            if let Some(dir) = sysfs {
+                line("sysfs", &dir.display().to_string());
+            }
+        }
     }
     match &i.port_mark {
         None => line("mark", "none"),
