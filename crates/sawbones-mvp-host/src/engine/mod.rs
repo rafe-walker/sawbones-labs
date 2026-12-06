@@ -22,6 +22,7 @@
 pub mod check;
 mod domain;
 mod facts;
+mod holds;
 mod hook;
 pub mod lane;
 mod principal;
@@ -35,7 +36,6 @@ use mws_engine::config::EngineConfig;
 use mws_engine::domain::{Ctx, Problem};
 use mws_engine::engine::{Engine, PlanRecord, PlanRefusal};
 use mws_engine::file_journal::FileJournal;
-use mws_engine::hold::MemoryHolds;
 use mws_engine::idempotency::RebuildError;
 use mws_engine::journal::{
     AtomicBatch, AtomicResult, Intent as EngineIntent, Journal, JournalError, Mode,
@@ -61,8 +61,9 @@ pub use check::{
 };
 pub use domain::{kind_is_served, latch_subject, latch_word, op_request, SawDomain, SawFacts};
 pub use facts::{LiveFacts, MemoryFacts, World};
+pub use holds::{SawHolds, MAX_HOLDS};
 pub use hook::{saw_view, SawHook, SAW_KEY};
-pub use lane::{HoldStore, Lane, Note, NoteLog, MAX_HOLDS, MAX_NOTES};
+pub use lane::{Lane, Note, NoteLog, MAX_NOTES};
 pub use principal::{connection_id, SawPrincipals, SESSION};
 
 use crate::journal::{Digest32, Guarantee, IdemKey, Principal as SawPrincipal};
@@ -76,18 +77,17 @@ mod tests;
 /// plans, 32 live plans per principal and 256 in all, 1024 lapsed ids
 /// remembered, keys to 128 bytes, and the commit tool `invoke_safe`.
 ///
-/// The two hold limits (900 s, 4) are the engine's defaults and are not yet
-/// the S.A.W.'s: its holds have no time to live and are capped at
-/// [`MAX_HOLDS`] in all. They matter once holds move onto the
-/// engine's hold store (stage 6); until then the domain's own store applies.
+/// The two hold limits are the S.A.W.'s own: its holds have no time to live
+/// (`u64::MAX` ms) and a principal may hold [`MAX_HOLDS`], which is also the
+/// most in all (the store's total cap, set where the store is built).
 #[must_use]
 pub fn saw_config() -> EngineConfig {
     EngineConfig {
         max_steps: MAX_STEPS,
         plan_ttl_ms: PLAN_TTL_MS,
         max_plans_per_principal: MAX_PLANS_PER_PRINCIPAL,
-        hold_max_ttl_ms: 900_000,
-        max_holds_per_principal: 4,
+        hold_max_ttl_ms: u64::MAX,
+        max_holds_per_principal: MAX_HOLDS,
         max_key_len: 128,
         max_live_plans: MAX_LIVE_PLANS,
         max_lapsed_ids: MAX_LAPSED_IDS,
@@ -283,7 +283,7 @@ struct RawOp {
 
 /// The engine, its domain and its hook, wired the S.A.W.'s way.
 pub struct SawEngine<J: Journal> {
-    engine: Engine<SawDomain, J, MemoryHolds>,
+    engine: Engine<SawDomain, J, SawHolds>,
     facts: Arc<dyn SawFacts>,
     live: Option<Arc<LiveFacts>>,
     direct: Arc<AtomicBool>,
@@ -421,12 +421,12 @@ impl<J: Journal> SawEngine<J> {
             return Err(SetupError::NotOrdered);
         }
         let config = saw_config();
-        let holds = MemoryHolds::from_config(&config);
+        let holds = SawHolds::new(&config);
         let direct = Arc::new(AtomicBool::new(false));
         let notices = Arc::new(Mutex::new(Vec::new()));
         let engine = Engine::new(
             config,
-            SawDomain::new(facts.clone(), random_start()),
+            SawDomain::new(facts.clone(), random_start(), holds.clone()),
             journal,
             holds,
         )
@@ -445,12 +445,12 @@ impl<J: Journal> SawEngine<J> {
 
     /// The engine, for reads.
     #[must_use]
-    pub fn engine(&self) -> &Engine<SawDomain, J, MemoryHolds> {
+    pub fn engine(&self) -> &Engine<SawDomain, J, SawHolds> {
         &self.engine
     }
 
     /// The engine, for the journal's owner (restart settlement).
-    pub fn engine_mut(&mut self) -> &mut Engine<SawDomain, J, MemoryHolds> {
+    pub fn engine_mut(&mut self) -> &mut Engine<SawDomain, J, SawHolds> {
         &mut self.engine
     }
 
@@ -500,6 +500,26 @@ impl<J: Journal> SawEngine<J> {
         }
     }
 
+    /// Presents, for each step, the fence of the caller's own hold on the
+    /// step's target, so the engine's hold check at commit lets the holder
+    /// through and refuses anyone else (and the holder, if the hold lapsed or
+    /// was taken again). Hold steps name the hold itself and present none.
+    fn fence(&self, who: &EnginePrincipal, steps: &mut [Step]) {
+        for s in steps {
+            if matches!(
+                OpKind::parse(&s.kind),
+                Some(OpKind::HoldAcquire | OpKind::HoldRelease) | None
+            ) {
+                continue;
+            }
+            if let Some(t) = s.target.clone() {
+                if let Some(f) = self.engine.holds().fence_of(who, &t) {
+                    s.fences.insert(t, f);
+                }
+            }
+        }
+    }
+
     /// Plans `ops` for `who` with an optional guarantee floor. The guarantee
     /// is the strongest the kinds allow (`check::strongest`); a floor above
     /// it, and any `compensated` floor, is refused naming the strongest.
@@ -516,7 +536,8 @@ impl<J: Journal> SawEngine<J> {
         ops: &[OpRequest],
         floor: Option<Guarantee>,
     ) -> Result<PlanRecord, PlanRefusal> {
-        let (steps, guarantee) = steps_for(ops, floor)?;
+        let (mut steps, guarantee) = steps_for(ops, floor)?;
+        self.fence(who, &mut steps);
         let ctx = Ctx {
             principal: who,
             now_ms,
@@ -822,10 +843,11 @@ impl<J: Journal> SawEngine<J> {
         // One step, planned and committed in one engine call that takes no
         // slot in the live-plan table (a direct write is never refused by
         // the caps, #489).
-        let (steps, guarantee) = match steps_for(std::slice::from_ref(op), None) {
+        let (mut steps, guarantee) = match steps_for(std::slice::from_ref(op), None) {
             Ok(x) => x,
             Err(r) => return self.plan_refusal(who, now_ms, &items, &r),
         };
+        self.fence(who, &mut steps);
         self.direct.store(true, Ordering::SeqCst);
         let result = self
             .engine

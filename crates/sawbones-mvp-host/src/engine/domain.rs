@@ -20,6 +20,7 @@ use mws_engine::domain::{
     Applied, BatchCheck, Check, Ctx, Domain, Problem, Resolved, Staged, Vocabulary,
 };
 use mws_engine::engine::PlannedStep;
+use mws_engine::hold::Hold;
 use mws_engine::step::Step;
 use mws_engine::version::Version;
 use sawbones_policy::ops::OpKind;
@@ -27,7 +28,8 @@ use sawbones_reading::UtcNanos;
 use serde_json::{json, Value};
 
 use super::check::{self, HoldInfo, LatchStamp, OpRequest, StepVerdict, UnitView, VOCAB_VERSION};
-use super::lane::{HoldStore, Landed, Lane, NoteLog, Undo};
+use super::holds::SawHolds;
+use super::lane::{Landed, Lane, NoteLog, Undo};
 use crate::capture;
 use crate::journal::Principal as SawPrincipal;
 use crate::operator::{NodeInfo, Seen};
@@ -109,6 +111,9 @@ pub const fn kind_is_served(kind: OpKind) -> bool {
 pub struct SawDomain {
     facts: Arc<dyn SawFacts>,
     lane: Lane,
+    /// The holds a release took in the last commits, to put back if the list
+    /// is rolled back. A list has at most 64 steps, so 64 are kept.
+    released: Vec<Hold>,
 }
 
 impl std::fmt::Debug for SawDomain {
@@ -142,10 +147,10 @@ impl UnitView for View<'_> {
         self.facts.handle_version(who, handle)
     }
     fn hold_on(&self, instrument: &str) -> Option<HoldInfo> {
-        self.lane.holds.on(instrument).cloned()
+        self.lane.holds.on(instrument)
     }
     fn hold(&self, id: &str) -> Option<HoldInfo> {
-        self.lane.holds.get(id).cloned()
+        self.lane.holds.get(id)
     }
     fn outcome_unknown(&self, target: &str) -> bool {
         self.facts.outcome_unknown(target)
@@ -232,18 +237,20 @@ pub fn latch_subject(who: &SawPrincipal) -> String {
 
 impl SawDomain {
     /// A domain with an empty lane over `facts`; job handles start above
-    /// `job_start`.
+    /// `job_start`. `holds` is the engine's hold store (the same one the
+    /// engine is built with).
     #[must_use]
-    pub fn new(facts: Arc<dyn SawFacts>, job_start: u64) -> Self {
+    pub fn new(facts: Arc<dyn SawFacts>, job_start: u64, holds: SawHolds) -> Self {
         Self {
             facts,
-            lane: Lane::new(job_start),
+            lane: Lane::new(job_start, holds),
+            released: Vec::new(),
         }
     }
 
     /// The holds (`hd-N`).
     #[must_use]
-    pub fn holds(&self) -> &HoldStore {
+    pub fn holds(&self) -> &SawHolds {
         &self.lane.holds
     }
 
@@ -384,9 +391,14 @@ impl Domain for SawDomain {
                 }])
             }
         };
-        // The S.A.W.'s steps have no handles and no engine fences: a hold is
-        // the domain's own state, not an engine hold (until stage 6).
-        if step.bind.is_some() || !step.fences.is_empty() {
+        // The S.A.W.'s steps have no handles. A fence is the host's own: the
+        // fence of the caller's hold on the step's target, put there when the
+        // plan was made (never another target's, never a client's).
+        let own_fence_only = step
+            .fences
+            .keys()
+            .all(|t| step.target.as_deref() == Some(t.as_str()));
+        if step.bind.is_some() || !own_fence_only {
             return refused(
                 index,
                 "invalid_arguments",
@@ -470,7 +482,7 @@ impl Domain for SawDomain {
                         .as_deref()
                         .and_then(|t| self.lane.holds.get(t))
                         .filter(|h| h.principal == who)
-                        .map(|h| h.instrument.clone()),
+                        .map(|h| h.instrument),
                     _ => None,
                 };
                 if let Some(instrument) = instrument {
@@ -542,21 +554,40 @@ impl Domain for SawDomain {
         })?;
         let target = step.step.target.as_deref().unwrap_or("");
         if step.step.kind == UNDO_KIND {
-            return self.undo(step, &who, target);
+            return self.undo(ctx, step, target);
         }
         let kind = OpKind::parse(&step.step.kind);
         let tripped = !self.facts.latch_stamp(&who).clear;
-        let landed: Landed = self
-            .lane
-            .run(kind, target, &step.step.args, &who, tripped, &*self.facts)
-            .map_err(|code| {
-                problem(
-                    Some(step.index),
-                    code,
-                    &format!("the step could not run ({code})"),
-                    "nothing was changed by this step",
-                )
-            })?;
+        let run = match kind {
+            Some(OpKind::HoldAcquire) => {
+                self.lane
+                    .holds
+                    .run_acquire(ctx.principal, target, ctx.now_ms)
+            }
+            Some(OpKind::HoldRelease) => self
+                .lane
+                .holds
+                .run_release(ctx.principal, target, ctx.now_ms)
+                .map(|(landed, hold)| {
+                    self.released.retain(|h| h.id != hold.id);
+                    self.released.push(hold);
+                    if self.released.len() > 64 {
+                        self.released.remove(0);
+                    }
+                    landed
+                }),
+            _ => self
+                .lane
+                .run(kind, target, &step.step.args, &who, tripped, &*self.facts),
+        };
+        let landed: Landed = run.map_err(|code| {
+            problem(
+                Some(step.index),
+                code,
+                &format!("the step could not run ({code})"),
+                "nothing was changed by this step",
+            )
+        })?;
         let summary = landed
             .notice
             .clone()
@@ -596,12 +627,7 @@ impl Domain for SawDomain {
 }
 
 impl SawDomain {
-    fn undo(
-        &mut self,
-        step: &Resolved,
-        who: &SawPrincipal,
-        target: &str,
-    ) -> Result<Applied, Problem> {
+    fn undo(&mut self, ctx: &Ctx<'_>, step: &Resolved, target: &str) -> Result<Applied, Problem> {
         let how = step
             .step
             .args
@@ -610,19 +636,20 @@ impl SawDomain {
             .unwrap_or("keep");
         let at = self.facts.now();
         let landed = match how {
-            "release_hold" => Undo::ReleaseHold(target.to_owned()),
+            "release_hold" => {
+                self.lane
+                    .holds
+                    .undo_acquire(ctx.principal, target, ctx.now_ms);
+                Undo::None
+            }
             "restore_hold" => {
-                let instrument = step
-                    .step
-                    .args
-                    .get("instrument")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                Undo::RestoreHold(HoldInfo {
-                    id: target.to_owned(),
-                    instrument: instrument.to_owned(),
-                    principal: who.clone(),
-                })
+                // The hold as the release took it (id, fence), kept in memory:
+                // the journaled `before` has only the id and the instrument.
+                if let Some(i) = self.released.iter().position(|h| h.id == target) {
+                    let hold = self.released.remove(i);
+                    self.lane.holds.undo_release(&hold, ctx.now_ms);
+                }
+                Undo::None
             }
             "remove_note" => Undo::RemoveNote(target.to_owned()),
             "cancel_job" => Undo::CancelJob(target.to_owned()),
