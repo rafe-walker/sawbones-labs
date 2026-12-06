@@ -62,7 +62,7 @@ use sawbones_mcp::sterile::is_design_decimal;
 use sawbones_reading::UtcNanos;
 
 use crate::config::Placement;
-use crate::host::Host;
+use crate::host::{Host, Slot};
 use crate::jobs::JobIds;
 use crate::journal::Principal;
 use crate::store::decimal::{cmp_dec, parse as parse_dec};
@@ -279,6 +279,26 @@ pub struct NodeInfo {
     pub hand_held: bool,
     /// Whether the meter could be applying a stimulus.
     pub stimulus: Stimulus,
+    /// When the meter was last seen on a current function, if within
+    /// [`JACK_NOTE_S`] seconds: the lead may still be in a current jack,
+    /// which the host cannot see (design 9.8).
+    pub current_seen_ns: Option<i64>,
+}
+
+/// How long after a current function the host keeps telling the person to
+/// check the lead's jack: 24 hours.
+pub const JACK_NOTE_S: i64 = 24 * 3600;
+
+/// The words that follow an instruction when the meter was on a current
+/// function lately, or an empty string.
+#[must_use]
+pub fn jack_note(node: &NodeInfo, instrument: &str) -> String {
+    node.current_seen_ns.map_or_else(String::new, |ns| {
+        format!(
+            " {instrument} was on a current function until {}: check which jack its lead is in before you probe.",
+            UtcNanos::from_unix_nanos(ns).to_rfc3339()
+        )
+    })
 }
 
 /// The node `name` as the signed configuration and the host describe it.
@@ -295,11 +315,18 @@ pub fn node_info(host: &Host, name: &str) -> Option<NodeInfo> {
         Some(Some(ConfigEffect::AppliesStimulus)) => Stimulus::Applied,
         _ => Stimulus::Unknown,
     };
+    let now_ns = host.now().as_unix_nanos();
+    let current_seen_ns = host
+        .slot(instrument)
+        .and_then(Slot::last_on_current)
+        .map(UtcNanos::as_unix_nanos)
+        .filter(|ns| now_ns.saturating_sub(*ns) <= JACK_NOTE_S.saturating_mul(1_000_000_000));
     Some(NodeInfo {
         source: node.source.as_str().to_owned(),
         noise_floor: node.noise_floor.text().to_owned(),
         hand_held: node.placement == Placement::ByHand,
         stimulus,
+        current_seen_ns,
     })
 }
 
@@ -891,6 +918,7 @@ mod tests {
             noise_floor: floor.into(),
             hand_held: true,
             stimulus,
+            current_seen_ns: None,
         }
     }
 

@@ -339,6 +339,8 @@ pub struct RemoteInstrument {
     refused: Option<Identity>,
     pending: VecDeque<Observation>,
     dial: Option<ConfigEffect>,
+    /// Whether the dial is on a current function, known only when `dial` is.
+    dial_current: Option<bool>,
     refusals: u32,
     withheld: Option<String>,
     closed: bool,
@@ -371,6 +373,7 @@ impl RemoteInstrument {
             refused: None,
             pending: VecDeque::new(),
             dial: None,
+            dial_current: None,
             refusals: 0,
             withheld: None,
             closed: false,
@@ -411,6 +414,13 @@ impl RemoteInstrument {
     /// manifest (never by the driver's own word for a class).
     pub fn dial_effect(&self) -> Option<ConfigEffect> {
         self.dial
+    }
+
+    /// Whether the dial was on a current function (`curr_dc`, `curr_ac`) at
+    /// the last successful read, on the same terms as [`Self::dial_effect`]:
+    /// `None` whenever that is unknown.
+    pub fn on_current_function(&self) -> Option<bool> {
+        self.dial_current
     }
 
     /// The running process id, if any.
@@ -744,12 +754,14 @@ impl RemoteInstrument {
         let manifest_effect = |f: &str| manifest.setting_effect("function", f);
         let Some(table) = self.check.dial_table() else {
             self.dial = reported.and_then(manifest_effect);
+            self.dial_current = self.dial.and(reported).map(is_current_function);
             return false;
         };
         let seen = self.links.take_dial();
         let verdict =
             crate::dial::judge(table, reported, &seen.replies, seen.clean, manifest_effect);
         self.dial = verdict.effect;
+        self.dial_current = verdict.effect.and(reported).map(is_current_function);
         verdict.disagreed
     }
 
@@ -801,6 +813,7 @@ impl Instrument for RemoteInstrument {
         // Unknown until a read succeeds: a failed poll never leaves an old
         // dial position standing.
         self.dial = None;
+        self.dial_current = None;
         self.ensure_running()?;
         // Only a FUNC? exchange that starts after this point counts (#586).
         // The reset comes before the drain, so a FUNC? the drain lets the
@@ -920,4 +933,9 @@ impl Drop for RemoteInstrument {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// Whether a function name of the manifest is a current function.
+fn is_current_function(name: &str) -> bool {
+    matches!(name, "curr_dc" | "curr_ac")
 }

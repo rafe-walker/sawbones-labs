@@ -1069,6 +1069,7 @@ fn node_facts() -> Facts {
             noise_floor: "0.010".into(),
             hand_held: true,
             stimulus: operator::Stimulus::No,
+            current_seen_ns: None,
         },
     );
     // A fresh reading with the probe on nothing.
@@ -1093,6 +1094,68 @@ fn request(target: &str, args: Value, key: &str) -> Value {
         "ops": [{ "op": "operator.request", "target": target, "args": args }],
         "idempotency_key": key,
     })
+}
+
+/// #551: a request that landed but whose proof could not be journaled is
+/// reported unknown, and the job still waits only with the host's
+/// instruction in the reply (else the person is never asked and nobody can
+/// tell); a job that was put back has no instruction.
+#[test]
+fn regression_551_a_landed_request_whose_proof_is_lost_still_carries_its_instruction() {
+    let (mut l, _d) = lane("op-proof-lost");
+    let f = node_facts();
+    // Intent and started marker go through; the proof write fails.
+    l.journal.as_mut().unwrap().fail_after(2, FailAt::HalfLine);
+    let r = run(
+        &mut l,
+        "agent-1",
+        &f,
+        request("rail_5v", request_args(), "key-00000001"),
+    );
+    let waiting = l
+        .lane
+        .jobs()
+        .jobs()
+        .iter()
+        .any(|j| j.state == operator::JobState::Waiting);
+    assert_eq!(
+        waiting,
+        r.line
+            .contains("Ask the person at the S.A.W.: Put a probe on rail_5v"),
+        "a waiting job is the one the person must be asked about: {}",
+        r.line
+    );
+    assert_ne!(mws(&r)["outcome"], "applied", "{}", r.line);
+}
+
+/// #550: after the meter was on a current function the instruction also says
+/// to check which jack the lead is in (design 9.8); otherwise it does not.
+#[test]
+fn regression_550_the_instruction_says_to_check_the_jack_after_a_current_function() {
+    let (mut l, _d) = lane("op-jack");
+    let mut f = node_facts();
+    let r = run(
+        &mut l,
+        "agent-1",
+        &f,
+        request("rail_5v", request_args(), "key-00000001"),
+    );
+    assert!(!r.line.contains("check which jack"), "{}", r.line);
+    f.nodes.get_mut("rail_5v").unwrap().current_seen_ns = Some(1_000_000_000);
+    let r = run(
+        &mut l,
+        "agent-1",
+        &f,
+        request("rail_5v", request_args(), "key-00000002"),
+    );
+    assert!(!r.is_error, "{}", r.line);
+    assert!(
+        r.line
+            .contains("meter was on a current function until 1970-01-01T00:00:01")
+            && r.line.contains("check which jack its lead is in"),
+        "{}",
+        r.line
+    );
 }
 
 #[test]
