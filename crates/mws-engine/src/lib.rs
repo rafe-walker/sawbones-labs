@@ -22,8 +22,9 @@
 //!
 //! The traits and types come first ([`domain`], [`journal`], [`hold`],
 //! [`principal`], [`receipt`], [`step`], [`version`], [`config`]) so that other hosts can
-//! build against them; the plan, commit and journal code moves here from
-//! `sawbones-mvp-host` in later pull requests.
+//! build against them. The journals ([`file_journal`] on Unix, [`memory_journal`]) and
+//! the [`idempotency`] index are here; the plan-then-commit [`engine`] drives them; S.A.W.'s own plan and
+//! commit code moves onto it in later pull requests.
 //!
 //! ## Stability
 //!
@@ -34,8 +35,15 @@
 pub mod config;
 pub mod conformance;
 pub mod domain;
+pub mod engine;
+#[cfg(unix)]
+pub mod file_journal;
+#[cfg(unix)]
+mod fsutil;
 pub mod hold;
+pub mod idempotency;
 pub mod journal;
+pub mod memory_journal;
 pub mod principal;
 pub mod receipt;
 pub mod step;

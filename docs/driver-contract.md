@@ -6,7 +6,7 @@ Status: **draft for the owner's review, 5 December 2026**, with the fixes from i
 
 The [project document](project-document.md) has two kinds of instrument: **modules** (a small board with its own sensor and manifest, on USB-C, speaking the module protocol) and **bought devices**, each reached through "one out-of-process driver per family: probe, open, describe, read, invoke, subscribe, health, close" (module standard, layer 4). Its Rust section adds: outside tools run as sandboxed child processes behind one typed driver protocol, and GPL code never links into the Apache-2.0 daemon.
 
-What was built for the MVP is a third kind: readers compiled into `saw-bench` (soon `sawd`). Every instrument anyone adds means a new build of the core, every user carries every reader, and a crash in a reader is a crash in the core. That is the drift this contract removes.
+What was built for the MVP is a third kind: readers compiled into `sawd`. Every instrument anyone adds means a new build of the core, every user carries every reader, and a crash in a reader is a crash in the core. That is the drift this contract removes.
 
 ## The shape in one paragraph
 

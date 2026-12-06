@@ -10,9 +10,15 @@ on:
   # would run everything a second time.
   push:
     branches: [main]
+  # A pull request runs only the minimum that keeps main sane: `changes`,
+  # `quick`, `build` and `test`, feeding `ci-ok`. Every other job runs on a
+  # push to main, nightly and in the merge queue, and a red run there opens
+  # an issue (main-red.yml), fixed forward (#581).
   pull_request:
-    # ready_for_review runs the slow jobs that drafts skip.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: "5 2 * * *"
+  workflow_dispatch:
   # GitHub's merge queue tests each pull request on top of main and the pull
   # requests ahead of it; the mcp-check annotation guard compares with the
   # merge group's base (#463).
@@ -42,10 +48,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read # reads the draft's run for the same commit (#565)
     outputs:
       code: ${{ steps.classify.outputs.code }}
-      reuse: ${{ steps.reuse.outputs.reuse }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,37 +79,11 @@ jobs:
           case "$code" in true|false) ;; *) code=true ;; esac
           echo "event=$EVENT range=${range:-none} code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
-      - name: Reuse the draft's results when a draft is marked ready (#565)
-        # Marking a draft ready used to cancel the draft's run and rerun every
-        # job. Now, if an earlier run of this workflow on the SAME head commit
-        # finished with conclusion `success` (every job passed or was skipped),
-        # reuse it: only `arm64` and `install-to-working` run, and `ci-ok`
-        # accepts the rest as skipped. Any doubt (no such run, API error, the
-        # draft run still going or cancelled) means reuse=false: run everything.
-        id: reuse
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          reuse=false
-          if [ "$EVENT" = pull_request ] && [ "$ACTION" = ready_for_review ] && [ -n "$HEAD_SHA" ]; then
-            if n="$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
-                -f head_sha="$HEAD_SHA" -f event=pull_request -f status=completed -F per_page=100 \
-                --jq '[.workflow_runs[] | select(.conclusion == "success" and .head_sha == env.HEAD_SHA and (.id | tostring) != env.RUN_ID and .path == ".github/workflows/ci.yml")] | length' 2>/dev/null)"; then
-              [ "${n:-0}" -ge 1 ] 2>/dev/null && reuse=true
-            fi
-          fi
-          echo "event=$EVENT action=$ACTION reuse=$reuse"
-          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
 
   quick:
     name: "quick (fmt, scripts, unit, no compile)"
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true'
     # Pinned to ubuntu-24.04, not ubuntu-latest: the access kit's sudoers file needs classic (C) sudo 1.9.10 or
     # newer, and ubuntu-latest now carries sudo-rs (visudo-rs 0.2.13 refuses "regular expressions are
     # not supported"). ubuntu-24.04 has classic sudo, like the brain's Raspberry Pi OS (sudo 1.9.16).
@@ -143,11 +121,11 @@ jobs:
       - name: Self-test the systemd unit check
         if: ${{ !cancelled() }}
         run: ci/check_systemd_unit.sh --self-test
-      - name: Verify saw-bench.service (only the missing-binary complaint is allowed)
+      - name: Verify sawd.service (only the missing-binary complaint is allowed)
         if: ${{ !cancelled() }}
         run: |
           set -o pipefail
-          ci/check_systemd_unit.sh deploy/brain/saw-bench.service | tee "$RUNNER_TEMP/unit.log"
+          ci/check_systemd_unit.sh deploy/brain/sawd.service | tee "$RUNNER_TEMP/unit.log"
       - name: Summary of the systemd unit
         if: ${{ !cancelled() }}
         env:
@@ -158,7 +136,7 @@ jobs:
             echo
             echo "| Unit | systemd | Result |"
             echo "| --- | --- | --- |"
-            echo "| \`deploy/brain/saw-bench.service\` | $(systemd-analyze --version | head -n 1) | ${JOB_STATUS} |"
+            echo "| \`deploy/brain/sawd.service\` | $(systemd-analyze --version | head -n 1) | ${JOB_STATUS} |"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Show shellcheck
         if: ${{ !cancelled() }}
@@ -192,7 +170,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Self-test the sim smoke's checkers against canned bad replies
         if: ${{ !cancelled() }}
-        run: python3 -I ci/test_smoke_saw_bench.py
+        run: python3 -I ci/test_smoke_sawd.py
       - name: Self-test the HTTP bridge against a fake server
         if: ${{ !cancelled() }}
         run: python3 -I ci/mcp_conformance_bridge.py --self-test
@@ -200,7 +178,7 @@ jobs:
   sudo-rs-refusal:
     name: installer refuses sudo-rs (capability check only)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # On purpose ubuntu-latest, whose sudo is sudo-rs: the installer's capability check (sudo -V and
     # visudo -V must both report classic sudo 1.9.10 or newer) must refuse here, with its message.
     # Only that check runs: a dry run as an ordinary user, stopping at the first refusal. If the image
@@ -233,7 +211,7 @@ jobs:
   build:
     name: "build (x86: clippy, rustdoc, doc tests, test archive)"
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -266,17 +244,17 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace --locked
-      - name: Build saw-bench (debug; the bench-sim job runs it)
-        run: cargo build --locked -p sawbones-mvp-host --bin saw-bench
-      - name: Build saw-fake-bench (debug; the triage-harness job runs it)
-        run: cargo build --locked -p sawbones-bench-fakes --bin saw-fake-bench
+      - name: Build sawd (debug; the bench-sim job runs it)
+        run: cargo build --locked -p sawbones-mvp-host --bin sawd
+      - name: Build sawd-fake (debug; the triage-harness job runs it)
+        run: cargo build --locked -p sawbones-fakes --bin sawd-fake
       - name: Pack the debug binaries
         # The tests run `target/debug/<bin>` by the absolute path baked in at
         # compile time (CARGO_BIN_EXE_*), so the test jobs unpack these at the
         # same place. A tar keeps the executable bits.
         run: |
-          test -x target/debug/saw-bench
-          test -x target/debug/saw-fake-bench
+          test -x target/debug/sawd
+          test -x target/debug/sawd-fake
           find target/debug -maxdepth 1 -type f -perm -u+x | tar -cf debug-bins.tar -T -
           ls -l nextest-archive.tar.zst debug-bins.tar
       - name: Upload the test archive and the debug binaries
@@ -291,7 +269,7 @@ jobs:
 
   test:
     name: "test (x86, shard ${{ matrix.part }}/2)"
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -337,13 +315,13 @@ jobs:
       - name: Unpack the debug binaries where the tests expect them
         run: |
           tar -xf "$RUNNER_TEMP/build/debug-bins.tar" -C "$GITHUB_WORKSPACE"
-          test -x target/debug/saw-bench
+          test -x target/debug/sawd
           mkdir -p target/tmp
       - name: Run this shard of the workspace tests from the archive (no compile)
         env:
           PART: ${{ matrix.part }}
-          # The fake-bench tests would otherwise run `cargo build` for saw-bench.
-          SAW_BENCH_BIN: ${{ github.workspace }}/target/debug/saw-bench
+          # The fake-bench tests would otherwise run `cargo build` for sawd.
+          SAWD_BIN: ${{ github.workspace }}/target/debug/sawd
         run: |
           set -o pipefail
           cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/build/nextest-archive.tar.zst" --workspace-remap . \
@@ -376,7 +354,7 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 2 }}
         run: |
           set -o pipefail
-          ci/run_root_daemon_tests.sh --extracted "$RUNNER_TEMP/nx" --saw-bench "$GITHUB_WORKSPACE/target/debug/saw-bench" 2>&1 | tee "$RUNNER_TEMP/root-daemon.log"
+          ci/run_root_daemon_tests.sh --extracted "$RUNNER_TEMP/nx" --sawd "$GITHUB_WORKSPACE/target/debug/sawd" 2>&1 | tee "$RUNNER_TEMP/root-daemon.log"
       - name: Summary of the root-only daemon tests
         if: ${{ !cancelled() && matrix.part == 2 }}
         run: |
@@ -420,7 +398,7 @@ jobs:
   arm64:
     name: "arm64 (clippy, test, brain binaries)"
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -428,7 +406,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test the binary-list script
-        run: python3 -I ci/test_bench_mvp_bins.py
+        run: python3 -I ci/test_saw_mvp_bins.py
       - name: Install the pinned Rust toolchain
         # rustup reads rust-toolchain.toml: version, components and profile.
         run: |
@@ -450,9 +428,9 @@ jobs:
         run: cargo nextest run --profile ci --workspace --locked
       - name: Doc tests
         run: cargo test --doc --workspace --locked
-      - name: Build every binary of the packages in ci/bench-mvp-bins.txt
+      - name: Build every binary of the packages in ci/saw-mvp-bins.txt
         run: |
-          python3 -I ci/bench_mvp_bins.py ci/bench-mvp-bins.txt "$RUNNER_TEMP/bench-mvp-bins" \
+          python3 -I ci/saw_mvp_bins.py ci/saw-mvp-bins.txt "$RUNNER_TEMP/saw-mvp-bins" \
             > "$RUNNER_TEMP/bins.md"
           cat "$RUNNER_TEMP/bins.md"
       - name: Summary of the brain binaries
@@ -467,18 +445,36 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # The commit is in the name so a binary can be traced to the code that built it.
-          name: bench-mvp-bins-aarch64-${{ github.sha }}
-          path: ${{ runner.temp }}/bench-mvp-bins/
+          name: saw-mvp-bins-aarch64-${{ github.sha }}
+          path: ${{ runner.temp }}/saw-mvp-bins/
           if-no-files-found: error
           retention-days: 30
 
   install-to-working:
-    name: "install to working (aarch64, real systemd unit, MCP session)"
+    name: "install to working (aarch64, real systemd unit, MCP session): ${{ matrix.leg }}"
     needs: [changes, arm64]
-    if: ${{ needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
-    # Slow: skipped on draft pull requests; runs when the PR is ready and on main.
+    # The legs run in parallel, each on its own clean runner (#565). Most of the
+    # old single job's 23 minutes was the three-doors checks waiting on real
+    # timers and on saw-ctl's whole-machine tripwire manifest, so those checks
+    # are split across legs. Together the legs run exactly the same checks.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: install and MCP session
+            args: --no-doors
+          - leg: doors 1, 2, saw-ctl, boot unit
+            args: --doors=aa_check_login_limits,aa_check_ssh_limits,aa_check_device_filter,aa_check_side_doors,aa_check_saw_ctl,aa_check_boot_unit
+          - leg: door 3 root window
+            args: --doors=aa_check_root_window_refusals,aa_check_root_window
+          - leg: door 3 one-minute timer
+            args: --doors=aa_check_window_timer
+          - leg: door 3 stuck command
+            args: --doors=aa_check_lock_hold
+    # Slow: not run on pull requests; runs on main, nightly and in the merge queue (#581).
     # The free arm64 runner: the brain's CPU family. It is a stand-in for the
     # brain, not the brain: see the limits in the summary.
     steps:
@@ -491,22 +487,27 @@ jobs:
           ci/install_to_working.sh --self-test
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bench-mvp-bins-aarch64-${{ github.sha }}
+          name: saw-mvp-bins-aarch64-${{ github.sha }}
           path: ${{ runner.temp }}/bins
-      - name: Check the release saw-bench from the arm64 job against its sums
+      - name: Check the release sawd from the arm64 job against its sums
         # Built once, in the arm64 job; this job installs that binary.
         run: |
           cd "$RUNNER_TEMP/bins"
           sha256sum --check SHA256SUMS
-          chmod +x saw-bench
+          chmod +x sawd
       - name: Install it as the runbook says, start the real unit, connect, restart, break it, clean up
         env:
           INSTALL_SUMMARY: ${{ runner.temp }}/install-to-working.md
-        run: ci/install_to_working.sh "$RUNNER_TEMP/bins/saw-bench"
+          LEG_ARGS: ${{ matrix.args }}
+        run: ci/install_to_working.sh "$LEG_ARGS" "$RUNNER_TEMP/bins/sawd"
       - name: Summary
         if: ${{ !cancelled() }}
+        env:
+          LEG: ${{ matrix.leg }}
         run: |
           {
+            echo "## Leg: $LEG"
+            echo
             echo "## Install to working: the sudo commands of \`deploy/brain/README.md\` steps 4 and 6, run as written"
             echo
             echo "The job follows \`deploy/brain/README.md\` (the bring-up runbook points to its step 6 for the service install). It runs only the README's \`sudo\` lines; it does not run \`./arrival-checks.sh\`."
@@ -520,7 +521,7 @@ jobs:
 
   embedded:
     name: "embedded (no_std firmware, trust root, test keys, wasm plugin)"
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -597,8 +598,8 @@ jobs:
             --no-tests=fail -E 'package(sawbones-plugin-host) & binary(conformance)'
 
   bench-sim:
-    name: "bench sim (saw-bench --sim smoke, MCP conformance, mcp-check)"
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    name: "sim (sawd --sim smoke, MCP conformance, mcp-check)"
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -610,19 +611,19 @@ jobs:
         with:
           name: build-x86
           path: ${{ runner.temp }}/build
-      - name: Unpack saw-bench and the other debug binaries
+      - name: Unpack sawd and the other debug binaries
         run: |
           tar -xf "$RUNNER_TEMP/build/debug-bins.tar" -C "$GITHUB_WORKSPACE"
-          test -x target/debug/saw-bench
+          test -x target/debug/sawd
       - name: Speak MCP to the simulated bench over stdio
         run: |
           set -o pipefail
-          python3 -I ci/smoke_saw_bench.py target/debug/saw-bench | tee "$RUNNER_TEMP/smoke.md"
+          python3 -I ci/smoke_sawd.py target/debug/sawd | tee "$RUNNER_TEMP/smoke.md"
       - name: Summary of the sim smoke
         if: ${{ !cancelled() }}
         run: |
           {
-            echo "## saw-bench --sim"
+            echo "## sawd --sim"
             echo
             cat "$RUNNER_TEMP/smoke.md" 2>/dev/null || echo "The smoke failed before it printed a table (see the log)."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -636,10 +637,10 @@ jobs:
         # 0.2.0-alpha is pinned because the stable 0.1.x has no 2026-07-28
         # scenarios and no --requirements.
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Start the bridge in front of saw-bench --sim
+      - name: Start the bridge in front of sawd --sim
         if: ${{ !cancelled() }}
         run: |
-          nohup python3 -I ci/mcp_conformance_bridge.py --port 18765 -- "$PWD/target/debug/saw-bench" --sim \
+          nohup python3 -I ci/mcp_conformance_bridge.py --port 18765 -- "$PWD/target/debug/sawd" --sim \
             > "$RUNNER_TEMP/bridge.log" 2>&1 &
           for _ in $(seq 1 50); do
             if python3 -c "import socket,sys; socket.create_connection(('127.0.0.1',18765),1).close()" 2>/dev/null; then
@@ -717,7 +718,7 @@ jobs:
                           failed += 1
                   else:
                       other += 1
-          print("## MCP conformance: official suite against `saw-bench --sim`")
+          print("## MCP conformance: official suite against `sawd --sim`")
           print()
           print("| Passed | Failed (not baselined) | Failed and baselined | Other (warning, skipped, info) |")
           print("| --- | --- | --- | --- |")
@@ -754,7 +755,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: ci/mcp-check
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Grade the live catalogue (the checker starts saw-bench --sim; exact grades)
+      - name: Grade the live catalogue (the checker starts sawd --sim; exact grades)
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/mcp-check"
@@ -767,7 +768,7 @@ jobs:
           # no expansion), starts it over stdio and sends only initialize and
           # tools/list. --save writes the fetched list.
           set +e
-          "$bin" --command "\"$PWD/target/debug/saw-bench\" --sim" \
+          "$bin" --command "\"$PWD/target/debug/sawd\" --sim" \
             --sections spec,anthropic,security \
             --min-grade "$min_grade" \
             --save "$out/live-tools.json" \
@@ -826,7 +827,7 @@ jobs:
               sys.exit(0)
           sys.stdout.writelines(difflib.unified_diff(
               a.splitlines(True), b.splitlines(True),
-              "ci/mcp-check/tools-list.json (committed)", "live saw-bench --sim"))
+              "ci/mcp-check/tools-list.json (committed)", "live sawd --sim"))
           # Artifacts are not always reachable for agents, so the new list is
           # printed whole: copy it between the markers to the snapshot path.
           print("----- BEGIN tools-list.json -----")
@@ -876,7 +877,7 @@ jobs:
 
   triage-harness:
     name: "triage harness (benchmark fixtures, proxy and scorer, scripted driver, no model)"
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     needs: [changes, build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -888,23 +889,23 @@ jobs:
         with:
           name: build-x86
           path: ${{ runner.temp }}/build
-      - name: Unpack saw-bench and saw-fake-bench
+      - name: Unpack sawd and sawd-fake
         run: |
           tar -xf "$RUNNER_TEMP/build/debug-bins.tar" -C "$GITHUB_WORKSPACE"
-          test -x target/debug/saw-bench
-          test -x target/debug/saw-fake-bench
+          test -x target/debug/sawd
+          test -x target/debug/sawd-fake
       - name: Compile every harness script
         env:
           PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pyc
-        run: python3 -m py_compile bench/triage/*.py
+        run: python3 -m py_compile benchmark/triage/*.py
       - name: Run every fixture with the scripted driver (no model, no token)
         run: |
-          python3 bench/triage/scripted_driver.py --fixtures bench/triage/fixtures --out "$RUNNER_TEMP/triage" \
-            --saw-bench target/debug/saw-bench --saw-fake-bench target/debug/saw-fake-bench
+          python3 benchmark/triage/scripted_driver.py --fixtures benchmark/triage/fixtures --out "$RUNNER_TEMP/triage" \
+            --sawd target/debug/sawd --sawd-fake target/debug/sawd-fake
       - name: Score the runs; fail on any invalid or failed run or failed T10 pair
         run: |
-          python3 bench/triage/score.py score-all --fixtures bench/triage/fixtures --results "$RUNNER_TEMP/triage"
-          python3 bench/triage/score.py summarize --results "$RUNNER_TEMP/triage" --out "$RUNNER_TEMP/triage-summary.md" \
+          python3 benchmark/triage/score.py score-all --fixtures benchmark/triage/fixtures --results "$RUNNER_TEMP/triage"
+          python3 benchmark/triage/score.py summarize --results "$RUNNER_TEMP/triage" --out "$RUNNER_TEMP/triage-summary.md" \
             --commit "$GITHUB_SHA" --gate
       - name: Summary of the scripted runs
         if: ${{ !cancelled() }}
@@ -921,7 +922,7 @@ jobs:
   deny:
     name: cargo-deny (advisories, licences, bans, sources)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -938,7 +939,7 @@ jobs:
     # The shared MCP write-safety crates must build outside this workspace,
     # with no sawbones-* crate in their graph, so FlynnOS can pin them (#538).
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -954,9 +955,9 @@ jobs:
     name: ci-ok
     # The one gate. Runs even when a needed job failed or was skipped, and
     # passes only if every needed job succeeded. A skipped job counts only for
-    # `install-to-working` on a draft, for every job but `arm64` and
-    # `install-to-working` when a ready PR reuses its draft's passing run
-    # (#565), or for every code job on a docs-only diff (#484).
+    # the heavy jobs on a pull request (they run on main and nightly instead,
+    # #581), or for every code job on a docs-only diff (#484). `quick`, `build`
+    # and `test` are never accepted as skipped on a code change.
     if: always()
     needs: [changes, quick, sudo-rs-refusal, build, test, arm64, install-to-working, embedded, bench-sim, triage-harness, mws-standalone, deny]
     runs-on: ubuntu-latest
@@ -965,9 +966,8 @@ jobs:
       - name: Every needed job succeeded (or is a skipped one the gate allows)
         env:
           NEEDS: ${{ toJSON(needs) }}
-          IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
-          REUSE: ${{ needs.changes.outputs.reuse }}
         run: |
           status=0
           for job in $(echo "$NEEDS" | jq -r 'keys[]'); do
@@ -985,13 +985,12 @@ jobs:
                   echo "$job: skipped (docs-only change)"
                   continue
                 fi
-                if [ "$IS_DRAFT" = true ] && [ "$job" = install-to-working ]; then
-                  echo "$job: skipped (draft pull request)"
-                  continue
-                fi
-                if [ "$REUSE" = true ] && [ "$job" != install-to-working ] && [ "$job" != arm64 ]; then
-                  echo "$job: skipped (passed on this commit while the PR was a draft)"
-                  continue
+                if [ "$EVENT" = pull_request ]; then
+                  case "$job" in
+                    sudo-rs-refusal|arm64|install-to-working|embedded|bench-sim|triage-harness|mws-standalone|deny)
+                      echo "$job: skipped (runs on main and nightly, not on pull requests)"
+                      continue ;;
+                  esac
                 fi
                 echo "::error::$job was skipped"
                 status=1 ;;

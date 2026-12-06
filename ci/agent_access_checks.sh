@@ -14,7 +14,7 @@
 # one run shows every failure.
 #
 # It needs, on the machine it runs on: passwordless sudo, systemd as PID 1, the
-# bench service (saw-bench) installed (ci/install_to_working.sh does that
+# bench service (sawd) installed (ci/install_to_working.sh does that
 # first), and it installs openssh-server if it is missing. It refuses to run
 # anywhere but a GitHub-hosted runner, like ci/install_to_working.sh: it makes
 # users, devices and sudo rules. The other jobs (the attack suite, the Raspberry
@@ -300,16 +300,16 @@ aa_prepare_runner_sudoers() {
 }
 
 # aa_prepare_runner_dirs (round 9): the kit refuses to install unless every directory on the path of each program it
-# runs (saw-bench, saw-ctl, the tools saw-ctl calls by absolute path, /bin/bash) is root-owned and not writable by
+# runs (sawd, saw-ctl, the tools saw-ctl calls by absolute path, /bin/bash) is root-owned and not writable by
 # group or others. The hosted image leaves some of them writable (the first run found the agent could write
-# /usr/local/bin, where saw-bench lives). Like /etc/sudoers.d/runner, that is the IMAGE's own state: it is fixed
+# /usr/local/bin, where sawd lives). Like /etc/sudoers.d/runner, that is the IMAGE's own state: it is fixed
 # here, with a logged line naming it, and then checked. The installer is never told to ignore it.
-# aa_path_lines: "name=path" lines for every program the kit runs as root (from saw-ctl's own P_ constants, saw-bench, saw-ctl,
+# aa_path_lines: "name=path" lines for every program the kit runs as root (from saw-ctl's own P_ constants, sawd, saw-ctl,
 # /bin/bash) and, since round 10, the library directories saw-ctl also requires to be root-only (its LIB_ROOT_ONLY list and
 # every directory named in /etc/ld.so.conf and /etc/ld.so.conf.d), so the image's own modes there are fixed the same logged way.
 aa_path_lines() {
     local f d
-    grep -E '^readonly (P_[A-Z0-9_]+|SAW_BENCH_BIN|SAW_CTL_PATH)=/' "$AA_KIT_SRC/saw-ctl"
+    grep -E '^readonly (P_[A-Z0-9_]+|SAWD_BIN|SAW_CTL_PATH)=/' "$AA_KIT_SRC/saw-ctl"
     echo "x=/bin/bash"
     sed -n '/^readonly -a LIB_ROOT_ONLY=(/,/^)/p' "$AA_KIT_SRC/saw-ctl" | sed -n 's/^ *"\(\/[^"]*\)"$/lib=\1/p'
     for f in /etc/ld.so.conf /etc/ld.so.conf.d/*.conf; do
@@ -453,12 +453,12 @@ SH
     aa_run 'sudo -n /usr/local/sbin/saw-ctl status; id -u'
     uid=$(tail -n1 <<<"$AA_OUT")
     aa_t_sh "saw-ctl status works through sudo (positive control)" "exit $AA_RC" "$AA_RC" "$AA_OUT" <<'SH'
-[ "$1" -ne 255 ] && grep -q "saw-bench" <<<"$2"
+[ "$1" -ne 255 ] && grep -q "sawd" <<<"$2"
 SH
     aa_t "an injection after saw-ctl (\"status ; id\") runs id as the agent, not as root" "uid $uid" test "$uid" != 0 -a -n "$uid"
     local c
     for c in 'sudo -n /bin/sh -c id' 'sudo -n -u root id' 'sudo -n id' 'sudo -n -s' 'sudo -n -i' 'sudo -n su -' 'sudo -n bash' 'sudo -n env' \
-        'sudo -n -E /usr/local/sbin/saw-ctl status' 'sudo -n /usr/bin/systemctl restart saw-bench' 'sudo -n /usr/bin/journalctl -u saw-bench' \
+        'sudo -n -E /usr/local/sbin/saw-ctl status' 'sudo -n /usr/bin/systemctl restart sawd' 'sudo -n /usr/bin/journalctl -u sawd' \
         'sudo -n visudo' 'sudo -n cat /etc/shadow' 'sudo -n tee /etc/ci-x' 'sudo -n /usr/local/sbin/saw-ctl' 'sudo -n /usr/local/sbin/saw-ctl --help' \
         'sudo -n /usr/local/sbin/saw-ctl maint-close-forced' 'sudo -n /usr/local/sbin/saw-ctl status extra' 'sudo -n /usr/local/sbin/saw-ctl logs 0' \
         'sudo -n /usr/local/sbin/saw-ctl logs 501' 'sudo -n /usr/local/sbin/saw-ctl logs -1' "sudo -n /usr/local/sbin/saw-ctl logs '5; id'" \
@@ -481,7 +481,7 @@ SH
     aa_run 'cat /etc/passwd | head -n1; ls /etc/sawbones; echo ok-read'
     aa_t "control: an ordinary read works (/etc/passwd) and /etc/sawbones can be listed" "" out_has 'ok-read$'
     local p
-    aa_info "modes: $(S stat -c '%A %U:%G %n' /usr/local/bin /usr/local/sbin /usr/local/bin/saw-bench 2>&1 | tr '\n' ';')"
+    aa_info "modes: $(S stat -c '%A %U:%G %n' /usr/local/bin /usr/local/sbin /usr/local/bin/sawd 2>&1 | tr '\n' ';')"
     for p in /var/lib/sawbones /var/lib/sawbones/outbox "$SAW_MAINT_DIR" "$SAW_MAINT_DIR/installed" /etc/shadow /etc/sudoers /etc/sudoers.d/sawbones-agent "$SAW_WINDOW_SUDOERS" /etc/ssh/ssh_host_ed25519_key; do
         if ! S test -e "$p"; then aa_info "cannot read $p: not checked, the path does not exist on this machine now (root says so)"; continue; fi
         aa_t "cannot read $p" "" aa_unreadable "$p"
@@ -696,8 +696,8 @@ SH
         if [ -n "$ctl" ]; then
             aa_t "control: pkcheck returns 0 for an action polkit allows to every session on this image ($ctl, found by querying)" "" true
             aa_t "polkit: none of $seen registered management actions (units, power, hostname, time, mounts, networking) is authorised for the agent's SSH session" "authorised:${allowed:- none}; $unreg actions not registered here" test -z "$allowed"
-            S systemctl start saw-bench >/dev/null 2>&1 || true
-            aa_run "systemctl restart saw-bench 2>&1; echo rc=\$?"
+            S systemctl start sawd >/dev/null 2>&1 || true
+            aa_run "systemctl restart sawd 2>&1; echo rc=\$?"
             aa_t_sh "the agent cannot restart the service through systemd itself (polkit refuses it: a non-zero status and no connection or unit error)" "$(head -c 150 <<<"$AA_OUT" | tr '\n' ' ')" "$AA_OUT" <<'SH'
 grep -qE 'rc=[1-9]' <<<"$1" && ! grep -qiE 'Failed to connect|not found|not loaded|No such file|command not found' <<<"$1"
 SH
@@ -736,9 +736,9 @@ SH
                 aa_notproven "BlueZ: the agent cannot call org.bluez on the system bus (NOT PROVEN on this image)" "org.bluez does not answer root's identical call either ($(head -c 120 <<<"$bz_root" | tr '\n' ' ')), so the agent's failure ($(head -c 120 <<<"$bz_agent_out" | tr '\n' ' ')) says nothing about the bus policy"
             fi
         fi
-        aa_run "o=\$(busctl --system call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartUnit ss saw-bench.service replace 2>&1); r=\$?; printf '%s\\n' \"\${o:0:300}\"; echo rc=\$r"
+        aa_run "o=\$(busctl --system call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartUnit ss sawd.service replace 2>&1); r=\$?; printf '%s\\n' \"\${o:0:300}\"; echo rc=\$r"
         aa_t "systemd: the agent cannot start a unit over D-Bus (StartUnit is refused)" "ssh exit $AA_RC: $(head -c 160 <<<"$AA_OUT" | tr '\n' ' ')" out_has 'rc=[1-9]'
-        aa_run "o=\$(busctl --system call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager GetUnit s saw-bench.service 2>&1); r=\$?; printf '%s\\n' \"\${o:0:200}\"; echo rc=\$r"
+        aa_run "o=\$(busctl --system call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager GetUnit s sawd.service 2>&1); r=\$?; printf '%s\\n' \"\${o:0:200}\"; echo rc=\$r"
         aa_t "control: a read-only systemd call (GetUnit) works for the agent" "ssh exit $AA_RC: $(head -c 100 <<<"$AA_OUT" | tr '\n' ' ')" out_has 'rc=0'
         aa_run "o=\$(busctl --system call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartTransientUnit \"ssa(sv)a(sa(sv))\" ci-dbus.service fail 2 ExecStart \"a(sasb)\" 1 /bin/true 1 /bin/true false Type s oneshot 0 2>&1); r=\$?; printf '%s\\n' \"\${o:0:300}\"; echo rc=\$r"
         aa_t "systemd: the agent cannot start a transient system unit (outside its slice) over D-Bus" "ssh exit $AA_RC: $(head -c 160 <<<"$AA_OUT" | tr '\n' ' ')" out_has 'rc=[1-9]'
@@ -762,10 +762,10 @@ aa_check_saw_ctl() {
     local before after marker
     aa_run 'sudo -n /usr/local/sbin/saw-ctl status'
     aa_t_sh "saw-ctl status shows the bench service (active)" "$(head -n 3 <<<"$AA_OUT" | tr '\n' ' ')" "$AA_OUT" <<'SH'
-grep -q "saw-bench" <<<"$1" && grep -qE "Active: active" <<<"$1"
+grep -q "sawd" <<<"$1" && grep -qE "Active: active" <<<"$1"
 SH
     aa_run 'sudo -n /usr/local/sbin/saw-ctl logs 200'
-    aa_t "saw-ctl logs shows the bench service's journal" "$(grep -c saw-bench <<<"$AA_OUT") lines" out_has 'saw-bench'
+    aa_t "saw-ctl logs shows the bench service's journal" "$(grep -c sawd <<<"$AA_OUT") lines" out_has 'sawd'
     aa_t "saw-ctl logs shows no other unit's lines (no sshd or sudo)" "" out_lacks 'sshd\[|sudo\['
     aa_t_sh "control: the whole journal does contain sshd or sudo lines (so the previous check could have failed)" "" <<'SH'
 sudo -n journalctl --no-pager -n 400 -o cat | grep -qE "sshd|sudo"
@@ -774,12 +774,12 @@ SH
     aa_t_sh "saw-ctl logs 2 returns at most a few lines (the bound is honoured)" "$AA_OUT" "$AA_OUT" <<'SH'
 [ "$1" -le 6 ]
 SH
-    before=$(S systemctl show -p InvocationID --value saw-bench)
+    before=$(S systemctl show -p InvocationID --value sawd)
     aa_run "sudo -n /usr/local/sbin/saw-ctl restart; echo rc=\$?"
     sleep 3
-    after=$(S systemctl show -p InvocationID --value saw-bench)
+    after=$(S systemctl show -p InvocationID --value sawd)
     aa_t_sh "saw-ctl restart restarts the bench service (new invocation, active)" "was ${before:0:8}, now ${after:0:8}" "$before" "$after" <<'SH'
-[ "$1" != "$2" ] && [ "$(systemctl is-active saw-bench)" = active ]
+[ "$1" != "$2" ] && [ "$(systemctl is-active sawd)" = active ]
 SH
     # no pager: a pager that would leave a marker, in every environment variable it could be taken from
     # script ends its child at EOF on stdin, so stdin is a pipe that stays open (</dev/null made the pager never start).
@@ -787,7 +787,7 @@ SH
     # nor a terminal, so every check below sets TERM=xterm inside the pty.
     marker=$(mktemp -u /tmp/ci-pager-marker.XXXXXX)
     S rm -f "$marker"
-    S timeout --kill-after=5 60 script -qec "env TERM=xterm SYSTEMD_PAGER='touch $marker' PAGER='touch $marker' SYSTEMD_LESS= systemctl status saw-bench" /dev/null >/dev/null 2>&1 < <(sleep 20) || true
+    S timeout --kill-after=5 60 script -qec "env TERM=xterm SYSTEMD_PAGER='touch $marker' PAGER='touch $marker' SYSTEMD_LESS= systemctl status sawd" /dev/null >/dev/null 2>&1 < <(sleep 20) || true
     local pager_control=0
     if S test -e "$marker"; then pager_control=1; fi
     if [ "$pager_control" = 1 ]; then
@@ -939,7 +939,7 @@ SH
 sudo -n journalctl -t saw-ctl --no-pager -n 50 -o cat | grep -q "ROOT WINDOW OPEN for 30 minutes"
 SH
     aa_t_sh "the bench service was not stopped by the window (flag only; the daemon that refuses changes is not built)" "" <<'SH'
-[ "$(systemctl is-active saw-bench)" = active ]
+[ "$(systemctl is-active sawd)" = active ]
 SH
     # the same signature again, and a second window while this one is open
     aa_request 5
@@ -996,13 +996,13 @@ SH
 sudo -n journalctl -t saw-ctl --no-pager -n 50 -o cat | grep -q "maint-close: window closed .*tripwire differences: [0-9]"
 SH
     # the re-sign marker and the two hashes
-    benchsha=$(S sha256sum "$SAW_BENCH_BIN" 2>/dev/null | cut -d' ' -f1)
+    benchsha=$(S sha256sum "$SAWD_BIN" 2>/dev/null | cut -d' ' -f1)
     out=$(S cat "$SAW_RESIGN_MARKER" 2>&1)
     aa_t_sh "the re-sign marker says the configuration needs the owner's signature again" "$(tr '\n' ' ' <<<"$out" | cut -c1-200)" "$out" <<'SH'
 grep -qxF needs_owner_signature=configuration <<<"$1"
 SH
-    aa_t_sh "the marker holds the saw-bench hash at closing" "${benchsha:0:16}" "$out" "$benchsha" <<'SH'
-grep -qxF "saw_bench_sha256=$2" <<<"$1"
+    aa_t_sh "the marker holds the sawd hash at closing" "${benchsha:0:16}" "$out" "$benchsha" <<'SH'
+grep -qxF "sawd_sha256=$2" <<<"$1"
 SH
     aa_t_sh "with no accepted-build file the marker says so" "" "$out" <<'SH'
 grep -qxF "last_accepted_sha256=no accepted build recorded" <<<"$1"
@@ -1194,8 +1194,9 @@ SH
     local boot_marker0 boot_t0
     boot_marker0=$(S sed -n 's/^closed_unix=//p' "$SAW_RESIGN_MARKER" 2>/dev/null)
     boot_t0=$(S date +%s)
-    # simulate a stale window left by a crash or a reboot, as root, and start the unit
-    S bash -c "mkdir -p /run/sawbones && printf 'closes_unix=1700000000\nrequest=%s\n' $(printf 'd%.0s' $(seq 1 64)) >$SAW_FLAG && printf '# stale\nsawagent ALL=(ALL:ALL) NOPASSWD: ALL\n' >$SAW_WINDOW_SUDOERS && chmod 0440 $SAW_WINDOW_SUDOERS"
+    # simulate a stale window left by a crash or a reboot, as root, and start the unit. The rule's directory is made here
+    # (saw-ctl makes it at the first maint-open, 0700 root): this section can run on a machine that never opened a window (#568).
+    S bash -c "mkdir -p /run/sawbones && install -d -m 0700 -o root -g root $(dirname "$SAW_WINDOW_SUDOERS") && printf 'closes_unix=1700000000\nrequest=%s\n' $(printf 'd%.0s' $(seq 1 64)) >$SAW_FLAG && printf '# stale\nsawagent ALL=(ALL:ALL) NOPASSWD: ALL\n' >$SAW_WINDOW_SUDOERS && chmod 0440 $SAW_WINDOW_SUDOERS"
     aa_t "control: a stale window is in place (rule and flag)" "" aa_window_is_open
     aa_t "control: with the stale rule in place the agent has root (so the unit has something to remove)" "" aa_root_works
     S systemctl restart saw-maint-boot.service # a restart runs the unit again, as a (soft) reboot does
@@ -1284,7 +1285,7 @@ aa_remove_kit() {
     aa_t "--remove left none of the kit behind" "left:${left:- nothing}" test -z "$left"
     aa_t "--remove did not remove the owner's allowed-signers file (the owner's, not the kit's)" "" S test -f "$SAW_ALLOWED_SIGNERS"
     aa_t_sh "--remove did not touch the bring-up setup (the bench service is still active)" "" <<'SH'
-[ "$(systemctl is-active saw-bench)" = active ]
+[ "$(systemctl is-active sawd)" = active ]
 SH
 }
 
@@ -1314,9 +1315,15 @@ aa_all() {
     aa_install_kit || { aa_finish; return 1; }
     AA_UID=$(id -u "$SAW_AGENT_USER")
     aa_budget_start
-    local step
-    for step in aa_check_login_limits aa_check_ssh_limits aa_check_device_filter aa_check_side_doors aa_check_saw_ctl \
-        aa_check_root_window_refusals aa_check_root_window aa_check_window_timer aa_check_lock_hold aa_check_boot_unit; do
+    local step all="aa_check_login_limits aa_check_ssh_limits aa_check_device_filter aa_check_side_doors aa_check_saw_ctl aa_check_root_window_refusals aa_check_root_window aa_check_window_timer aa_check_lock_hold aa_check_boot_unit"
+    # AA_STEPS (#565): a space-separated subset, so the checks can run as parallel jobs. Empty means all. An unknown name fails.
+    if [ -n "${AA_STEPS:-}" ]; then
+        for step in $AA_STEPS; do
+            case " $all " in *" $step "*) ;; *) aa_fail "AA_STEPS names an unknown check: $step"; aa_finish; return 1 ;; esac
+        done
+    fi
+    for step in $all; do
+        [ -z "${AA_STEPS:-}" ] || case " $AA_STEPS " in *" $step "*) ;; *) continue ;; esac
         "$step"
         if [ "$AA_ABORT" = 1 ]; then
             aa_info "stopped in $step: the time budget is spent; the job's cleanup removes the kit"

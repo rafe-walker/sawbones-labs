@@ -1,6 +1,6 @@
 [package]
 name = "sawbones-mvp-host"
-description = "PROVISIONAL bench MVP host: owns the read-only instruments, polls them, cross-checks configured pairs, stamps trust tiers and serves the results over MCP (saw-bench) on the sawbones-mcp server loop. Read class only; no switching, no serial sending."
+description = "PROVISIONAL bench MVP host: owns the read-only instruments, polls them, cross-checks configured pairs, stamps trust tiers and serves the results over MCP (sawd) on the sawbones-mcp server loop. Read class only; no switching, no serial sending."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,8 @@ publish.workspace = true
 workspace = true
 
 [[bin]]
-name = "saw-bench"
-path = "src/bin/saw-bench.rs"
+name = "sawd"
+path = "src/bin/sawd.rs"
 
 # No dependency here is new to the tree.
 [dependencies]
@@ -52,6 +52,6 @@ sawbones-xdm1241 = { path = "../sawbones-xdm1241" }
 # user id, the umask, flock on the state directory and the ACL attribute. All
 # safe wrappers; rustix is already in the lock file through sawbones-serial,
 # only the `net` and `process` features are new here. Linux only: elsewhere
-# `saw-bench daemon` refuses to start.
+# `sawd daemon` refuses to start.
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["std", "fs", "net", "process"] }

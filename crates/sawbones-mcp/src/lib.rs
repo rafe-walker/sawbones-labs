@@ -65,7 +65,7 @@
 //!
 //! ## Extension points for other hosts
 //!
-//! The bench MVP host (`saw-bench`, in `sawbones-mvp-host`) serves its own
+//! The bench MVP host (`sawd`, in `sawbones-mvp-host`) serves its own
 //! instruments through the same server loop: it implements [`Backend`]
 //! (name, instructions, tool list, tool calls), builds its results with
 //! [`Envelope`] over its own [`Latch`], lists its tools with

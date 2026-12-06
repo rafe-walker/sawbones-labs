@@ -1,8 +1,8 @@
 //! The daemon, the front end and the principal, against a real socket.
 //!
-//! Most tests start the daemon in this process (the same code `saw-bench
+//! Most tests start the daemon in this process (the same code `sawd
 //! daemon` runs) on a socket in a private directory, and drive it through
-//! real `saw-bench front` processes or through raw connections. The tests
+//! real `sawd front` processes or through raw connections. The tests
 //! that need two different user ids run only as root, where they can drop to
 //! unprivileged ids with `setpriv`; the unprivileged test jobs skip them and
 //! say so, and the `root-only daemon tests` step of the bench MVP workflow
@@ -94,14 +94,13 @@ fn new_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// The binary under test: `SAW_BENCH_BIN` when set (a copy in a directory the
+/// The binary under test: `SAWD_BIN` when set (a copy in a directory the
 /// test's unprivileged users can reach, as in the root-only CI step), else
 /// the one cargo built.
-fn saw_bench() -> &'static str {
+fn sawd() -> &'static str {
     static BIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     BIN.get_or_init(|| {
-        std::env::var("SAW_BENCH_BIN")
-            .unwrap_or_else(|_| env!("CARGO_BIN_EXE_saw-bench").to_owned())
+        std::env::var("SAWD_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_sawd").to_owned())
     })
 }
 
@@ -133,11 +132,11 @@ impl World {
     }
 
     fn socket(&self) -> PathBuf {
-        self.sock_dir.join("saw-bench.sock")
+        self.sock_dir.join("sawd.sock")
     }
 
     fn config_path(&self) -> PathBuf {
-        self.dir.join("saw-bench.toml")
+        self.dir.join("saw.toml")
     }
 
     fn config_text(&self, daemon_extra: &str, principals: &[(&str, u32)]) -> String {
@@ -146,7 +145,7 @@ impl World {
             r#"[host]
 poll_ms = 200
 history = 16
-bench_max_volts = "12"
+max_volts = "12"
 usb_sys_root = "{r}/sys"
 time_source = "real_time_clock"
 heartbeat_s = 2
@@ -261,7 +260,7 @@ fn try_start_signed(
     tuning: Tuning,
     allow_own_uid: bool,
     allowed_signers: Option<PathBuf>,
-    bench_id: Option<&str>,
+    unit_id: Option<&str>,
 ) -> Result<Running, DaemonError> {
     std::fs::write(world.config_path(), text).unwrap();
     let (config, daemon) = daemon_config::load(&world.config_path()).expect("configuration");
@@ -273,7 +272,7 @@ fn try_start_signed(
             tuning,
             config_path: Some(world.config_path()),
             allowed_signers,
-            bench_id: bench_id.map(str::to_owned),
+            unit_id: unit_id.map(str::to_owned),
             allow_own_uid,
         },
         move || real_host(config, &state),
@@ -300,7 +299,7 @@ fn start(world: &World, principals: &[(&str, u32)]) -> Running {
     try_start(world, &world.config_text("", principals), fast()).expect("daemon starts")
 }
 
-/// An MCP client over a real `saw-bench front` process.
+/// An MCP client over a real `sawd front` process.
 struct Front {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -310,7 +309,7 @@ struct Front {
 
 impl Front {
     fn spawn(socket: &Path) -> Front {
-        Front::spawn_cmd(Command::new(saw_bench()), socket)
+        Front::spawn_cmd(Command::new(sawd()), socket)
     }
 
     /// As another user: `setpriv` drops to `uid` and the shared group.
@@ -322,7 +321,7 @@ impl Front {
             "--regid",
             &gid.to_string(),
             "--clear-groups",
-            saw_bench(),
+            sawd(),
         ]);
         Front::spawn_cmd(c, socket)
     }
@@ -459,9 +458,18 @@ impl Drop for Front {
     }
 }
 
+/// Where the host's own latch line starts (#559: `latch: tripped at ...`,
+/// `latch: tripped by ...` or `latch: tripped by ...`).
+fn latch_at(text: &str) -> Option<usize> {
+    ["latch: tripped "]
+        .iter()
+        .filter_map(|p| text.find(p))
+        .min()
+}
+
 /// The latch line of a result, up to the first ';' after it.
 fn latch_of(text: &str) -> String {
-    let i = text.find("latch: tripped by").expect("a latch line");
+    let i = latch_at(text).expect("a latch line");
     let rest = &text[i..];
     rest[..rest.find(';').unwrap_or(rest.len())].to_owned()
 }
@@ -559,15 +567,12 @@ fn every_tool_answers_through_the_front_end_with_host_lines_before_the_latch_lin
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(
-        status.starts_with("bench: saw-bench (live) at "),
-        "{status}"
-    );
+    assert!(status.starts_with("bench: sawd (live) at "), "{status}");
     assert!(status.contains("4 instrument(s), 4 serving"), "{status}");
     assert!(status.contains("principal: mac-1 "), "{status}");
     assert!(
         status.contains(
-            "\nlatch: mac-1 (you) tripped by host start; it sees text from this bench only"
+            "\nlatch: mac-1 (you) tripped at host start; it sees text from this bench only"
         ),
         "{status}"
     );
@@ -584,9 +589,7 @@ fn every_tool_answers_through_the_front_end_with_host_lines_before_the_latch_lin
     ] {
         let (text, err) = f.call(tool, args);
         assert!(!err, "{tool}: {text}");
-        let latch = text
-            .find("latch: tripped by")
-            .unwrap_or_else(|| panic!("{tool}: {text}"));
+        let latch = latch_at(&text).unwrap_or_else(|| panic!("{tool}: {text}"));
         if let Some(fence) = text.find(sawbones_reading::FENCE_OPEN) {
             assert!(
                 fence > latch,
@@ -800,7 +803,7 @@ fn nothing_a_client_sends_names_or_changes_the_principal() {
     let _d = start(&w, &[("mac-1", me), ("mac-2", me.wrapping_add(1000))]);
     let mut f = Front::spawn_cmd(
         {
-            let mut c = Command::new(saw_bench());
+            let mut c = Command::new(sawd());
             c.env("SAW_PRINCIPAL", "mac-2").env("PRINCIPAL", "mac-2");
             c
         },
@@ -832,8 +835,8 @@ fn nothing_a_client_sends_names_or_changes_the_principal() {
     assert!(!err);
     assert!(t.contains("principal: mac-1 "), "{t}");
     // orient lists every principal's latch (#413), but only mac-1 is "you".
-    assert!(t.contains("mac-1 (you) tripped by"), "{t}");
-    assert!(t.contains("mac-2 tripped by"), "{t}");
+    assert!(t.contains("mac-1 (you) tripped "), "{t}");
+    assert!(t.contains("mac-2 tripped "), "{t}");
     assert!(
         !t.contains("mac-2 (you)") && !t.contains("SECRET-MARK"),
         "{t}"
@@ -891,12 +894,12 @@ fn a_taint_on_one_connection_counts_on_that_principals_other_connections_present
     a.init();
     b.init();
     let (before, _) = b.call("orient", json!({}));
-    assert_eq!(latch_of(&before), "latch: tripped by host start");
+    assert_eq!(latch_of(&before), "latch: tripped at host start");
     let (usb, _) = a.call("describe", json!({ "item_id": "usb/1-1.3" }));
     assert!(usb.contains(sawbones_reading::FENCE_OPEN), "{usb}");
     let (after, _) = b.call("orient", json!({}));
     assert!(
-        latch_of(&after).starts_with("latch: tripped by device input in turn "),
+        latch_of(&after).starts_with("latch: tripped by device input, most recently in turn "),
         "{after}"
     );
     // A connection made after the first one ended sees it too.
@@ -936,16 +939,16 @@ fn a_taint_on_one_principal_leaves_the_other_principals_latch_alone() {
         latch_of(&s1).starts_with("latch: tripped by device input"),
         "{s1}"
     );
-    assert_eq!(latch_of(&s2), "latch: tripped by host start", "{s2}");
+    assert_eq!(latch_of(&s2), "latch: tripped at host start", "{s2}");
     // Each principal's orient shows both latches, marking its own (#413).
     assert!(
-        s1.contains("mac-1 (you) tripped by device input in turn "),
+        s1.contains("mac-1 (you) tripped by device input, most recently in turn "),
         "{s1}"
     );
-    assert!(s1.contains("mac-2 tripped by host start"), "{s1}");
-    assert!(s2.contains("mac-2 (you) tripped by host start"), "{s2}");
+    assert!(s1.contains("mac-2 tripped at host start"), "{s1}");
+    assert!(s2.contains("mac-2 (you) tripped at host start"), "{s2}");
     assert!(
-        s2.contains("mac-1 tripped by device input in turn "),
+        s2.contains("mac-1 tripped by device input, most recently in turn "),
         "{s2}"
     );
     // And the other way round, with several connections each.
@@ -973,7 +976,7 @@ fn a_restart_keeps_a_tripped_latch_tripped_and_says_what_it_carried() {
     }
     d.stop();
     let record = std::fs::read_to_string(w.state.join("latch-state")).unwrap();
-    assert_eq!(record, "saw-bench latch-state v1\nmac-1 device\n");
+    assert_eq!(record, "sawd latch-state v1\nmac-1 device\n");
     let m = std::fs::metadata(w.state.join("latch-state")).unwrap();
     assert_eq!(m.mode() & 0o777, 0o600);
     let _d = start(&w, &[("mac-1", me), ("mac-2", me.wrapping_add(1000))]);
@@ -1042,7 +1045,7 @@ fn the_socket_has_the_configured_owner_group_and_mode_and_nobody_else_can_use_it
                 "--regid",
                 "61998",
                 "--clear-groups",
-                saw_bench(),
+                sawd(),
                 "front",
                 "--socket",
             ])
@@ -1095,10 +1098,9 @@ fn the_daemon_refuses_a_socket_directory_or_state_directory_others_can_write() {
     );
     // A socket in /tmp is refused whatever is in it.
     std::fs::set_permissions(&w.state, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let t = w.config_text("", &[("mac-1", me)]).replace(
-        &w.socket().display().to_string(),
-        "/tmp/saw-bench-test.sock",
-    );
+    let t = w
+        .config_text("", &[("mac-1", me)])
+        .replace(&w.socket().display().to_string(), "/tmp/sawd-test.sock");
     let e = try_start(&w, &t, fast()).unwrap_err();
     assert!(
         matches!(e, DaemonError::Directory { what: "socket", .. }),
@@ -1117,7 +1119,7 @@ fn a_socket_directory_behind_a_symbolic_link_is_refused() {
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let t = w.config_text("", &[("mac-1", me)]).replace(
         &w.socket().display().to_string(),
-        &link.join("saw-bench.sock").display().to_string(),
+        &link.join("sawd.sock").display().to_string(),
     );
     let e = try_start(&w, &t, fast()).unwrap_err();
     assert_eq!(
@@ -1495,7 +1497,7 @@ fn the_front_end_relays_bytes_both_ways_without_looking_at_them() {
 // ---- the real binary: the daemon process and a front end --------------------
 
 fn spawn_daemon(w: &World) -> Child {
-    Command::new(saw_bench())
+    Command::new(sawd())
         .args(["daemon", "--allow-own-uid", "--config"])
         .arg(w.config_path())
         .arg("--state-dir")
@@ -1548,7 +1550,7 @@ fn the_daemon_binary_serves_a_front_end_survives_being_killed_and_comes_back() {
 fn the_daemon_binary_refuses_a_configuration_with_no_principal_and_says_why() {
     let w = World::new("noprin");
     std::fs::write(w.config_path(), w.config_text("", &[])).unwrap();
-    let out = Command::new(saw_bench())
+    let out = Command::new(sawd())
         .args(["daemon", "--config"])
         .arg(w.config_path())
         .arg("--state-dir")
@@ -1563,11 +1565,11 @@ fn the_daemon_binary_refuses_a_configuration_with_no_principal_and_says_why() {
 
 #[test]
 fn help_marks_the_single_process_mode_as_development_only() {
-    let out = Command::new(saw_bench()).arg("--help").output().unwrap();
+    let out = Command::new(sawd()).arg("--help").output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("saw-bench daemon"), "{text}");
-    assert!(text.contains("saw-bench front"), "{text}");
+    assert!(text.contains("sawd daemon"), "{text}");
+    assert!(text.contains("sawd front"), "{text}");
     assert!(
         text.contains("Single-process development mode (not for the brain"),
         "{text}"
@@ -1654,7 +1656,7 @@ fn review_369_1_a_damaged_record_keeps_everyone_tainted_over_two_restarts() {
     let mut f = Front::spawn(&w.socket());
     f.init();
     let (s, _) = f.call("orient", json!({}));
-    assert_eq!(latch_of(&s), "latch: tripped by host start");
+    assert_eq!(latch_of(&s), "latch: tripped at host start");
 }
 
 #[test]
@@ -1782,7 +1784,7 @@ fn review_369_5_a_panic_on_the_bench_thread_ends_the_daemon_and_cuts_every_conne
             tuning: fast(),
             config_path: Some(w.config_path()),
             allowed_signers: None,
-            bench_id: None,
+            unit_id: None,
             allow_own_uid: true,
         },
         move || {
@@ -1826,7 +1828,7 @@ fn review_369_8_files_the_daemon_makes_are_private_even_when_started_under_umask
     let mut child = Command::new("sh")
         .arg("-c")
         .arg("umask 022; exec \"$0\" daemon --allow-own-uid --config \"$1\" --state-dir \"$2\"")
-        .arg(saw_bench())
+        .arg(sawd())
         .arg(w.config_path())
         .arg(&w.state)
         .stdin(Stdio::null())
@@ -1908,7 +1910,7 @@ fn review_369_15_the_development_mode_takes_the_daemon_lock_and_makes_private_fi
     std::fs::write(w.config_path(), cfg).unwrap();
     // With a daemon holding the state directory, the development mode is refused.
     let d = start(&w, &[("mac-1", me)]);
-    let out = Command::new(saw_bench())
+    let out = Command::new(sawd())
         .arg("--config")
         .arg(w.config_path())
         .arg("--state-dir")
@@ -1927,7 +1929,7 @@ fn review_369_15_the_development_mode_takes_the_daemon_lock_and_makes_private_fi
     let mut child = Command::new("sh")
         .arg("-c")
         .arg("umask 022; exec \"$0\" --config \"$1\" --state-dir \"$2\" --headless")
-        .arg(saw_bench())
+        .arg(sawd())
         .arg(w.config_path())
         .arg(&w.state)
         .stdin(Stdio::null())
@@ -1991,7 +1993,7 @@ fn review_369_17_a_reconnect_flood_keeps_threads_and_descriptors_bounded_and_rea
     let mut daemon = Command::new("sh")
         .arg("-c")
         .arg("ulimit -n 72; exec \"$0\" daemon --allow-own-uid --config \"$1\" --state-dir \"$2\"")
-        .arg(saw_bench())
+        .arg(sawd())
         .arg(w.config_path())
         .arg(&w.state)
         .stdin(Stdio::null())
@@ -2413,7 +2415,7 @@ fn signed_world(tag: &str) -> Option<SignedWorld> {
 fn signed_text(s: &SignedWorld, bench: &str, serial: u64) -> String {
     let me = current_uid();
     format!(
-        "bench_id = \"{bench}\"\nconfig_serial = {serial}\n{}",
+        "unit_id = \"{bench}\"\nconfig_serial = {serial}\n{}",
         s.w.config_text("", &[("mac-1", me)])
     )
 }
@@ -2435,8 +2437,8 @@ fn put_signature(s: &SignedWorld, canonical: &str) {
 }
 
 /// Starts the daemon on `text` with the allowed-signers file and bench id.
-fn start_signed(s: &SignedWorld, text: &str, bench_id: Option<&str>) -> Running {
-    try_start_signed(&s.w, text, fast(), true, Some(s.allowed.clone()), bench_id)
+fn start_signed(s: &SignedWorld, text: &str, unit_id: Option<&str>) -> Running {
+    try_start_signed(&s.w, text, fast(), true, Some(s.allowed.clone()), unit_id)
         .expect("the daemon starts whatever the signature")
 }
 
@@ -2482,7 +2484,7 @@ fn regression_445_a_good_signature_makes_the_daemons_configuration_signed() {
     );
     // The accepted text is kept for `config diff`, private to the daemon.
     let kept = std::fs::read_to_string(w.state.join("config.signed")).unwrap();
-    assert!(kept.starts_with("sawbones-config canonical v2\n"));
+    assert!(kept.starts_with("sawbones-config canonical v3\n"));
     assert_eq!(
         std::fs::read_to_string(w.state.join("config.serial")).unwrap(),
         "1\n"
@@ -2593,7 +2595,7 @@ fn regression_496_config_canonical_prints_the_text_the_daemon_checks() {
     let w = World::new("r496-cli");
     let text = w.config_text("", &[("mac-1", current_uid())]);
     std::fs::write(w.config_path(), &text).unwrap();
-    let out = Command::new(saw_bench())
+    let out = Command::new(sawd())
         .args(["config", "canonical"])
         .arg(w.config_path())
         .output()
@@ -2614,19 +2616,19 @@ fn regression_497_a_signature_for_another_bench_is_unsigned() {
     {
         let _d = start_signed(&s, &text, Some("bench-2"));
         let out = orient_text(&s.w);
-        assert!(out.contains(", unsigned (other_bench)"), "{out}");
+        assert!(out.contains(", unsigned (other_unit)"), "{out}");
     }
     {
         let _d = start_signed(&s, &text, None);
         let out = orient_text(&s.w);
-        assert!(out.contains(", unsigned (no_bench_id)"), "{out}");
+        assert!(out.contains(", unsigned (no_unit_id)"), "{out}");
     }
-    // A file with no bench_id is not for any bench.
+    // A file with no unit_id is not for any bench.
     let bare = s.w.config_text("", &[("mac-1", current_uid())]);
     put_signature(&s, &canonical_of(&bare));
     let _d = start_signed(&s, &bare, Some("bench-1"));
     let out = orient_text(&s.w);
-    assert!(out.contains(", unsigned (no_bench_id)"), "{out}");
+    assert!(out.contains(", unsigned (no_unit_id)"), "{out}");
     assert!(!s.w.state.join("config.serial").exists());
 }
 
@@ -2680,7 +2682,7 @@ fn regression_498_a_mark_dated_after_the_bench_clock_stops_the_daemon_starting()
             tuning: fast(),
             config_path: Some(w.config_path()),
             allowed_signers: None,
-            bench_id: None,
+            unit_id: None,
             allow_own_uid: true,
         },
         move || real_host(config, &state),

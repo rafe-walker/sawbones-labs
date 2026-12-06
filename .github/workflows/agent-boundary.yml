@@ -10,15 +10,8 @@ name: Agent boundary
 # Its own workflow, not a job of ci.yml: it runs for a long time and only when the
 # kit, the stand-in or the check itself changes, so it is not part of the ci-ok gate.
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/agent-boundary.yml"
-      - "deploy/brain/**"
-      - "ci/agent_boundary_check.py"
-      - "ci/agent-boundary.json"
-      - "ci/agent-boundary-fixtures/**"
-      - "ci/agent_access_checks.sh"
-      - "ci/install_to_working.sh"
+  # Not on pull requests: the PR run is only build, lint and unit tests (#570).
+  # This runs on main and nightly; a red run opens an issue (main-red.yml).
   push:
     branches: [main]
     paths:
@@ -29,6 +22,8 @@ on:
       - "ci/agent-boundary-fixtures/**"
       - "ci/agent_access_checks.sh"
       - "ci/install_to_working.sh"
+  schedule:
+    - cron: "11 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -64,15 +59,15 @@ jobs:
         with:
           shared-key: arm64-release-boundary
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build saw-bench (release, native arm64)
-        run: cargo build --locked --release -p sawbones-mvp-host --bin saw-bench
+      - name: Build sawd (release, native arm64)
+        run: cargo build --locked --release -p sawbones-mvp-host --bin sawd
       - name: Install the bench service and the kit, stop (--kit-only)
         id: kit
         env:
           OUT_DIR: ${{ runner.temp }}
         run: |
           set -o pipefail
-          ci/install_to_working.sh --kit-only target/release/saw-bench | tee "$OUT_DIR/kit-only.log"
+          ci/install_to_working.sh --kit-only target/release/sawd | tee "$OUT_DIR/kit-only.log"
           grep -E '^[a-z_]+=' "$OUT_DIR/kit-only.log" | tee -a "$OUT_DIR/kit.env"
       - name: The boundary check (every row, as the limited login, with controls)
         id: check
@@ -131,15 +126,15 @@ jobs:
         with:
           shared-key: arm64-release-boundary
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build saw-bench (release, native arm64)
-        run: cargo build --locked --release -p sawbones-mvp-host --bin saw-bench
+      - name: Build sawd (release, native arm64)
+        run: cargo build --locked --release -p sawbones-mvp-host --bin sawd
       - name: Install the bench service and the kit, stop (--kit-only)
         id: kit
         env:
           OUT_DIR: ${{ runner.temp }}
         run: |
           set -o pipefail
-          ci/install_to_working.sh --kit-only target/release/saw-bench | tee "$OUT_DIR/kit-only.log"
+          ci/install_to_working.sh --kit-only target/release/sawd | tee "$OUT_DIR/kit-only.log"
           grep -E '^[a-z_]+=' "$OUT_DIR/kit-only.log" | tee -a "$OUT_DIR/kit.env"
       - name: The boundary mutants, this shard (each weakening must be caught, then reverted)
         id: mutants

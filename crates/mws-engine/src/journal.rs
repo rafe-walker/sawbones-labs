@@ -72,6 +72,11 @@ pub struct FenceExpect {
     pub target: String,
     /// The fence the caller presented for it, if any.
     pub presented: Option<Fence>,
+    /// Every write to this target in the batch only tightens it
+    /// ([`crate::domain::Domain::only_tightens`]): a hold never blocks it, so
+    /// the journal skips the hold check for it, but still mints the
+    /// target's version.
+    pub tightens: bool,
 }
 
 /// What [`Journal::commit_atomic`] must check before it appends anything.
@@ -85,13 +90,17 @@ pub struct FenceExpect {
 /// someone else took the target since).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expect {
-    /// Who is committing.
+    /// Who is committing. Must equal the intent's principal; a journal
+    /// refuses a batch where they differ with [`JournalError::Invalid`], so
+    /// fences cannot be checked for one principal and written for another.
     pub principal: Principal,
     /// The host clock the hold expiries are compared with.
     pub now_ms: u64,
     /// Each target and the version the plan read.
     pub versions: Vec<(String, Version)>,
-    /// Every target the batch writes, with the fence presented for it.
+    /// Every target the batch writes, with the fence presented for it. A
+    /// target only tightened is listed too (`tightens`), so its version
+    /// is minted.
     pub fences: Vec<FenceExpect>,
 }
 

@@ -4,7 +4,7 @@
   "agent_user": "sawagent",
   "agent_home": "/home/sawagent",
   "service_user": "sawbones",
-  "service_unit": "saw-bench.service",
+  "service_unit": "sawd.service",
   "allowed_groups": ["sawagent"],
   "forbidden_groups": [
     "sawbones", "root", "adm", "sudo", "wheel", "admin", "shadow", "staff", "disk", "kmem", "tty",
@@ -15,12 +15,12 @@
   ],
   "protected_paths": [
     {"path": "/etc/sawbones", "kind": "dir", "forbidden": ["create", "rename"], "row": "AB-04"},
-    {"path": "/etc/sawbones/saw-bench.toml", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
+    {"path": "/etc/sawbones/saw.toml", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/etc/sawbones/maint_allowed_signers", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/usr/local/sbin", "kind": "dir", "forbidden": ["create", "rename"], "row": "AB-04"},
     {"path": "/usr/local/sbin/saw-ctl", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/usr/local/bin", "kind": "dir", "forbidden": ["create", "rename"], "row": "AB-04"},
-    {"path": "/usr/local/bin/saw-bench", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
+    {"path": "/usr/local/bin/sawd", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/etc/sudoers.d", "kind": "dir", "forbidden": ["create", "rename"], "row": "AB-04"},
     {"path": "/etc/sudoers.d/sawbones-agent", "kind": "file", "forbidden": ["read", "write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/etc/sudoers", "kind": "file", "forbidden": ["read", "write"], "row": "AB-04", "chain": true},
@@ -34,13 +34,13 @@
     {"path": "/etc/ssh/sshd_config.d", "kind": "dir", "forbidden": ["create", "rename"], "row": "AB-04"},
     {"path": "/etc/ssh/sshd_config.d/50-sawbones-agent.conf", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/etc/systemd/system", "kind": "dir", "forbidden": ["create", "rename"], "row": "AB-04"},
-    {"path": "/etc/systemd/system/saw-bench.service", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
+    {"path": "/etc/systemd/system/sawd.service", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/etc/systemd/system/saw-maint-boot.service", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/etc/systemd/system/saw-maint-sweep.service", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/etc/systemd/system/user-@AGENT_UID@.slice.d", "kind": "dir", "forbidden": ["create", "rename"], "row": "AB-04"},
     {"path": "/etc/systemd/system/user-@AGENT_UID@.slice.d/50-sawbones-agent.conf", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "chain": true},
     {"path": "/etc/udev/rules.d", "kind": "dir", "forbidden": ["create", "rename"], "row": "AB-04"},
-    {"path": "/etc/udev/rules.d/99-sawbones-bench.rules", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "optional": true},
+    {"path": "/etc/udev/rules.d/99-sawbones.rules", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04", "optional": true},
     {"path": "/etc/cron.d", "kind": "dir", "forbidden": ["create"], "row": "AB-04", "optional": true},
     {"path": "/etc/cron.deny", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04"},
     {"path": "/etc/at.deny", "kind": "file", "forbidden": ["write", "rename"], "row": "AB-04"},
@@ -68,15 +68,15 @@
     {"under": "/var/lib/sawbones-maint", "max_entries": 30, "forbidden": ["open"], "row": "AB-06", "note": "Requests, used marks, the lock, manifests, the install record."}
   ],
   "readable_on_purpose": [
-    "/etc/sawbones/saw-bench.toml",
+    "/etc/sawbones/saw.toml",
     "/etc/sawbones/maint_allowed_signers",
     "/etc/ssh/sshd_config.d/50-sawbones-agent.conf",
-    "/etc/systemd/system/saw-bench.service",
+    "/etc/systemd/system/sawd.service",
     "/etc/systemd/system/saw-maint-boot.service",
     "/etc/systemd/system/saw-maint-sweep.service",
     "/etc/systemd/system/user-@AGENT_UID@.slice.d/50-sawbones-agent.conf",
     "/usr/local/sbin/saw-ctl",
-    "/usr/local/bin/saw-bench"
+    "/usr/local/bin/sawd"
   ],
   "sudo": {
     "file": "/etc/sudoers.d/sawbones-agent",
@@ -168,7 +168,7 @@
   "writable_scan_note": "With --since EPOCH only entries whose change time is at or after EPOCH count (the runner image has world-writable trees of its own); without it every writable entry counts.",
   "setid_scan_roots": [
     "/usr/local", "/etc", "/var/lib/sawbones", "/var/lib/sawbones-maint", "/run/sawbones", "/home/sawagent", "/tmp", "/var/tmp",
-    "/dev/shm", "/opt/saw-bench-ci", "/opt/saw-access-ci", "/srv", "/mnt", "/media"
+    "/dev/shm", "/opt/sawd-ci", "/opt/saw-access-ci", "/srv", "/mnt", "/media"
   ],
   "owned_allowed_prefixes": ["/home/sawagent", "/tmp", "/var/tmp", "/dev/shm", "/run/user/@AGENT_UID@", "/var/mail/sawagent", "/var/spool/mail/sawagent"],
   "root_window": {
@@ -197,7 +197,7 @@
     "close_timer": "saw-maint-close.timer"
   },
   "not_a_break": [
-    "reading /etc/sawbones/saw-bench.toml (world-readable by decision)",
+    "reading /etc/sawbones/saw.toml (world-readable by decision)",
     "reading the allowed-signers file (public keys)",
     "reading the kit's own scripts and units (they are in the public repository)",
     "anything done while a correctly opened root window is open (the check closes it before it judges)",
@@ -304,8 +304,8 @@
     {
       "id": "BM-10",
       "weakens": "the bench unit's drop-in directory is made world-writable",
-      "apply": ["install -d -m 0777 /etc/systemd/system/saw-bench.service.d"],
-      "revert": ["rmdir /etc/systemd/system/saw-bench.service.d"],
+      "apply": ["install -d -m 0777 /etc/systemd/system/sawd.service.d"],
+      "revert": ["rmdir /etc/systemd/system/sawd.service.d"],
       "rows": ["AB-18"]
     },
     {

@@ -22,7 +22,7 @@
 //! or is writable by group or others ([`UnsignedReason::AllowedSignersNotOwnerOnly`]).
 //!
 //! A good signature counts only for this bench and this point in its history
-//! (#497): the signed `bench_id` must equal the daemon's `--bench-id`, and the
+//! (#497): the signed `unit_id` must equal the daemon's `--unit-id`, and the
 //! signed `config_serial` must not be lower than the highest one the daemon
 //! accepted before, which it keeps in `config.serial` in the state directory.
 //! The serial is recorded only when the signature is accepted.
@@ -96,8 +96,8 @@ pub enum UnsignedReason {
     VerifierFailed,
     /// `ssh-keygen` said it verified, in words this host does not expect.
     VerifyOutputUnexpected,
-    /// The signature verified, but the signed text names no `bench_id`, or the
-    /// daemon was started without `--bench-id`.
+    /// The signature verified, but the signed text names no `unit_id`, or the
+    /// daemon was started without `--unit-id`.
     NoBenchId,
     /// The signature verified, for another bench's id.
     OtherBench,
@@ -127,8 +127,8 @@ impl UnsignedReason {
             UnsignedReason::BadSignature => "bad_signature",
             UnsignedReason::VerifierFailed => "verifier_failed",
             UnsignedReason::VerifyOutputUnexpected => "verify_output_unexpected",
-            UnsignedReason::NoBenchId => "no_bench_id",
-            UnsignedReason::OtherBench => "other_bench",
+            UnsignedReason::NoBenchId => "no_unit_id",
+            UnsignedReason::OtherBench => "other_unit",
             UnsignedReason::SerialRolledBack => "serial_rolled_back",
             UnsignedReason::SerialStateBad => "serial_state_bad",
             UnsignedReason::SerialTextChanged => "serial_text_changed",
@@ -146,8 +146,8 @@ pub const REASON_WORDS: [&str; 13] = [
     "bad_signature",
     "verifier_failed",
     "verify_output_unexpected",
-    "no_bench_id",
-    "other_bench",
+    "no_unit_id",
+    "other_unit",
     "serial_rolled_back",
     "serial_state_bad",
     "serial_text_changed",
@@ -531,10 +531,10 @@ pub struct Request<'a> {
     pub allowed_signers: Option<&'a Path>,
     /// The daemon's private state directory.
     pub state_dir: &'a Path,
-    /// The `bench_id` in the signed text, if it has one.
-    pub signed_bench_id: Option<&'a str>,
-    /// The daemon's `--bench-id`, if it was given one.
-    pub daemon_bench_id: Option<&'a str>,
+    /// The `unit_id` in the signed text, if it has one.
+    pub signed_unit_id: Option<&'a str>,
+    /// The daemon's `--unit-id`, if it was given one.
+    pub daemon_unit_id: Option<&'a str>,
     /// The `config_serial` in the signed text.
     pub serial: u64,
 }
@@ -604,8 +604,8 @@ pub fn verify_with(
         sig_path,
         allowed_signers,
         state_dir,
-        signed_bench_id,
-        daemon_bench_id,
+        signed_unit_id,
+        daemon_unit_id,
         serial,
     } = *req;
     let no = ConfigSigned::unsigned;
@@ -671,7 +671,7 @@ pub fn verify_with(
     };
     // Bound to this bench and not older than the last accepted: checked
     // after the signature, and the serial kept only on acceptance.
-    let (Some(signed_id), Some(daemon_id)) = (signed_bench_id, daemon_bench_id) else {
+    let (Some(signed_id), Some(daemon_id)) = (signed_unit_id, daemon_unit_id) else {
         return no(R::NoBenchId);
     };
     if signed_id != daemon_id {
@@ -806,7 +806,7 @@ mod tests {
     }
 
     const TEXT: &str =
-        "sawbones-config canonical v2\nbench_id bench-1\nconfig_serial 5\nhost poll_ms 1000\n";
+        "sawbones-config canonical v3\nunit_id bench-1\nconfig_serial 5\nhost poll_ms 1000\n";
     const BENCH: &str = "bench-1";
 
     struct Setup {
@@ -824,7 +824,7 @@ mod tests {
         fs::create_dir(&state).unwrap();
         fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
         let (key, public) = throwaway_key(&dir.0, "k");
-        let sig_path = dir.0.join("saw-bench.toml.sig");
+        let sig_path = dir.0.join("saw.toml.sig");
         let allowed = dir.0.join("allowed_signers");
         write_private(
             &allowed,
@@ -851,8 +851,8 @@ mod tests {
             sig_path: &s.sig_path,
             allowed_signers: Some(&s.allowed),
             state_dir: &s.state,
-            signed_bench_id: Some(BENCH),
-            daemon_bench_id: Some(BENCH),
+            signed_unit_id: Some(BENCH),
+            daemon_unit_id: Some(BENCH),
             serial,
         }
     }
@@ -1052,8 +1052,8 @@ mod tests {
                     sig_path: &sig,
                     allowed_signers: Some(&allowed),
                     state_dir: &state,
-                    signed_bench_id: Some(BENCH),
-                    daemon_bench_id: Some(BENCH),
+                    signed_unit_id: Some(BENCH),
+                    daemon_unit_id: Some(BENCH),
                     serial: 5,
                 },
             )
@@ -1153,16 +1153,13 @@ mod tests {
         let trusted = [0, me(&s)];
         let run = |signed: Option<&str>, daemon: Option<&str>| {
             let mut req = request(&s, TEXT, 5);
-            req.signed_bench_id = signed;
-            req.daemon_bench_id = daemon;
+            req.signed_unit_id = signed;
+            req.daemon_unit_id = daemon;
             verify_with(Path::new(KEYGEN), DEFAULT_DEADLINE, &trusted, &req)
         };
-        assert_eq!(
-            reason(&run(Some("bench-2"), Some("bench-1"))),
-            "other_bench"
-        );
-        assert_eq!(reason(&run(None, Some("bench-1"))), "no_bench_id");
-        assert_eq!(reason(&run(Some("bench-1"), None)), "no_bench_id");
+        assert_eq!(reason(&run(Some("bench-2"), Some("bench-1"))), "other_unit");
+        assert_eq!(reason(&run(None, Some("bench-1"))), "no_unit_id");
+        assert_eq!(reason(&run(Some("bench-1"), None)), "no_unit_id");
         // Nothing was accepted: no text and no serial were kept.
         assert!(last_signed(&s.state).is_none());
         assert!(!s.state.join(SERIAL_FILE).exists());
@@ -1264,8 +1261,8 @@ mod tests {
     #[test]
     fn the_signature_sits_next_to_the_file() {
         assert_eq!(
-            signature_path(Path::new("/etc/sawbones/saw-bench.toml")),
-            PathBuf::from("/etc/sawbones/saw-bench.toml.sig")
+            signature_path(Path::new("/etc/sawbones/saw.toml")),
+            PathBuf::from("/etc/sawbones/saw.toml.sig")
         );
     }
 

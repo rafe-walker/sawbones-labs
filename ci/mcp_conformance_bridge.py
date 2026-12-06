@@ -4,7 +4,7 @@
 Usage: ci/mcp_conformance_bridge.py --port PORT -- SERVER_COMMAND [ARGS...]
        ci/mcp_conformance_bridge.py --self-test
 
-The official conformance suite tests a server over HTTP only. `saw-bench`
+The official conformance suite tests a server over HTTP only. `sawd`
 speaks stdio only. This bridge spawns the server once, then turns each POST to
 /mcp into one line on the server's stdin and sends the one line it answers
 back. A message with no `id` is a notification: the server sends nothing, so

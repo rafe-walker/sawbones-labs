@@ -2,7 +2,7 @@
 
 Status, 2026-12-05: PR 1 (#441: cache keys, save on main only), PR 2 (#480:
 build once: one `ci.yml` with `quick`, `build`, `test` x2 from the nextest
-archive, `arm64`, `embedded`, `bench sim` and the `ci-ok` gate; `bench-mvp.yml`
+archive, `arm64`, `embedded`, `sim` and the `ci-ok` gate; `bench-mvp.yml`
 is gone) and PR 3 (#485: the `changes` job, so `ci-ok` always reports and
 docs-only PRs pass) have landed, on top of the quick trim in #440 (push only on
 main, install test and coverage skipped on drafts, superseded PR runs
@@ -120,14 +120,14 @@ One workflow, `ci.yml`, in this order:
    deploy-scripts. About 1 min instead of 9 runners.
 3. **build** (x86, the critical path): clippy on all targets, rustdoc, then
    `cargo nextest archive` for the workspace. Uploads the archive and the
-   saw-bench binary.
+   sawd binary.
 4. **test x86** (2 shards from the archive, no compiling), with the root and
    second-user tests run from the same archive under `sudo` in shard 2.
 5. **arm64** (one job): clippy, build and test on the Pi's CPU family.
 6. **embedded** (one job, when `firmware` or `rust`): no_std builds, the
    trust-root image, the test-key scan and the wasm sample plugin, sharing one
    cache.
-7. **bench sim** (from the build job's binary): sim smoke, MCP conformance and
+7. **sim** (from the build job's binary): sim smoke, MCP conformance and
    mcp-check.
 8. **ci-ok**: the aggregate gate. Agents merge only when it is green.
 
@@ -180,7 +180,7 @@ review:
    the `ci-ok` aggregate. Lowest risk, likely the biggest single win on the
    slow cold runs.
 2. **Build once.** nextest archive, the x86 shards, the root and second-user
-   tests from the archive, the bench sim jobs on the built binary, the quick
+   tests from the archive, the sim jobs on the built binary, the quick
    job, the embedded job. Removes the duplicate jobs listed above, keeping
    every test that runs today (CI counts the tests before and after).
 3. **Changes and tiers.** The `changes` job, tier 2 on ready-for-review, tier 3
