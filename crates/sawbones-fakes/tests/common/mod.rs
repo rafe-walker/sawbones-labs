@@ -53,6 +53,9 @@ fn sawd() -> &'static Path {
             "sawbones-mvp-host",
             "--bin",
             "sawd",
+            // The simulated world and these tests run the meter in process.
+            "--features",
+            "in-process-meter",
         ];
         if profile_dir.file_name().is_some_and(|n| n == "release") {
             args.push("--release");

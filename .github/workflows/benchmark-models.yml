@@ -60,7 +60,7 @@ jobs:
           cargo --version
       - name: Build sawd and sawd-fake
         run: |
-          cargo build --locked -p sawbones-mvp-host --bin sawd
+          cargo build --locked -p sawbones-mvp-host --features in-process-meter --bin sawd
           cargo build --locked -p sawbones-fakes --bin sawd-fake
           test -x target/debug/sawd
           test -x target/debug/sawd-fake
