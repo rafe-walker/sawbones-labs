@@ -17,6 +17,9 @@
 //!   and `journal-head.saw1.<epoch>`, never deleted and never opened again,
 //!   and [`Fence::MovedAside`] is returned. Keys bound before the switch are
 //!   "never seen" afterwards (the plan's stated cost of a clean break).
+//! - **A set-aside cut short** by a crash between its two renames (journal
+//!   moved, mirror not): the mirror follows under the same epoch and
+//!   [`Fence::MovedAside`] is returned.
 //! - **Anything else**: [`Fence::Refused`]. Unsettled intents, a damaged
 //!   journal, a missing or stale mirror, a journal of both formats, or a file
 //!   the fence cannot read. Nothing is renamed, no engine journal is opened,
@@ -193,8 +196,80 @@ fn taken(p: &Path) -> bool {
     fs::symlink_metadata(p).is_ok()
 }
 
-fn sync(dir: &Path) {
-    let _ = fs::File::open(dir).and_then(|d| d.sync_all());
+/// Makes a directory's renames durable. A failure is a refusal: the engine
+/// journal is never opened over renames that may not survive a power loss.
+fn sync(dir: &Path) -> Result<(), Why> {
+    fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|_| Why::RenameFailed)
+}
+
+/// Finishes a set-aside that stopped between its two renames (a crash after
+/// the journal file moved and before its mirror did). The state is: no
+/// journal file, a legacy mirror, and exactly one set-aside journal whose
+/// epoch has no set-aside mirror. Every completed set-aside has a mirror,
+/// since opening a legacy journal writes a missing mirror of an empty one
+/// and refuses a journal with entries and no mirror. `None` when that is not
+/// the state; more than one candidate is refused as unreadable.
+fn finish_half_move(state_dir: &Path, me: u32) -> Option<Fence> {
+    let dir = state_dir.join(JOURNAL_DIR);
+    match fs::symlink_metadata(dir.join(JOURNAL_FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let mirror_from = state_dir.join(MIRROR_FILE);
+    if !taken(&mirror_from) {
+        return None;
+    }
+    let prefix = format!("{JOURNAL_FILE}.{ASIDE}.");
+    let mut open_epochs = Vec::new();
+    for entry in fs::read_dir(&dir).ok()? {
+        let Ok(entry) = entry else {
+            return Some(refused(Why::Unreadable));
+        };
+        let name = entry.file_name();
+        let Some(epoch) = name.to_str().and_then(|n| n.strip_prefix(&prefix)) else {
+            continue;
+        };
+        if epoch.parse::<i64>().is_err() {
+            continue;
+        }
+        if !taken(&state_dir.join(format!("{MIRROR_FILE}.{ASIDE}.{epoch}"))) {
+            open_epochs.push(epoch.to_owned());
+        }
+    }
+    let epoch = match open_epochs.as_slice() {
+        [] => return None,
+        [one] => one.clone(),
+        _ => return Some(refused(Why::Unreadable)),
+    };
+    let journal = dir.join(format!("{prefix}{epoch}"));
+    let entries = match open_existing(&journal, me, false) {
+        Ok(Some(f)) => {
+            let mut n = 0u64;
+            for b in BufReader::new(f).bytes() {
+                match b {
+                    Ok(b'\n') => n += 1,
+                    Ok(_) => {}
+                    Err(_) => return Some(refused(Why::Unreadable)),
+                }
+            }
+            n
+        }
+        _ => return Some(refused(Why::Unreadable)),
+    };
+    let mirror_to = state_dir.join(format!("{MIRROR_FILE}.{ASIDE}.{epoch}"));
+    if fs::rename(&mirror_from, &mirror_to).is_err() {
+        return Some(refused(Why::RenameFailed));
+    }
+    if let Err(why) = sync(state_dir) {
+        return Some(refused(why));
+    }
+    Some(Fence::MovedAside {
+        entries,
+        journal,
+        mirror: Some(mirror_to),
+    })
 }
 
 /// Renames the legacy journal file and mirror aside, under `epoch`.
@@ -214,8 +289,8 @@ fn set_aside(state_dir: &Path, epoch: i64) -> Result<(PathBuf, Option<PathBuf>),
         let _ = fs::rename(&to, &from);
         return Err(Why::RenameFailed);
     }
-    sync(&dir);
-    sync(state_dir);
+    sync(&dir)?;
+    sync(state_dir)?;
     Ok((to, has_mirror.then_some(mirror_to)))
 }
 
@@ -232,6 +307,9 @@ pub fn fence(state_dir: &Path, me: u32, epoch: i64) -> Fence {
     }
     if !legacy {
         return Fence::Clear;
+    }
+    if let Some(done) = finish_half_move(state_dir, me) {
+        return done;
     }
     let journal = match Journal::open(state_dir, me) {
         Ok(j) => j,
@@ -261,5 +339,76 @@ pub fn fence(state_dir: &Path, me: u32, epoch: i64) -> Fence {
             mirror,
         },
         Err(why) => refused(why),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::peer::current_uid;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("saw-fence-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(JOURNAL_DIR)).unwrap();
+        for d in [dir.clone(), dir.join(JOURNAL_DIR)] {
+            fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        dir
+    }
+
+    fn private_file(path: &Path, text: &str) {
+        fs::write(path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// A crash between the two renames of a set-aside left the journal
+    /// moved and its mirror in place. The next start finishes the move
+    /// under the same epoch instead of calling the state damaged (#538).
+    #[test]
+    fn regression_538_fence_finishes_a_half_done_set_aside() {
+        let dir = scratch("half");
+        let aside = dir
+            .join(JOURNAL_DIR)
+            .join(format!("{JOURNAL_FILE}.{ASIDE}.41"));
+        private_file(&aside, "line one\nline two\n");
+        private_file(
+            &dir.join(MIRROR_FILE),
+            &format!("{}\n2\n", super::super::MIRROR_MAGIC),
+        );
+        let got = fence(&dir, current_uid(), 99);
+        let mirror_to = dir.join(format!("{MIRROR_FILE}.{ASIDE}.41"));
+        assert_eq!(
+            got,
+            Fence::MovedAside {
+                entries: 2,
+                journal: aside,
+                mirror: Some(mirror_to.clone()),
+            }
+        );
+        assert!(!taken(&dir.join(MIRROR_FILE)));
+        assert!(taken(&mirror_to));
+        // The next start sees nothing of the old format.
+        assert_eq!(fence(&dir, current_uid(), 100), Fence::Clear);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A legacy mirror with no journal and no half-done set-aside is still
+    /// refused, never set aside.
+    #[test]
+    fn regression_538_fence_refuses_a_lone_mirror_with_no_set_aside() {
+        let dir = scratch("lone");
+        private_file(
+            &dir.join(MIRROR_FILE),
+            &format!("{}\n2\n", super::super::MIRROR_MAGIC),
+        );
+        assert!(matches!(
+            fence(&dir, current_uid(), 7),
+            Fence::Refused { .. }
+        ));
+        assert!(taken(&dir.join(MIRROR_FILE)));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
