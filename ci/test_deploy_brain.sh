@@ -454,7 +454,8 @@ section "install-drivers.sh: dry run and refusals"
 INSTALL="$KIT/install-drivers.sh"
 BINS="$WORK/bins"
 mkdir -p "$BINS"
-for b in saw-driver-spawn saw-driver-launch saw-driver-owon-xdm saw-driver-sysfs-sensors; do
+for b in saw-driver-spawn saw-driver-launch saw-driver-owon-xdm saw-driver-sysfs-sensors \
+    saw-driver-brain saw-driver-ld2410 saw-driver-serial-tap saw-driver-pinecil saw-driver-netcheck; do
     printf 'synthetic %s\n' "$b" >"$BINS/$b"
 done
 before=$(tree_sum "$BINS")
@@ -467,7 +468,8 @@ METER_MAN=$(sha256sum "$ROOT/crates/saw-driver-owon-xdm/manifest.json" | cut -d'
 check "the meter's exe hash is printed" grep -qxF "driver_exe_sha256 = \"$METER_SUM\"" <<<"$out"
 check "the meter's manifest hash is printed" grep -qxF "driver_manifest_sha256 = \"$METER_MAN\"" <<<"$out"
 check "the meter's path is under the drivers folder" grep -qxF 'driver_exe = "/usr/local/lib/sawbones/drivers/owon.xdm/0.1.0/saw-driver-owon-xdm"' <<<"$out"
-check "two drivers are printed" test "$(grep -c '^driver_manifest_sha256 = ' <<<"$out")" = 2
+check "seven drivers are printed" test "$(grep -c '^driver_manifest_sha256 = ' <<<"$out")" = 7
+check "the brain's driver lines are printed (#629)" grep -qxF 'driver_exe = "/usr/local/lib/sawbones/drivers/brain.health/0.1.0/saw-driver-brain"' <<<"$out"
 rm "$BINS/saw-driver-launch"
 status=0
 "$INSTALL" --dry-run --repo "$ROOT" "$BINS" >/dev/null 2>"$WORK/install.err" || status=$?
