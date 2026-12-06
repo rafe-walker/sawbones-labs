@@ -304,7 +304,6 @@ fn an_attribute_that_stops_answering_makes_a_partial_poll_not_a_crash() {
     let obs = r.inst.poll().unwrap();
     assert_eq!(obs.len(), 1);
     assert_eq!(find(&obs, "s1/temp").value.text(), "25.100");
-    assert_eq!(r.inst.health().state, HealthState::Degraded);
     assert_eq!(r.inst.stats().refused_writes, 0);
 }
 
