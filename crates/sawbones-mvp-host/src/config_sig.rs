@@ -877,6 +877,24 @@ mod tests {
         }
     }
 
+    /// #531: the canonical text is `v3` with `unit_id`, and nothing reads
+    /// `v2`. A signature made over the old `v2` text (with `bench_id`) does
+    /// not verify against the `v3` text of the same configuration, and
+    /// nothing is recorded.
+    #[test]
+    fn regression_531_a_v2_signature_with_bench_id_is_unsigned() {
+        if !have_keygen() {
+            return;
+        }
+        let s = setup("v2");
+        let v2 =
+            "sawbones-config canonical v2\nbench_id bench-1\nconfig_serial 5\nhost poll_ms 1000\n";
+        write_private(&s.sig_path, &sign(&s.dir.0, &s.key, CONFIG_NAMESPACE, v2));
+        assert_eq!(reason(&check(&s, TEXT)), "bad_signature");
+        assert!(last_signed(&s.state).is_none());
+        assert!(!s.state.join(SERIAL_FILE).exists());
+    }
+
     #[test]
     fn regression_445_a_good_signature_verifies_and_is_recorded() {
         if !have_keygen() {
@@ -1148,7 +1166,7 @@ mod tests {
         if !have_keygen() {
             return;
         }
-        let s = setup("bench");
+        let s = setup("unit");
         write_private(&s.sig_path, &sign(&s.dir.0, &s.key, CONFIG_NAMESPACE, TEXT));
         let trusted = [0, me(&s)];
         let run = |signed: Option<&str>, daemon: Option<&str>| {

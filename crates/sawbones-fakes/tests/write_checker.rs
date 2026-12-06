@@ -145,7 +145,7 @@ fn valid_arguments(tool: &str, handle: &str) -> Value {
         // A dry run of one note: plan changes nothing on the bench (design
         // 9.2). 30 repeats stay under the 32 live plans a principal may hold.
         "plan" => json!({
-            "ops": [{ "op": "note.add", "target": "bench", "args": { "text": "checked" } }],
+            "ops": [{ "op": "note.add", "target": "unit", "args": { "text": "checked" } }],
         }),
         // An act tool: only the cases written for it make this call.
         "invoke_safe" => invoke_safe_arguments("write-checker-valid-1", "checked"),
@@ -159,7 +159,7 @@ fn valid_arguments(tool: &str, handle: &str) -> Value {
 /// One `note.add` through `invoke_safe` with the given key.
 fn invoke_safe_arguments(key: &str, text: &str) -> Value {
     json!({
-        "ops": [{ "op": "note.add", "target": "bench", "args": { "text": text } }],
+        "ops": [{ "op": "note.add", "target": "unit", "args": { "text": text } }],
         "idempotency_key": key,
     })
 }
@@ -348,8 +348,8 @@ fn invoke_safe_refuses_what_it_should_before_any_effect() {
         "invoke_safe",
         json!({
             "ops": [
-                { "op": "note.add", "target": "bench", "args": { "text": "one" } },
-                { "op": "note.add", "target": "bench", "args": { "text": "two" } },
+                { "op": "note.add", "target": "unit", "args": { "text": "one" } },
+                { "op": "note.add", "target": "unit", "args": { "text": "two" } },
             ],
             "idempotency_key": "write-checker-two-1",
         }),

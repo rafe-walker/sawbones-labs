@@ -5,7 +5,7 @@
 //! real `sawd front` processes or through raw connections. The tests
 //! that need two different user ids run only as root, where they can drop to
 //! unprivileged ids with `setpriv`; the unprivileged test jobs skip them and
-//! say so, and the `root-only daemon tests` step of the bench MVP workflow
+//! say so, and the `root-only daemon tests` step of the S.A.W. MVP workflow
 //! runs exactly those under `sudo` and fails if any is skipped. Every id,
 //! name and value here is synthetic.
 
@@ -172,7 +172,7 @@ sys_root = "{r}/sys"
 proc_root = "{r}/proc"
 
 [[pair]]
-name = "bench_temp"
+name = "unit_temp"
 a = "climate/temp"
 b = "probe/probe"
 relative_ppm = 0
@@ -512,7 +512,7 @@ fn skip_unless_root(name: &str) -> bool {
     if is_root() {
         return false;
     }
-    eprintln!("SKIPPED {name}: needs root, to run front ends as two different users (the `root-only daemon tests` step of the bench MVP workflow runs it under sudo)");
+    eprintln!("SKIPPED {name}: needs root, to run front ends as two different users (the `root-only daemon tests` step of the S.A.W. MVP workflow runs it under sudo)");
     true
 }
 
@@ -567,12 +567,12 @@ fn every_tool_answers_through_the_front_end_with_host_lines_before_the_latch_lin
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(status.starts_with("bench: sawd (live) at "), "{status}");
+    assert!(status.starts_with("unit: sawd (live) at "), "{status}");
     assert!(status.contains("4 instrument(s), 4 serving"), "{status}");
     assert!(status.contains("principal: mac-1 "), "{status}");
     assert!(
         status.contains(
-            "\nlatch: mac-1 (you) tripped at host start; it sees text from this bench only"
+            "\nlatch: mac-1 (you) tripped at host start; it sees text from this S.A.W. only"
         ),
         "{status}"
     );

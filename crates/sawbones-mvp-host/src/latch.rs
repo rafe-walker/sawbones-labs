@@ -1,4 +1,4 @@
-//! The host's taint latch (S.C.R.U.B. for the bench MVP).
+//! The host's taint latch (S.C.R.U.B. for the S.A.W. MVP).
 //!
 //! [`HostLatch`] is one latch. `sawd daemon` keeps one per principal in
 //! [`PrincipalLatches`]: outside text returned on any connection of a
@@ -10,7 +10,7 @@
 //! kept so every result says, in the same host line `sawbones-mcp` writes,
 //! whether outside content has reached the agent, and so the first action
 //! added later inherits a latch that is already tripped. It starts tripped
-//! (by the host's start) and nothing in the bench MVP clears it: there is no
+//! (by the host's start) and nothing in the S.A.W. MVP clears it: there is no
 //! arm cycle and no lease.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -131,7 +131,7 @@ impl Latch for HostLatch {
             ),
         };
         format!(
-            "latch: tripped {by}; {why}the bench MVP has no actions, so nothing waits on it, and nothing here clears it"
+            "latch: tripped {by}; {why}the S.A.W. MVP has no actions, so nothing waits on it, and nothing here clears it"
         )
     }
 
@@ -250,7 +250,7 @@ pub fn read_record(state_dir: &Path, my_uid: u32) -> Remembered {
 /// says nothing of the latch itself. Here every principal's latch starts
 /// tripped, as `HostLatch::new` always did, and a principal that had read
 /// outside content before the restart (or whose record cannot be read) starts
-/// as [`Tripped::Carried`]. Nothing in the bench MVP clears a latch, so the
+/// as [`Tripped::Carried`]. Nothing in the S.A.W. MVP clears a latch, so the
 /// restart cannot either; the record is there so that a later clear
 /// (an arm cycle, a signature after the taint) must be a deliberate act and
 /// not a side effect of restarting the daemon. The record is written the

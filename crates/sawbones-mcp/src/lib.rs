@@ -12,7 +12,7 @@
 //! Tool names are split by hazard class ([`ToolClass`]: read,
 //! `invoke_safe`, `invoke_armed`, `invoke_hazard`) so a client's per-tool
 //! permission rules land prompts only where the danger is. **v0 registers
-//! only the read class**: `bench_status`, `inventory`, `describe`, `read`
+//! only the read class**: `unit_status`, `inventory`, `describe`, `read`
 //! and `session_query`. A constant assertion fails the build if [`TOOLS`]
 //! holds anything else, and the reserved invoke names
 //! ([`RESERVED_INVOKE_NAMES`]) are unknown tools. The definitions are
@@ -78,7 +78,7 @@
 //! Transport authentication (#211): anyone who can start the process or
 //! reach its stdio can read the bench. The invoke tools. `plugin_status`,
 //! `plugin_logs`, `compute`, `explain`, `ask_operator` and `wait_for`.
-//! Structured content in the simulated bench's results (the bench MVP host has it, [`ToolResult`]). A real bench: v0 serves only the simulation.
+//! Structured content in the simulated bench's results (the S.A.W. MVP host has it, [`ToolResult`]). A real bench: v0 serves only the simulation.
 
 #![forbid(unsafe_code)]
 

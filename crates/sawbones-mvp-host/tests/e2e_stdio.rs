@@ -170,7 +170,7 @@ fn initialize_list_and_call_every_tool_over_stdio() {
     assert!(!err, "{status}");
     well_formed(&status);
     assert!(
-        status.starts_with("bench: sawd (simulated) at 2026-12-08T00:00:01"),
+        status.starts_with("unit: sawd (simulated) at 2026-12-08T00:00:01"),
         "{status}"
     );
     assert!(status.contains("11 instrument(s), 11 serving"), "{status}");

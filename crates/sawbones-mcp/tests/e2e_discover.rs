@@ -54,7 +54,7 @@ fn discover_list_and_call_without_initialize_over_stdio() {
     let call = ask(
         3,
         "tools/call",
-        json!({ "name": "bench_status", "arguments": {} }),
+        json!({ "name": "unit_status", "arguments": {} }),
     );
     assert_eq!(call["result"]["resultType"], "complete");
     assert_eq!(call["result"]["isError"], false);

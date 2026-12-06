@@ -141,7 +141,7 @@ fn modern_tools_call_needs_no_initialize() {
         &mut s,
         &modern(
             "tools/call",
-            json!({ "name": "bench_status", "arguments": {} }),
+            json!({ "name": "unit_status", "arguments": {} }),
         ),
     );
     let result = &reply["result"];
@@ -157,7 +157,7 @@ fn modern_tools_call_needs_no_initialize() {
         &mut s,
         &modern(
             "tools/call",
-            json!({ "name": "bench_status", "arguments": 3 }),
+            json!({ "name": "unit_status", "arguments": 3 }),
         ),
     );
     assert_eq!(bad["error"]["code"], -32602);

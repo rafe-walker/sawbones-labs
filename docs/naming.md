@@ -28,6 +28,11 @@ The owner chose on 5 December 2026 to drop "bench" from the S.A.W.'s names ([DEC
 | `sawbones-bench-fakes` | `sawbones-fakes` | crate (test only) |
 | `BenchConfig`, `BenchView`, `BenchCtx`, `BenchOnly`, `SimBench`, `FakeBench`, `OtherBench`, `NoBenchId` and the like | `UnitConfig`, `UnitView`, `UnitCtx`, `UnitOnly`, `SimUnit`, `FakeUnit`, `OtherUnit`, `NoUnitId` | Rust names |
 | `bench_temp` (sim pair) | `unit_temp` | sim pair |
+| `bench_status` (v0 server `sawbones-mcp`) | `unit_status` | tool |
+| plan and note target `bench`, version subject `bench`, scope `bench/...` | `unit`, `unit/...` | tool words |
+| `bench:` first line of `orient` | `unit:` | tool text |
+| `sawbones.bench-config/0-provisional` | `sawbones.unit-config/0-provisional` | config schema label |
+| `Mastership::BenchOnly` (`bench_only`) | `UnitOnly` (`unit_only`) | bus fact |
 | `docs/bench-mvp-*.md` | `docs/saw-mvp-*.md` | docs |
 | `docs/bench-core-*.md` | `docs/saw-core-*.md` | docs |
 | `ci/bench-mvp-bins.txt`, `ci/bench_mvp_bins.py`, `ci/smoke_saw_bench.py` and their tests | `ci/saw-mvp-bins.txt`, `ci/saw_mvp_bins.py`, `ci/smoke_sawd.py` | CI |
@@ -53,4 +58,4 @@ Several pull requests touch the daemon, its config and its docs (#518, #520, #52
 2. Instruction-count benchmarks (`sawbones-bench`, `ci/bench*`, `bench.yml`). No open pull request touches them. Protected paths, so `guards-change` and a clean-room review. Done in #531's second pull request. `bench/triage/` moves in stage 3 instead, because #530 edits a file that links to it and its fake runs `saw-fake-bench`.
 3. The unit, in two parts.
    - **3a, the public surface** (#531's third pull request): binaries, the fakes crate, config, signed format `v3`, services, socket, udev rules, refusal codes, environment variables, CI files, `benchmark/triage/`, doc filenames and the tool text agents read. The CI job id `bench-sim` stays (its display name is now `sim`), because `ci-ok` and `ci/check_ci_gate.py` name it.
-   - **3b, the rest**: Rust identifiers (`BenchConfig`, `FakeBench`, `BENCH_SCHEMA` and the like), the `bench_status` tool name, the plan target `"bench"`, the `bench:` line in `orient`, the config schema label `sawbones.bench-config/0-provisional`, the `bench-sim` job id, and "bench" in prose. Lands in smaller pull requests that avoid the files open pull requests are editing.
+   - **3b, the rest**: Rust identifiers (`BenchConfig`, `FakeBench`, `BENCH_SCHEMA` and the like), the `bench_status` tool name, the plan target `"bench"`, the `bench:` line in `orient`, the config schema label `sawbones.bench-config/0-provisional`, the `bench-sim` job id, and "bench" in prose. Lands in smaller pull requests that avoid the files open pull requests are editing. Rust identifiers landed in #592 (the `Bench` struct and port names such as `bench_port` stay for now); the names agents see (tool, target, subject, orient line, schema label) in the second pull request, with tests that a `bench_id` key and a `v2` signature are refused.

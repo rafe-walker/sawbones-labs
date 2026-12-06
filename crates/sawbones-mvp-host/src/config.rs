@@ -1,5 +1,5 @@
 //! The operator's configuration file: which instruments, where they are, how
-//! often to poll them, which pairs are the same node, and the bench limits.
+//! often to poll them, which pairs are the same node, and the S.A.W. limits.
 //!
 //! TOML, validated strictly: an unknown key anywhere is an error, every id is
 //! checked, and a key that does not belong to an instrument's kind is an
@@ -94,7 +94,7 @@ pub const MAX_PAIRS: usize = 32;
 pub const MAX_NODES: usize = 64;
 /// The longest allowed skew between the two sides of a pair, in milliseconds.
 pub const MAX_SKEW_MS: u64 = 60_000;
-/// The longest instrument id, in bytes (the bench MVP conventions: 32, so
+/// The longest instrument id, in bytes (the S.A.W. MVP conventions: 32, so
 /// a `source_id` never passes 64 bytes).
 pub const MAX_ID_BYTES: usize = 32;
 /// The longest instrument label, in bytes.
@@ -108,7 +108,7 @@ pub const MAX_HEARTBEAT_S: u64 = 86_400;
 /// The longest allowed reading age at comparison, in milliseconds.
 pub const MAX_AGE_MS: u64 = 600_000;
 
-/// The bench's voltage limit when the file sets none (the bench MVP works up
+/// The bench's voltage limit when the file sets none (the S.A.W. MVP works up
 /// to 12 V DC; anything above is a logged exception).
 pub const DEFAULT_MAX_VOLTS: &str = "12";
 
@@ -795,7 +795,7 @@ pub struct Config {
     pub history: usize,
     /// Whether a meter change that applies a stimulus may be made (#311).
     ///
-    /// **Leave this `false` on the bench MVP.** Owner's decision of 2 December
+    /// **Leave this `false` on the S.A.W. MVP.** Owner's decision of 2 December
     /// 2026: the agent never sets a stimulus function here; the person turns
     /// the meter's dial and the agent reads. A current function puts the
     /// meter's shunt across its probes, and software cannot see where the
@@ -2430,6 +2430,14 @@ max_skew_ms = 2000
             Date::from_unix_nanos(951_782_400_000_000_000).to_string(),
             "2000-02-29"
         );
+    }
+
+    /// #531: the old `bench_id` key is refused as unknown, never read as
+    /// `unit_id`.
+    #[test]
+    fn regression_531_a_bench_id_key_is_refused() {
+        assert!(parse(&format!("bench_id = \"bench-1\"\n{CANON_A}")).is_err());
+        assert!(parse(&format!("unit_id = \"bench-1\"\n{CANON_A}")).is_ok());
     }
 
     /// #497: the bench id and the serial are in the config, optional in the

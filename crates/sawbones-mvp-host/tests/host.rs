@@ -729,7 +729,7 @@ fn the_simulated_bench_serves_every_instrument_and_cross_checks() {
         );
     }
     assert_eq!(verdict(&host, "vbus"), PairVerdict::Agree);
-    assert_eq!(verdict(&host, "bench_temp"), PairVerdict::Agree);
+    assert_eq!(verdict(&host, "unit_temp"), PairVerdict::Agree);
     assert_eq!(verdict(&host, "dht_temp"), PairVerdict::Disagree);
     let seen = sink.0.borrow();
     let tier = |source: &str| {

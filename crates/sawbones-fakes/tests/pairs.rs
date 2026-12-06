@@ -77,12 +77,12 @@ fn regression_346_two_agreeing_instruments_earn_measured_on_the_real_clock() {
     // agreeing checks in any window and every check not comparable.
     let before = |r: &mut Rig| {
         let (text, _) = r.call("crosscheck", serde_json::json!({}));
-        (counts(&text, "vbus"), counts(&text, "bench_temp"))
+        (counts(&text, "vbus"), counts(&text, "unit_temp"))
     };
     let first = before(&mut r);
     std::thread::sleep(Duration::from_millis(2500));
     let last = before(&mut r);
-    for (name, a, b) in [("vbus", first.0, last.0), ("bench_temp", first.1, last.1)] {
+    for (name, a, b) in [("vbus", first.0, last.0), ("unit_temp", first.1, last.1)] {
         assert!(b.0 >= a.0 + 5, "{name}: agree {a:?} then {b:?}");
         assert_eq!(b.1, 0, "{name}: no disagreement: {a:?} then {b:?}");
         assert!(

@@ -1,4 +1,4 @@
-//! `operator.request`: asking the person at the bench to do one thing, as a
+//! `operator.request`: asking the person at the S.A.W. to do one thing, as a
 //! job that ends when a reading moves into a band (design
 //! `docs/triage-ax-design.md` 9.8, issue #450; the closed lists are in
 //! `docs/closed-vocabularies.md` section 1).
@@ -32,7 +32,7 @@
 //!
 //! The host builds the instruction text from the vocabulary and the node
 //! name; the agent cannot add to what the host wrote, though it carries the
-//! text to the person in chat (the bench MVP has no display at the bench).
+//! text to the person in chat (the S.A.W. MVP has no display at the bench).
 //!
 //! ## Hand-held sources
 //!

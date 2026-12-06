@@ -18,7 +18,7 @@
 //! | `brain` | `BrainHealth` | a thermal zone, a kernel release and a board model |
 //! | `iron` | `Pinecil` | [`SimIron`]: a scripted Bluetooth source that makes one joint every ten polls |
 //!
-//! Pairs: `vbus` (meter against power meter: agree), `bench_temp` (SHT45
+//! Pairs: `vbus` (meter against power meter: agree), `unit_temp` (SHT45
 //! against DS18B20: agree) and `dht_temp` (SHT45 against DHT22: disagree).
 //! The USB inventory is a hub with a CH340, the power meter and an FT232R
 //! adapter on it. The export outbox is written under `state/` in the tree.
@@ -481,7 +481,7 @@ absolute = "0.005"
 max_skew_ms = 2000
 
 [[pair]]
-name = "bench_temp"
+name = "unit_temp"
 a = "climate/temp"
 b = "probe/probe"
 relative_ppm = 0

@@ -45,7 +45,7 @@ STRUCTURED = ["orient", "inventory", "read", "crosscheck", "energy", "joints", "
 # `plan` reads no live subject and carries no `version` of its own: it names
 # the versions its steps rely on, one by one (design 9.2).
 NO_VERSION = ["plan"]
-PLAN_ARGUMENTS = {"ops": [{"op": "note.add", "target": "bench", "args": {"text": "smoke check"}}]}
+PLAN_ARGUMENTS = {"ops": [{"op": "note.add", "target": "unit", "args": {"text": "smoke check"}}]}
 TEXT_ONLY = ["describe"]
 # `render` is none of the two: an image block and a text legend, no
 # `outputSchema` and no `structuredContent` (design 6.1, 7.5).
@@ -371,7 +371,7 @@ def first_instrument(inventory_text):
 
 def self_test():
     """Each checker accepts a good reply and refuses canned bad ones."""
-    good_status = "bench: sawd (simulated) at T: 8 instrument(s), 8 serving, 0 starting, 0 withheld | withheld: none | x"
+    good_status = "unit: sawd (simulated) at T: 8 instrument(s), 8 serving, 0 starting, 0 withheld | withheld: none | x"
     cases = [
         (check_orient, good_status, [
             good_status.replace("(simulated)", ""),
@@ -672,7 +672,7 @@ def main(argv):
         # Single-process mode has no journal, so the commit tool must refuse
         # (journal_unavailable) and change nothing; the daemon path is
         # exercised by install_to_working and the write checker.
-        refused = request("tools/call", {"name": "invoke_safe", "arguments": {"op": "note.add", "target": "bench", "args": {"text": "smoke"}, "idempotency_key": "smoke-key-0001"}})
+        refused = request("tools/call", {"name": "invoke_safe", "arguments": {"op": "note.add", "target": "unit", "args": {"text": "smoke"}, "idempotency_key": "smoke-key-0001"}})
         if refused.get("isError") is not True:
             raise Broken("invoke_safe: a commit without a journal was not refused")
         rows.append(("invoke_safe", "ok, refused without a journal"))

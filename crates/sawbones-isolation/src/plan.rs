@@ -33,7 +33,7 @@ use crate::map::{
 
 /// Schema label a [`UnitConfig`] must carry. It says "provisional" on
 /// purpose: the JSON shape may change once the design settles.
-pub const UNIT_SCHEMA: &str = "sawbones.bench-config/0-provisional";
+pub const UNIT_SCHEMA: &str = "sawbones.unit-config/0-provisional";
 
 /// The node the builder adds for the building's protective earth.
 pub const MAINS_EARTH: &str = "mains-earth";

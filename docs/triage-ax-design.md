@@ -481,7 +481,7 @@ The receipt:
   "mws": {
     "shape": "write-result/0.1", "outcome": "applied", "repeat": "no",
     "operation": "invoke_safe", "applied_count": 3,
-    "object": {"type": "plan", "id": "pl-7", "scope": "bench/dmm1"},
+    "object": {"type": "plan", "id": "pl-7", "scope": "unit/dmm1"},
     "changed": ["/dmm1/function", "/holds/hd-4", "/notes/nt-13"],
     "items": [
       {"index": 0, "step": "hold.acquire",    "id": "hd-4",  "outcome": "applied"},

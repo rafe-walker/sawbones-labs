@@ -34,7 +34,7 @@
 //! of readings (`rd-N`) carries a content hash, the evidence stamp of phase A.
 //!
 //! Changing the meter's own settings is not a tool here: it is not a pure
-//! read, the naming rule puts it under an invoke class, and the bench MVP
+//! read, the naming rule puts it under an invoke class, and the S.A.W. MVP
 //! keeps the read-class-only guard. The logic is [`Host::configure`].
 
 use std::collections::BTreeMap;
@@ -393,7 +393,7 @@ impl Bench {
         safe.observe_jobs(host, handles.as_mut());
         let mut seen: Vec<(String, Value)> = Vec::with_capacity(host.slots().len() + 6);
         let bench_fields = unit_stable(host, vocab, config_signed.is_signed());
-        seen.push(("bench".to_owned(), unit_content(host, &bench_fields)));
+        seen.push(("unit".to_owned(), unit_content(host, &bench_fields)));
         seen.push(("inventory".to_owned(), inventory_content(host)));
         if let Ok(inventory) = sawbones_brain::usb::read_inventory(&host.config().usb_sys_root) {
             seen.push(("usb".to_owned(), usb_content(&inventory)));
@@ -581,7 +581,7 @@ impl Bench {
         live_version(
             &*self.ledger,
             &self.vocab,
-            "bench",
+            "unit",
             &unit_content(&self.host, &stable),
             true,
         )
@@ -680,7 +680,7 @@ pub const TOOLS: [HostTool; 12] = [
         class: ToolClass::Read,
         read_only: true,
         title: "Where things stand",
-        description: "orient, status, overview, where things stand, start here: instrument counts and the ones withheld, what you may do, every principal's taint latch (you are marked), the configuration digest (signed or unsigned, and why), each serial port's mark (ask: each exact message needs the owner's approval; free: sent without approval, not yet available; never: nothing may be sent, a listen-only port), role and power flag, listen-only ports, stimulus (refused: the bench refuses meter changes that apply a stimulus, decision #311; allowed_by_file: the operator's file allows them), the clock source (time_source unknown means no clock source has been confirmed, so received_at and age_ms are by the host's own clock, unverified), what changed since your cursor, the holds and notes on the S.A.W. (ids, writers and sizes, never a note's words), unfinished intents (every principal's, by handle only) and your last receipts (handle and outcome), blind spots (withheld instruments, stale channels, pairs waiting, not comparable or disagreeing), the sources, readings made, the export outbox, stored handles, the version and a cursor for the next call. Optional cursor (from an earlier orient) and response_format concise (default) or detailed. Written by the host: it never returns outside text and never trips the latch. Call it first. Returns text and structuredContent.saw.",
+        description: "orient, status, overview, where things stand, start here: instrument counts and the ones withheld, what you may do, every principal's taint latch (you are marked), the configuration digest (signed or unsigned, and why), each serial port's mark (ask: each exact message needs the owner's approval; free: sent without approval, not yet available; never: nothing may be sent, a listen-only port), role and power flag, listen-only ports, stimulus (refused: the S.A.W. refuses meter changes that apply a stimulus, decision #311; allowed_by_file: the operator's file allows them), the clock source (time_source unknown means no clock source has been confirmed, so received_at and age_ms are by the host's own clock, unverified), what changed since your cursor, the holds and notes on the S.A.W. (ids, writers and sizes, never a note's words), unfinished intents (every principal's, by handle only) and your last receipts (handle and outcome), blind spots (withheld instruments, stale channels, pairs waiting, not comparable or disagreeing), the sources, readings made, the export outbox, stored handles, the version and a cursor for the next call. Optional cursor (from an earlier orient) and response_format concise (default) or detailed. Written by the host: it never returns outside text and never trips the latch. Call it first. Returns text and structuredContent.saw.",
         schema: orient_schema,
         output: Some(orient_output),
         run: orient,
@@ -790,7 +790,7 @@ pub const TOOLS: [HostTool; 12] = [
         class: ToolClass::Read,
         read_only: true,
         title: "Plan a list of changes",
-        description: "plan, dry run, check before changing: ops (1 to 64 of op, target, args, if_version) and an optional guarantee floor (all_or_nothing, compensated or ordered_stop). Runs the real validation across the whole list with the effect stage removed and CHANGES NOTHING on the S.A.W. or in the journal. If every step would apply or be a no-op you get a plan id (pl-N, single use, yours alone, valid 600 s, void at a restart), the lane, the guarantee the S.A.W. can promise, each step's class, undo and proof, what the plan relies on, what will be different afterwards (after), and the exact next_call with a suggested idempotency_key. If any step would be refused you get no plan id: the first 8 refused steps are listed with their typed code and what would fix them (the rest are counted), and structuredContent.saw.steps gives every step's verdict and code. A guarantee the S.A.W. cannot meet is refused and names the strongest it can; compensated is not built, so a floor of compensated is always refused. Kinds: note.add, timemark.add, hold.acquire, hold.release, operator.request (asks the person at the bench to put a probe on a node or take it off; a job, class 0, no energy moves), capture.start (a job that records an instrument's numeric sources, with at most 4 stop_when and mark_when conditions; it reads only), capture.stop and job.cancel (end your own job; they go last in a plan). The commit tool named by next_call for the safe lane is invoke_safe. Host-written lines only. Returns text and structuredContent.saw.",
+        description: "plan, dry run, check before changing: ops (1 to 64 of op, target, args, if_version) and an optional guarantee floor (all_or_nothing, compensated or ordered_stop). Runs the real validation across the whole list with the effect stage removed and CHANGES NOTHING on the S.A.W. or in the journal. If every step would apply or be a no-op you get a plan id (pl-N, single use, yours alone, valid 600 s, void at a restart), the lane, the guarantee the S.A.W. can promise, each step's class, undo and proof, what the plan relies on, what will be different afterwards (after), and the exact next_call with a suggested idempotency_key. If any step would be refused you get no plan id: the first 8 refused steps are listed with their typed code and what would fix them (the rest are counted), and structuredContent.saw.steps gives every step's verdict and code. A guarantee the S.A.W. cannot meet is refused and names the strongest it can; compensated is not built, so a floor of compensated is always refused. Kinds: note.add, timemark.add, hold.acquire, hold.release, operator.request (asks the person at the S.A.W. to put a probe on a node or take it off; a job, class 0, no energy moves), capture.start (a job that records an instrument's numeric sources, with at most 4 stop_when and mark_when conditions; it reads only), capture.stop and job.cancel (end your own job; they go last in a plan). The commit tool named by next_call for the safe lane is invoke_safe. Host-written lines only. Returns text and structuredContent.saw.",
         schema: crate::plan_tool::input_schema,
         output: Some(crate::plan_tool::output),
         run: plan,
@@ -960,7 +960,7 @@ fn invoke_safe_schema() -> Value {
                     "type": "object",
                     "properties": {
                         "op": { "type": "string", "maxLength": 48, "description": "An operation kind: note.add, hold.acquire, hold.release, operator.request, capture.start, capture.stop, job.cancel (timemark.add has no effect in this build)." },
-                        "target": { "type": "string", "maxLength": 64, "description": "What it acts on: bench for a note, an instrument id for a hold, a hold id (hd-N) to release, a node name for operator.request, an instrument id for capture.start, a job handle (job-N) for capture.stop and job.cancel." },
+                        "target": { "type": "string", "maxLength": 64, "description": "What it acts on: unit for a note, an instrument id for a hold, a hold id (hd-N) to release, a node name for operator.request, an instrument id for capture.start, a job handle (job-N) for capture.stop and job.cancel." },
                         "args": { "type": "object", "description": "The kind's typed arguments (note.add: text; operator.request: instruction probe_on or probe_off, expect {source, cmp: between, low, high}, timeout_s 1 to 600)." },
                         "if_version": { "type": "string", "maxLength": 64, "description": "The version of the target you read it at (from session_query); required where the kind rejects stale writes." },
                     },
@@ -2669,7 +2669,7 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
     let writes_on = matches!(&bench.journal, Some(Ok(j)) if !j.is_poisoned());
     let writes_word = if writes_on { "on" } else { "read-only" };
     env.host(format!(
-        "bench: sawd ({mode}) at {}: {} instrument(s), {serving} serving, {starting} starting, {withheld} withheld | withheld: {withheld_text} | identity changed: {identity_text} | clock: {} | writes: {writes_word}",
+        "unit: sawd ({mode}) at {}: {} instrument(s), {serving} serving, {starting} starting, {withheld} withheld | withheld: {withheld_text} | identity changed: {identity_text} | clock: {} | writes: {writes_word}",
         now.to_rfc3339(),
         host.slots().len(),
         time_source_word(host.config().time_source),
@@ -2749,7 +2749,7 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
         .collect::<Vec<_>>()
         .join(" | ");
     env.host(format!(
-        "latch: {latch_text}; it sees text from this bench only"
+        "latch: {latch_text}; it sees text from this S.A.W. only"
     ));
     data.push((
         "latches",
@@ -3492,7 +3492,7 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
     ));
     let (exceptions, _) = host.limit_exceptions();
     env.host(format!(
-        "{exceptions} reading(s) over the bench limit of {} V",
+        "{exceptions} reading(s) over the S.A.W. limit of {} V",
         host.config().max_volts.text()
     ));
     env.host(
@@ -3549,11 +3549,11 @@ fn orient(bench: &mut Bench, arguments: Value) -> Envelope {
     let (token, typed) = live_version(
         &*bench.ledger,
         &bench.vocab,
-        "bench",
+        "unit",
         &unit_content(&bench.host, &stable),
         true,
     );
-    env.host(version_line(&token, "bench", true));
+    env.host(version_line(&token, "unit", true));
     if !bench.epoch_persisted {
         env.host(
             "version epoch: not persisted (the boot counter could not be read or written in the state directory, so version tokens use a random epoch; they still never repeat across a restart)"
@@ -4411,7 +4411,7 @@ pub(crate) fn verdict_text(v: PairVerdict) -> String {
     };
     match v {
         PairVerdict::Agree => "AGREE: both readings earn the measured tier unless another of their pairs disagrees".to_owned(),
-        PairVerdict::Disagree => "DISAGREE: the two instruments differ by more than the tolerance; neither value is measured, nor any reading that agreed with either, and the bench does not know which is wrong".to_owned(),
+        PairVerdict::Disagree => "DISAGREE: the two instruments differ by more than the tolerance; neither value is measured, nor any reading that agreed with either, and the S.A.W. does not know which is wrong".to_owned(),
         PairVerdict::NotComparable(why) => format!(
             "not comparable: {}",
             match why {
@@ -5307,14 +5307,7 @@ mod tests {
         /// subject.
         fn state(&self) -> (u64, Vec<Option<u64>>) {
             let g = self.0.lock().unwrap();
-            let subjects = [
-                "bench",
-                "inventory",
-                "usb",
-                "crosscheck",
-                "energy",
-                "joints",
-            ];
+            let subjects = ["unit", "inventory", "usb", "crosscheck", "energy", "joints"];
             (g.1, subjects.iter().map(|s| g.0.observed(s)).collect())
         }
     }
@@ -5689,7 +5682,7 @@ mod tests {
             r.text
         );
         assert!(
-            r.text.contains("it sees text from this bench only"),
+            r.text.contains("it sees text from this S.A.W. only"),
             "{}",
             r.text
         );
@@ -5956,7 +5949,7 @@ mod tests {
 
     fn note_args(text: &str, key: &str) -> Value {
         json!({
-            "ops": [{ "op": "note.add", "target": "bench", "args": { "text": text } }],
+            "ops": [{ "op": "note.add", "target": "unit", "args": { "text": text } }],
             "idempotency_key": key,
         })
     }
@@ -6430,7 +6423,7 @@ mod tests {
                     guarantee: Guarantee::AllOrNothing,
                     steps: vec![Step {
                         op: JOp::new("note.add").unwrap(),
-                        target: Target::new("bench").unwrap(),
+                        target: Target::new("unit").unwrap(),
                     }],
                     latch: JLatch::Tripped {
                         origin: TaintOrigin::HostStart,

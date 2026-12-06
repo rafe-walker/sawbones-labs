@@ -1,4 +1,4 @@
-//! `sawd`: the bench MVP host.
+//! `sawd`: the S.A.W. MVP host.
 //!
 //! ```text
 //! sawd daemon --config FILE --state-dir DIR --unit-id ID [--config-allowed-signers PATH]
