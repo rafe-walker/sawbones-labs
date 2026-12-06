@@ -384,7 +384,7 @@ mod tests {
             "MEM:STAT:DEL 1",
             "READ?",
             "FETC?",
-            concat!("CONFigure:VOL", "Tage:DC"),
+            concat!("CONFigure:VOLT", "age:DC"),
             "CONF:VOLT:DC ",
             " CONF:VOLT:DC",
             "CONF:VOLT:DC 5",
