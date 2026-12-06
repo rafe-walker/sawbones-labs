@@ -68,7 +68,7 @@ Everything is on GitHub. `main` holds every merged PR. Three old branches that w
 
 1. Owner: when the parts arrive, run the README "First power-up" list on the Pi and post both spawner-checks tables (closes #586); then arrival checks (#301 to #309) and the receive-only tap check (#349).
 2. Step 9b parts 6b and 7 (#534): move the in-process readers out of sawd, then remove the `Kind` enum and reader traits. Deferred until after the MVP (owner, 6 December), ticket #658.
-3. #586 follow-ups before the real meter is trusted (allow-list for SCPI frames, sim driver replaces the `in-process-meter` feature, fuzz target).
+3. #586 follow-ups before the real meter is trusted: done on 6 December (SCPI frame allow-list, test rename, CI check that sawd links no test feature of the driver host, `driver_protocol_frame` fuzz target in #646; stale-cgroup cleanup in #655; `close_range` in the launcher in #656). **Deferred until after the MVP (owner, 6 December, #658):** the sim driver replacing the `in-process-*` features (step 9b part 6b), and with it removing the `Kind` enum (part 7). The Pi build already links no instrument code, so this is test-setup hygiene, not meter safety.
 4. Capture and operator leftovers: marks on the picture and `timemark.add` (#469), `job-N` in render (#406), persist jobs across restart (#551), label on read/wait_for lines (#549).
 5. Phase B hardening before phase C: journal rollback edges (#473), phase C entry kinds (#507), invoke_safe follow-ups (#519).
 6. Hygiene: flakes #630 and #635, main-red #640, rename leftovers #615, boundary-check split (#527).
