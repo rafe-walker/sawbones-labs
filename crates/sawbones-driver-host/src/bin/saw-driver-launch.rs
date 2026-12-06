@@ -95,7 +95,17 @@ fn main() -> ExitCode {
         }
         if let Err(e) = sawbones_driver_host::launch::drop_to(u, g) {
             eprintln!("saw-driver-launch: cannot drop privileges: {e}");
-            return ExitCode::from(FAIL_DROP);
+            // 76 setgroups, 77 setgid, 78 setuid, 73 the check after.
+            let code = if e.starts_with("setgroups") {
+                76
+            } else if e.starts_with("setgid") {
+                77
+            } else if e.starts_with("setuid") {
+                78
+            } else {
+                FAIL_DROP
+            };
+            return ExitCode::from(code);
         }
         Some(fd)
     } else {

@@ -144,7 +144,14 @@ fn main() -> ExitCode {
     let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
     let config = Arc::new(config);
     let live = Arc::new(Live::default());
-    eprintln!("saw-driver-spawn: ready");
+    // Numbers only: what the launcher inherits, for the operator.
+    let me = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let caps: Vec<String> = me
+        .lines()
+        .filter(|l| l.starts_with("Uid:") || l.starts_with("Cap") || l.starts_with("NoNewPrivs:"))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    eprintln!("saw-driver-spawn: ready; {}", caps.join("; "));
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
         let (config, live) = (Arc::clone(&config), Arc::clone(&live));
