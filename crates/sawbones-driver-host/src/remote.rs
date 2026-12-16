@@ -1674,7 +1674,7 @@ fn is_current_function(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::bounded;
+    use super::*;
 
     #[test]
     fn regression_634_bounded_maps_control_and_non_printable_characters_to_a_question_mark() {
