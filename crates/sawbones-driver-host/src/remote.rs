@@ -362,10 +362,21 @@ struct LinkNotes {
     failed: logline::FailSeen,
 }
 
-/// Prints one line (the caller built it with [`logline`]).
+/// Prints one line (the caller built it with [`logline`]) for instrument
+/// `inst`.
 ///
+/// The single choke point of every driver-host line: the instrument-wide
+/// budget ([`logline::InstBudget`]) is asked first, so a driver that crash
+/// loops cannot flood the journal. The budget lock is not held while writing.
 /// One write per line, and no panic if stderr is closed.
-pub(crate) fn emit(line: &str) {
+pub(crate) fn emit(inst: &str, line: &str) {
+    for out in logline::budgeted_lines(inst, line, Instant::now()) {
+        write_stderr(&out);
+    }
+}
+
+/// Writes one line to stderr, ignoring a closed stderr.
+fn write_stderr(line: &str) {
     use std::io::Write as _;
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
@@ -385,7 +396,10 @@ fn log_kill(
         pid: proc.pid(),
         generation: proc.log_generation(),
     };
-    emit(&logline::driver_killed(&who, reason, ms, drv_text));
+    emit(
+        who.inst,
+        &logline::driver_killed(&who, reason, ms, drv_text),
+    );
 }
 
 /// Everything an exchange needs besides the process.
@@ -496,21 +510,21 @@ fn service_one(
                 }
                 match &result {
                     LinkResult::Refused { reason } => {
-                        emit(&logline::link_refused(
-                            &who,
-                            &what,
-                            errno,
-                            reason,
-                            *p.refusals,
-                        ));
+                        emit(
+                            who.inst,
+                            &logline::link_refused(&who, &what, errno, reason, *p.refusals),
+                        );
                         if *p.refusals >= 3 {
-                            emit(&logline::instrument_withheld(
-                                &who,
-                                &what,
-                                errno,
-                                reason,
-                                *p.refusals,
-                            ));
+                            emit(
+                                who.inst,
+                                &logline::instrument_withheld(
+                                    &who,
+                                    &what,
+                                    errno,
+                                    reason,
+                                    *p.refusals,
+                                ),
+                            );
                         }
                         p.notes.last_refusal = Some(reason.clone());
                     }
@@ -522,11 +536,11 @@ fn service_one(
                         let key = format!("{link}|{verb}|{path}|{reason}");
                         match p.notes.failed.admit(who.generation, &key) {
                             logline::FailVerdict::Log => {
-                                emit(&logline::link_failed(&who, &what, reason));
+                                emit(who.inst, &logline::link_failed(&who, &what, reason));
                             }
                             logline::FailVerdict::LogCapReached => {
-                                emit(&logline::link_failed(&who, &what, reason));
-                                emit(&logline::link_failed_suppressed(&who));
+                                emit(who.inst, &logline::link_failed(&who, &what, reason));
+                                emit(who.inst, &logline::link_failed_suppressed(&who));
                             }
                             logline::FailVerdict::Quiet => {}
                         }
@@ -626,7 +640,10 @@ fn retire(
         pid: proc.pid(),
         generation: proc.log_generation(),
     };
-    emit(&logline::driver_close(&who, millis(began.elapsed())));
+    emit(
+        who.inst,
+        &logline::driver_close(&who, millis(began.elapsed())),
+    );
     log_kill(
         id,
         &driver.name,
@@ -789,7 +806,10 @@ impl RemoteInstrument {
                     pid: proc.pid(),
                     generation: proc.log_generation(),
                 };
-                emit(&logline::driver_close(&who, millis(began.elapsed())));
+                emit(
+                    who.inst,
+                    &logline::driver_close(&who, millis(began.elapsed())),
+                );
             }
         }
         self.ready_since = None;
@@ -1016,7 +1036,10 @@ impl RemoteInstrument {
                     pid: proc.pid(),
                     generation: proc.log_generation(),
                 };
-                emit(&logline::driver_ready(&who, millis(since.elapsed())));
+                emit(
+                    who.inst,
+                    &logline::driver_ready(&who, millis(since.elapsed())),
+                );
             }
         }
         self.note_health();
@@ -1029,15 +1052,18 @@ impl RemoteInstrument {
         if health.state == self.last_health {
             return;
         }
-        emit(&logline::instrument_health(
+        emit(
             self.id.as_str(),
-            &self.driver.name,
-            self.proc_ids(),
-            self.last_health,
-            health.state,
-            health.consecutive_failures,
-            state_word(&self.state()),
-        ));
+            &logline::instrument_health(
+                self.id.as_str(),
+                &self.driver.name,
+                self.proc_ids(),
+                self.last_health,
+                health.state,
+                health.consecutive_failures,
+                state_word(&self.state()),
+            ),
+        );
         self.last_health = health.state;
     }
 
@@ -1335,15 +1361,18 @@ impl RemoteInstrument {
         let mut proc = match spawned {
             Ok(p) => p,
             Err(e) => {
-                emit(&logline::driver_start_failed(
+                emit(
                     self.id.as_str(),
-                    &self.driver.name,
-                    None,
-                    "spawn",
-                    "the process could not be spawned",
-                    millis(began.elapsed()),
-                    None,
-                ));
+                    &logline::driver_start_failed(
+                        self.id.as_str(),
+                        &self.driver.name,
+                        None,
+                        "spawn",
+                        "the process could not be spawned",
+                        millis(began.elapsed()),
+                        None,
+                    ),
+                );
                 return Err(StartError::Spawn(e));
             }
         };
@@ -1353,20 +1382,26 @@ impl RemoteInstrument {
             pid: proc.pid(),
             generation: proc.log_generation(),
         };
-        emit(&logline::driver_start(&who, millis(began.elapsed())));
+        emit(
+            who.inst,
+            &logline::driver_start(&who, millis(began.elapsed())),
+        );
         let mut progress = StartProgress::new();
         match self.start_up(&mut proc, &mut progress) {
             Ok(identity) => Ok((proc, identity)),
             Err(e) => {
-                emit(&logline::driver_start_failed(
+                emit(
                     self.id.as_str(),
-                    &self.driver.name,
-                    Some((proc.pid(), proc.log_generation())),
-                    progress.step.word(),
-                    start_failure(&e),
-                    progress.ms(),
-                    start_failure_text(&e),
-                ));
+                    &logline::driver_start_failed(
+                        self.id.as_str(),
+                        &self.driver.name,
+                        Some((proc.pid(), proc.log_generation())),
+                        progress.step.word(),
+                        start_failure(&e),
+                        progress.ms(),
+                        start_failure_text(&e),
+                    ),
+                );
                 self.log_kill(
                     &proc,
                     &format!("start-up failed: {}", start_failure(&e)),
@@ -1428,12 +1463,15 @@ impl RemoteInstrument {
                 {
                     return Err(StartError::WrongDriver);
                 }
-                emit(&logline::driver_hello(
-                    &who,
-                    &parts.driver.version,
-                    version.major,
-                    progress.ms(),
-                ));
+                emit(
+                    who.inst,
+                    &logline::driver_hello(
+                        &who,
+                        &parts.driver.version,
+                        version.major,
+                        progress.ms(),
+                    ),
+                );
             }
             Reply::Error { error } => return Err(StartError::Driver(error)),
             _ => return Err(StartError::WrongReply),
@@ -1449,7 +1487,7 @@ impl RemoteInstrument {
                 if manifest.as_bytes() != parts.driver.manifest_bytes.as_slice() {
                     return Err(StartError::ManifestDiffers);
                 }
-                emit(&logline::driver_describe(&who, progress.ms()));
+                emit(who.inst, &logline::driver_describe(&who, progress.ms()));
             }
             Reply::Error { error } => return Err(StartError::Driver(error)),
             _ => return Err(StartError::WrongReply),
@@ -1469,19 +1507,15 @@ impl RemoteInstrument {
             Reply::Probe {
                 result: ProbeResult::Present,
                 ..
-            } => emit(&logline::driver_probe(
-                &who,
-                &ProbeResult::Present,
-                None,
-                progress.ms(),
-            )),
+            } => emit(
+                who.inst,
+                &logline::driver_probe(&who, &ProbeResult::Present, None, progress.ms()),
+            ),
             Reply::Probe { result, reason } => {
-                emit(&logline::driver_probe(
-                    &who,
-                    &result,
-                    reason.as_deref(),
-                    progress.ms(),
-                ));
+                emit(
+                    who.inst,
+                    &logline::driver_probe(&who, &result, reason.as_deref(), progress.ms()),
+                );
                 return Err(StartError::Probe(result, reason));
             }
             Reply::Error { error } => return Err(StartError::Driver(error)),
@@ -1505,7 +1539,7 @@ impl RemoteInstrument {
                 if identity.instrument_id != *parts.id {
                     return Err(StartError::WrongInstrument);
                 }
-                emit(&logline::driver_open(&who, progress.ms()));
+                emit(who.inst, &logline::driver_open(&who, progress.ms()));
                 // A streaming driver is asked to stream before it serves.
                 if let Some(sub) = &self.subscribe {
                     match exchange(

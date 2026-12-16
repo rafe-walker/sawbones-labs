@@ -12,7 +12,9 @@
 //! Text that a driver or a device supplied goes only in a field named
 //! `drv_text`, bounded the same way.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -340,6 +342,8 @@ pub struct DriverLog {
     pid: u32,
     generation: u64,
     limiter: Mutex<LogLimiter>,
+    /// The writer threads (reader, stderr) that have not finished yet.
+    writers: AtomicU8,
 }
 
 impl DriverLog {
@@ -351,6 +355,7 @@ impl DriverLog {
             pid,
             generation,
             limiter: Mutex::new(LogLimiter::new(Instant::now())),
+            writers: AtomicU8::new(DRIVER_LOG_WRITERS),
         }
     }
 
@@ -391,13 +396,21 @@ impl DriverLog {
     /// Writes one driver text line (`driver.stderr` or `driver.log`).
     pub fn write(&self, ev: &str, text: &str, stats: &Stats) {
         for line in self.lines(ev, text, Instant::now(), stats) {
-            emit(&line);
+            emit(&self.inst, &line);
         }
     }
 
-    /// The process is done writing: the suppressed line for any drops not
-    /// yet reported.
+    /// One writer thread is done. The last of the [`DRIVER_LOG_WRITERS`]
+    /// gets the suppressed line for any drops not yet reported; the others
+    /// get `None`, so a frame handled after the stderr end still counts.
     pub fn finish_line(&self) -> Option<String> {
+        let was = self
+            .writers
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            .ok()?;
+        if was != 1 {
+            return None;
+        }
         let n = self
             .limiter
             .lock()
@@ -409,7 +422,116 @@ impl DriverLog {
     /// Writes [`DriverLog::finish_line`].
     pub fn finish(&self) {
         if let Some(line) = self.finish_line() {
-            emit(&line);
+            emit(&self.inst, &line);
+        }
+    }
+}
+
+/// The threads that write one process's driver text: the reader (`log`
+/// frames) and the stderr reader.
+pub const DRIVER_LOG_WRITERS: u8 = 2;
+
+/// The most driver-host lines one instrument writes in one window, across
+/// all its driver generations.
+pub const INST_LINES_PER_WINDOW: u32 = 600;
+
+/// The length of the instrument-wide window.
+pub const INST_WINDOW: Duration = Duration::from_secs(600);
+
+/// What the instrument budget says about one line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetVerdict {
+    /// Write it. `reopened` is the number of lines dropped in the window
+    /// that just ended, when there were any (write the suppressed line
+    /// first).
+    Allow {
+        /// Lines dropped before the window reopened.
+        reopened: Option<u64>,
+    },
+    /// The window is spent: drop it (it is counted).
+    Drop,
+}
+
+/// An instrument-wide line budget: [`INST_LINES_PER_WINDOW`] lines in one
+/// fixed [`INST_WINDOW`]. Error lines are always written but are counted.
+/// It lives per instrument, so a driver restart does not reset it.
+#[derive(Debug)]
+pub struct InstBudget {
+    start: Instant,
+    n: u32,
+    dropped: u64,
+}
+
+impl InstBudget {
+    /// A budget whose window starts at `now`.
+    pub fn new(now: Instant) -> Self {
+        Self {
+            start: now,
+            n: 0,
+            dropped: 0,
+        }
+    }
+
+    /// Judges one line at `now`; `error` lines are never dropped.
+    pub fn admit(&mut self, now: Instant, error: bool) -> BudgetVerdict {
+        let mut reopened = None;
+        if now.saturating_duration_since(self.start) >= INST_WINDOW {
+            self.start = now;
+            self.n = 0;
+            reopened = match std::mem::take(&mut self.dropped) {
+                0 => None,
+                n => Some(n),
+            };
+        }
+        if error || self.n < INST_LINES_PER_WINDOW {
+            self.n = self.n.saturating_add(1);
+            BudgetVerdict::Allow { reopened }
+        } else {
+            self.dropped += 1;
+            BudgetVerdict::Drop
+        }
+    }
+}
+
+/// The line that says `n` driver-host lines of the instrument were not
+/// written (`ev=instrument.log.suppressed`).
+pub fn instrument_log_suppressed(inst: &str, n: u64) -> String {
+    Fields::default().text("inst", inst).num("n", n).line(
+        "info",
+        "host",
+        "instrument.log.suppressed",
+    )
+}
+
+/// Whether a built line is an error line.
+fn is_error_line(line: &str) -> bool {
+    line.starts_with("saw1 lvl=error ")
+}
+
+/// The budgets of the instruments, by id. A process lives as long as the
+/// host, so a restarted driver finds its instrument's budget here.
+static BUDGETS: Mutex<BTreeMap<String, InstBudget>> = Mutex::new(BTreeMap::new());
+
+/// The lines to write for `line` of instrument `inst` at `now`: the
+/// suppressed line first when the window just reopened after drops, then
+/// the line; nothing when the window is spent. The lock is released before
+/// the caller writes anything.
+pub fn budgeted_lines(inst: &str, line: &str, now: Instant) -> Vec<String> {
+    let verdict = {
+        let mut map = BUDGETS.lock().unwrap_or_else(|p| p.into_inner());
+        map.entry(inst.to_owned())
+            .or_insert_with(|| InstBudget::new(now))
+            .admit(now, is_error_line(line))
+    };
+    match verdict {
+        BudgetVerdict::Drop => Vec::new(),
+        BudgetVerdict::Allow { reopened } => {
+            let mut out = Vec::with_capacity(2);
+            if let Some(n) = reopened {
+                out.push(instrument_log_suppressed(inst, n));
+            }
+            out.push(line.to_owned());
+            out
         }
     }
 }
@@ -871,14 +993,100 @@ mod tests {
              pid=4242 gen=3 n=5"
         );
         assert!(later[1].contains("ev=driver.log "), "{}", later[1]);
-        assert_eq!(log.finish_line(), None);
         // Drops with no later line are reported at the end.
         for _ in 0..22 {
             log.lines("driver.stderr", "z", t0 + Duration::from_secs(5), &stats);
         }
+        // The first writer to finish reports nothing; the last one does.
+        assert_eq!(log.finish_line(), None);
         let end = log.finish_line().unwrap_or_default();
         assert!(end.ends_with("n=2"), "{end}");
         assert_eq!(log.finish_line(), None);
+    }
+
+    #[test]
+    fn frames_after_the_stderr_end_still_get_their_suppressed_count() {
+        let stats = Stats::default();
+        let log = DriverLog::new("brain1", "brain", 4243, 1);
+        let t0 = Instant::now();
+        // The stderr thread ends first.
+        assert_eq!(log.finish_line(), None);
+        // The reader thread still handles log frames, and some are dropped.
+        for _ in 0..24 {
+            log.lines("driver.log", "late", t0, &stats);
+        }
+        let end = log.finish_line().unwrap_or_default();
+        assert!(end.ends_with("n=4"), "{end}");
+    }
+
+    fn error_line() -> String {
+        saw1_line("error", "broker", "instrument.withheld", &[("inst", "x")])
+    }
+
+    #[test]
+    fn the_budget_spends_then_drops_then_reports_when_it_reopens() {
+        let t0 = Instant::now();
+        let mut b = InstBudget::new(t0);
+        for _ in 0..INST_LINES_PER_WINDOW {
+            assert_eq!(b.admit(t0, false), BudgetVerdict::Allow { reopened: None });
+        }
+        assert_eq!(b.admit(t0, false), BudgetVerdict::Drop);
+        assert_eq!(b.admit(t0, false), BudgetVerdict::Drop);
+        // An error line is always written, even when the window is spent.
+        assert_eq!(b.admit(t0, true), BudgetVerdict::Allow { reopened: None });
+        let later = t0 + INST_WINDOW;
+        assert_eq!(
+            b.admit(later, false),
+            BudgetVerdict::Allow { reopened: Some(2) }
+        );
+        assert_eq!(
+            b.admit(later, false),
+            BudgetVerdict::Allow { reopened: None }
+        );
+    }
+
+    #[test]
+    fn a_crash_looping_driver_stays_under_the_instrument_cap() {
+        let inst = "crashloop-test";
+        let t0 = Instant::now();
+        let mut written = 0usize;
+        // 300 generations, each with a fresh per-process limiter and about
+        // eight lifecycle lines, all inside one window.
+        for generation in 1..=300u64 {
+            let who = ProcId {
+                inst,
+                drv: "brain",
+                pid: 1000 + generation as u32,
+                generation,
+            };
+            let stats = Stats::default();
+            let dlog = DriverLog::new(inst, "brain", who.pid, generation);
+            let mut lines = vec![
+                driver_start(&who, 1),
+                driver_open(&who, 2),
+                driver_close(&who, 3),
+                link_failed_suppressed(&who),
+            ];
+            for _ in 0..4 {
+                lines.extend(dlog.lines("driver.stderr", "boom", t0, &stats));
+            }
+            for line in lines {
+                written += budgeted_lines(inst, &line, t0).len();
+            }
+        }
+        assert_eq!(written, INST_LINES_PER_WINDOW as usize);
+        // After the window the one suppressed line comes first.
+        let out = budgeted_lines(inst, &driver_start(&who(), 1), t0 + INST_WINDOW);
+        let first = out.first().cloned().unwrap_or_default();
+        assert!(first.contains("ev=instrument.log.suppressed"), "{first}");
+        assert!(first.contains("inst=crashloop-test"), "{first}");
+        assert_eq!(out.len(), 2);
+        // Error lines pass in a spent window.
+        let spent = "errors-test";
+        for _ in 0..(INST_LINES_PER_WINDOW + 5) {
+            budgeted_lines(spent, &driver_start(&who(), 1), t0);
+        }
+        assert_eq!(budgeted_lines(spent, &error_line(), t0).len(), 1);
     }
     #[test]
     fn lifecycle_lines_have_the_fixed_head_and_the_process_fields() {
