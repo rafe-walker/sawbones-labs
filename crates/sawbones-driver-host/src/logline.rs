@@ -607,14 +607,14 @@ mod tests {
         let line = driver_text(
             &who(),
             "driver.stderr",
-            "boom\x1b[31m caf\u{e9}\r\nsaw1 lvl=error x=y",
+            "boom\x1b[31m dot\u{e9}\r\nsaw1 lvl=error x=y",
         );
         assert!(!line.contains(['\n', '\r', '\x1b']), "{line:?}");
         assert!(line.is_ascii(), "{line:?}");
         assert_eq!(
             line,
             "saw1 lvl=info comp=driver ev=driver.stderr inst=brain0 drv=brain pid=4242 gen=3 \
-             drv_text=\"boom?[31m caf???saw1 lvl=error x=y\""
+             drv_text=\"boom?[31m dot???saw1 lvl=error x=y\""
         );
         let long = driver_text(&who(), "driver.log", &"q".repeat(1000));
         assert!(long.ends_with(&format!("drv_text={}", "q".repeat(VALUE_MAX_BYTES))));
