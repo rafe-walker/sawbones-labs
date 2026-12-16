@@ -224,7 +224,7 @@ impl From<CallError> for StartError {
 ///
 /// Control and non-printable characters become `?`, as in the daemon's
 /// `bounded_line` (#634).
-fn bounded(text: &str, max: usize) -> String {
+pub(crate) fn bounded(text: &str, max: usize) -> String {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -283,14 +283,16 @@ fn start_failure(e: &StartError) -> &'static str {
 struct LinkNotes {
     /// The reason of the last refused link call, for the withhold text.
     last_refusal: Option<String>,
-    /// The key of the last failed link call that was logged: a repeat of the
-    /// same failure is not logged again until something else happens.
-    last_failed: Option<String>,
+    /// The link failures already logged for this process (capped).
+    failed: logline::FailSeen,
 }
 
 /// Prints one line (the caller built it with [`logline`]).
+///
+/// One write per line, and no panic if stderr is closed.
 fn emit(line: &str) {
-    eprintln!("{line}");
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
 /// Logs that `proc` is about to be killed, and why.
@@ -439,16 +441,22 @@ fn service_one(
                     }
                     // A missing attribute is an answer, not a problem.
                     LinkResult::Failed { reason } if reason != SYSFS_ABSENT => {
-                        // Logged on change only: a driver that polls a link
-                        // that keeps failing the same way would otherwise
+                        // Each distinct failure is logged once per process, up to
+                        // a cap, so a driver polling a failing link cannot
                         // write a line per poll.
                         let key = format!("{link}|{verb}|{path}|{reason}");
-                        if p.notes.last_failed.as_deref() != Some(key.as_str()) {
-                            emit(&logline::link_failed(&who, &what, reason));
-                            p.notes.last_failed = Some(key);
+                        match p.notes.failed.admit(who.generation, &key) {
+                            logline::FailVerdict::Log => {
+                                emit(&logline::link_failed(&who, &what, reason));
+                            }
+                            logline::FailVerdict::LogCapReached => {
+                                emit(&logline::link_failed(&who, &what, reason));
+                                emit(&logline::link_failed_suppressed(&who));
+                            }
+                            logline::FailVerdict::Quiet => {}
                         }
                     }
-                    _ => p.notes.last_failed = None,
+                    _ => {}
                 }
 
                 // A full queue means the driver is not reading; it will miss

@@ -14,25 +14,14 @@
 
 use std::fmt::Write as _;
 
+use crate::remote::bounded;
+
 /// The most bytes of one value in a line.
 pub const VALUE_MAX_BYTES: usize = 160;
 
 /// One value, cut, made printable and quoted if it needs it.
 fn value(raw: &str) -> String {
-    let mut end = raw.len().min(VALUE_MAX_BYTES);
-    while !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    let clean: String = raw[..end]
-        .chars()
-        .map(|c| {
-            if c.is_ascii_graphic() || c == ' ' {
-                c
-            } else {
-                '?'
-            }
-        })
-        .collect();
+    let clean = bounded(raw, VALUE_MAX_BYTES);
     if clean.is_empty() || clean.contains([' ', '=', '"']) {
         let mut out = String::with_capacity(clean.len() + 2);
         out.push('"');
@@ -175,6 +164,59 @@ pub fn instrument_withheld(
         .line("error", "broker", "instrument.withheld")
 }
 
+/// Most distinct link failures logged per driver process.
+pub const FAILED_LOGGED_MAX: usize = 16;
+
+/// What to do with one failed link call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailVerdict {
+    /// A new failure: log it.
+    Log,
+    /// A new failure that fills the set: log it, then say the rest are
+    /// suppressed.
+    LogCapReached,
+    /// Already logged, or the set is full: say nothing.
+    Quiet,
+}
+
+/// The link failures logged for the current driver process: a capped set of
+/// keys, cleared when a new process (generation) starts, never on a success.
+#[derive(Debug, Default)]
+pub struct FailSeen {
+    generation: u64,
+    seen: Vec<String>,
+}
+
+impl FailSeen {
+    /// Judges one failure of process `generation` with this `key`.
+    pub fn admit(&mut self, generation: u64, key: &str) -> FailVerdict {
+        if generation != self.generation {
+            *self = Self {
+                generation,
+                seen: Vec::new(),
+            };
+        }
+        if self.seen.iter().any(|k| k == key) || self.seen.len() >= FAILED_LOGGED_MAX {
+            return FailVerdict::Quiet;
+        }
+        self.seen.push(key.to_owned());
+        if self.seen.len() == FAILED_LOGGED_MAX {
+            FailVerdict::LogCapReached
+        } else {
+            FailVerdict::Log
+        }
+    }
+}
+
+/// The one line that says further link failures of this process are no
+/// longer logged.
+pub fn link_failed_suppressed(who: &ProcId<'_>) -> String {
+    who.fields()
+        .num("max", FAILED_LOGGED_MAX)
+        .text("reason", "further distinct link failures are not logged")
+        .line("info", "broker", "link.failed.suppressed")
+}
+
 /// The host killed a driver process (`lvl=warn ev=driver.killed`). `reason`
 /// is the host's word for why; `ms` is the deadline that was missed, if that
 /// was it; `drv_text` is text the driver supplied, if any.
@@ -197,20 +239,7 @@ pub fn driver_killed(
 pub fn withheld_text(last_reason: Option<&str>) -> String {
     match last_reason {
         Some(r) => {
-            let mut end = r.len().min(80);
-            while !r.is_char_boundary(end) {
-                end -= 1;
-            }
-            let clean: String = r[..end]
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_graphic() || c == ' ' {
-                        c
-                    } else {
-                        '?'
-                    }
-                })
-                .collect();
+            let clean = bounded(r, 80);
             format!("three writes were refused: the instrument is withheld (last: {clean})")
         }
         None => "three writes were refused: the instrument is withheld".to_owned(),
@@ -324,6 +353,29 @@ mod tests {
         let fault = driver_killed(&who(), "protocol fault", None, Some("bad frame"));
         assert!(fault.ends_with("drv_text=\"bad frame\""), "{fault}");
         assert!(!fault.contains(" ms="), "{fault}");
+    }
+
+    #[test]
+    fn alternating_failures_are_each_logged_once_and_the_set_is_capped() {
+        let mut seen = FailSeen::default();
+        assert_eq!(seen.admit(1, "a"), FailVerdict::Log);
+        assert_eq!(seen.admit(1, "b"), FailVerdict::Log);
+        // Alternating between the two never logs again.
+        for _ in 0..50 {
+            assert_eq!(seen.admit(1, "a"), FailVerdict::Quiet);
+            assert_eq!(seen.admit(1, "b"), FailVerdict::Quiet);
+        }
+        for i in 2..FAILED_LOGGED_MAX - 1 {
+            assert_eq!(seen.admit(1, &format!("k{i}")), FailVerdict::Log);
+        }
+        assert_eq!(seen.admit(1, "last"), FailVerdict::LogCapReached);
+        assert_eq!(seen.admit(1, "more"), FailVerdict::Quiet);
+        assert_eq!(seen.admit(1, "a"), FailVerdict::Quiet);
+        // A new process starts over.
+        assert_eq!(seen.admit(2, "more"), FailVerdict::Log);
+        let line = link_failed_suppressed(&who());
+        assert!(line.contains("ev=link.failed.suppressed"), "{line}");
+        assert!(line.contains("max=16"), "{line}");
     }
 
     #[test]
