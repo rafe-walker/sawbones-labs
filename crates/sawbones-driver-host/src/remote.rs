@@ -18,6 +18,7 @@ use sawbones_driver_protocol::{
     LinkRequest, LinkResult, LinkSpec, ProbeResult, Reply, Request, Version, WireError,
     PROTOCOL_MAJOR, SYSFS_ABSENT,
 };
+use sawbones_instrument::HealthState;
 use sawbones_instrument::{
     Clock, ConfigChange, ConfigEffect, ConfigOutcome, Configurable, Health, HealthCounters,
     Identity, Instrument, InstrumentError, InstrumentKind, SystemClock,
@@ -166,6 +167,69 @@ enum StartError {
     WrongInstrument,
 }
 
+/// The start-up step in progress, for the log line of a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartStep {
+    Hello,
+    Stage2,
+    Describe,
+    Probe,
+    Open,
+}
+
+impl StartStep {
+    /// The word the log line carries.
+    fn word(self) -> &'static str {
+        match self {
+            StartStep::Hello => "hello",
+            StartStep::Stage2 => "stage2",
+            StartStep::Describe => "describe",
+            StartStep::Probe => "probe",
+            StartStep::Open => "open",
+        }
+    }
+}
+
+/// Where start-up is, and since when.
+struct StartProgress {
+    step: StartStep,
+    began: Instant,
+}
+
+impl StartProgress {
+    fn new() -> Self {
+        Self {
+            step: StartStep::Hello,
+            began: Instant::now(),
+        }
+    }
+
+    /// Enters `step`; its clock starts now.
+    fn enter(&mut self, step: StartStep) {
+        self.step = step;
+        self.began = Instant::now();
+    }
+
+    /// Milliseconds in the current step.
+    fn ms(&self) -> u64 {
+        millis(self.began.elapsed())
+    }
+}
+
+/// Whole milliseconds, saturating.
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The driver's own words for a failed start, if the error carries any
+/// (outside text: it goes only in `drv_text`).
+fn start_failure_text(e: &StartError) -> Option<&str> {
+    match e {
+        StartError::Probe(_, reason) => reason.as_deref(),
+        _ => None,
+    }
+}
+
 impl StartError {
     /// A refusal that no retry will fix.
     fn permanent(&self) -> Option<String> {
@@ -275,6 +339,17 @@ fn start_failure(e: &StartError) -> &'static str {
         StartError::Driver(_) => "the driver answered with an error",
         StartError::WrongReply => "a reply of the wrong kind",
         StartError::WrongInstrument => "the driver opened another instrument",
+    }
+}
+
+/// The word for a driver state, as logged.
+fn state_word(state: &RemoteState) -> &'static str {
+    match state {
+        RemoteState::Starting => "starting",
+        RemoteState::Serving => "serving",
+        RemoteState::Restarting => "restarting",
+        RemoteState::Withheld(_) => "withheld",
+        RemoteState::Closed => "closed",
     }
 }
 
@@ -533,13 +608,25 @@ fn retire(
         id,
         notes: &mut notes,
     };
-    let _ = exchange(
+    let began = Instant::now();
+    let answered = exchange(
         &mut proc,
         &mut parts,
         Request::Close {},
         limits.close_deadline,
         false,
-    );
+    )
+    .is_ok();
+    if answered {
+        proc.note_closed_by_host();
+    }
+    let who = ProcId {
+        inst: id.as_str(),
+        drv: &driver.name,
+        pid: proc.pid(),
+        generation: proc.log_generation(),
+    };
+    emit(&logline::driver_close(&who, millis(began.elapsed())));
     log_kill(
         id,
         &driver.name,
@@ -584,6 +671,10 @@ pub struct RemoteInstrument {
     /// When the last observation of a subscribed instrument arrived (or it
     /// was started), for the wait a timeout reports.
     last_heard: Instant,
+    /// The health state last logged, for `instrument.health` on change only.
+    last_health: HealthState,
+    /// When the instrument was opened, until `driver.ready` is logged.
+    ready_since: Option<Instant>,
 }
 
 impl RemoteInstrument {
@@ -621,6 +712,8 @@ impl RemoteInstrument {
             subscribe: config.subscribe,
             sub_seen: SubSeen::default(),
             last_heard: Instant::now(),
+            last_health: HealthState::Absent,
+            ready_since: None,
         })
     }
 
@@ -684,8 +777,22 @@ impl RemoteInstrument {
         }
         if self.proc.is_some() {
             let deadline = self.limits.close_deadline;
-            let _ = self.rpc(Request::Close {}, deadline, false);
+            let began = Instant::now();
+            let answered = self.rpc(Request::Close {}, deadline, false).is_ok();
+            if let Some(proc) = self.proc.as_mut() {
+                if answered {
+                    proc.note_closed_by_host();
+                }
+                let who = ProcId {
+                    inst: self.id.as_str(),
+                    drv: &self.driver.name,
+                    pid: proc.pid(),
+                    generation: proc.log_generation(),
+                };
+                emit(&logline::driver_close(&who, millis(began.elapsed())));
+            }
         }
+        self.ready_since = None;
         if let Some(mut proc) = self.proc.take() {
             self.log_kill(&proc, "closed by the host", None, None);
             proc.kill();
@@ -761,6 +868,7 @@ impl RemoteInstrument {
                 }
                 self.proc = Some(proc);
                 self.identity = Some(identity);
+                self.ready_since = Some(Instant::now());
                 self.backoff = self.limits.restart_floor;
                 if let Some(old) = old_proc {
                     retire(
@@ -890,6 +998,115 @@ impl RemoteInstrument {
         };
         self.counters.record_error(&err);
         Err(err)
+    }
+
+    /// The process id and generation, when a process is running.
+    fn proc_ids(&self) -> Option<(u32, u64)> {
+        self.proc.as_ref().map(|p| (p.pid(), p.log_generation()))
+    }
+
+    /// Logs `driver.ready` at the first successful poll after an open, and
+    /// any change of health.
+    fn note_poll(&mut self, result: &Result<Vec<Observation>, InstrumentError>) {
+        if matches!(result, Ok(kept) if !kept.is_empty()) {
+            if let (Some(since), Some(proc)) = (self.ready_since.take(), self.proc.as_ref()) {
+                let who = ProcId {
+                    inst: self.id.as_str(),
+                    drv: &self.driver.name,
+                    pid: proc.pid(),
+                    generation: proc.log_generation(),
+                };
+                emit(&logline::driver_ready(&who, millis(since.elapsed())));
+            }
+        }
+        self.note_health();
+    }
+
+    /// Logs `instrument.health` when the health state differs from the one
+    /// last logged; never per poll.
+    fn note_health(&mut self) {
+        let health = self.counters.health();
+        if health.state == self.last_health {
+            return;
+        }
+        emit(&logline::instrument_health(
+            self.id.as_str(),
+            &self.driver.name,
+            self.proc_ids(),
+            self.last_health,
+            health.state,
+            health.consecutive_failures,
+            state_word(&self.state()),
+        ));
+        self.last_health = health.state;
+    }
+
+    fn poll_once(&mut self) -> Result<Vec<Observation>, InstrumentError> {
+        // Unknown until a read succeeds: a failed poll never leaves an old
+        // dial position standing.
+        self.dial = None;
+        self.dial_current = None;
+        if self.subscribe.is_some() {
+            return self.poll_subscribed();
+        }
+        self.ensure_running()?;
+        // Only a FUNC? exchange that starts after this point counts (#586).
+        // The reset comes before the drain, so a FUNC? the drain lets the
+        // driver write is still this poll's, and an old reply is not.
+        self.links.reset_dial();
+        if let Err(e) = self.drain_events() {
+            return Err(self.fail(e));
+        }
+        let deadline = self.limits.request_deadline;
+        let reply = match self.rpc(Request::Read {}, deadline, false) {
+            Ok(r) => r,
+            Err(e) => return Err(self.fail(e)),
+        };
+        match reply {
+            Reply::Read { observations, dial } => {
+                let disagreed = self.judge_dial(dial.as_deref());
+                let mut kept = Vec::with_capacity(observations.len());
+                let mut dropped = 0u64;
+                for o in observations {
+                    if observation_ok(&self.driver, &self.id, &o) {
+                        kept.push(o);
+                    } else {
+                        dropped += 1;
+                    }
+                }
+                kept.extend(self.pending.drain(..));
+                // The time of receipt is the host's, never the driver's.
+                let received = self.clock.now();
+                for o in &mut kept {
+                    o.received_at = received;
+                }
+                if dropped > 0 {
+                    self.stats
+                        .dropped_observations
+                        .fetch_add(dropped, std::sync::atomic::Ordering::Relaxed);
+                    let why = InstrumentError::Malformed(WorldText::new(
+                        "an observation failed the manifest check and was dropped",
+                        96,
+                    ));
+                    if kept.is_empty() {
+                        if disagreed {
+                            self.record_dial_disagreement();
+                        }
+                        return Err(self.driver_error(why));
+                    }
+                    self.counters.record_partial(self.clock.now(), &why);
+                } else {
+                    self.counters.record_ok(self.clock.now());
+                    self.backoff = self.limits.restart_floor;
+                }
+                if disagreed {
+                    self.record_dial_disagreement();
+                }
+                Ok(kept)
+            }
+            Reply::Error { error } => Err(self.driver_error(error.into())),
+            _ => Err(self.fail(CallError::Fault("wrong reply to read".into()))),
+        }
     }
 
     fn schedule_restart(&mut self) {
@@ -1082,6 +1299,7 @@ impl RemoteInstrument {
                 self.proc = Some(proc);
                 self.identity = Some(identity);
                 self.not_before = None;
+                self.ready_since = Some(Instant::now());
                 Ok(())
             }
             Err(e) => {
@@ -1104,7 +1322,8 @@ impl RemoteInstrument {
     /// Spawns and runs the start-up sequence. The process is killed on any
     /// failure (dropped).
     fn start(&mut self) -> Result<(DriverProcess, Identity), StartError> {
-        let mut proc = DriverProcess::spawn(
+        let began = Instant::now();
+        let spawned = DriverProcess::spawn(
             &self.spawn,
             self.id.as_str(),
             &self.driver.name,
@@ -1112,11 +1331,42 @@ impl RemoteInstrument {
             &self.limits,
             Arc::clone(&self.stats),
             Arc::clone(&self.log),
-        )
-        .map_err(StartError::Spawn)?;
-        match self.start_up(&mut proc) {
+        );
+        let mut proc = match spawned {
+            Ok(p) => p,
+            Err(e) => {
+                emit(&logline::driver_start_failed(
+                    self.id.as_str(),
+                    &self.driver.name,
+                    None,
+                    "spawn",
+                    "the process could not be spawned",
+                    millis(began.elapsed()),
+                    None,
+                ));
+                return Err(StartError::Spawn(e));
+            }
+        };
+        let who = ProcId {
+            inst: self.id.as_str(),
+            drv: &self.driver.name,
+            pid: proc.pid(),
+            generation: proc.log_generation(),
+        };
+        emit(&logline::driver_start(&who, millis(began.elapsed())));
+        let mut progress = StartProgress::new();
+        match self.start_up(&mut proc, &mut progress) {
             Ok(identity) => Ok((proc, identity)),
             Err(e) => {
+                emit(&logline::driver_start_failed(
+                    self.id.as_str(),
+                    &self.driver.name,
+                    Some((proc.pid(), proc.log_generation())),
+                    progress.step.word(),
+                    start_failure(&e),
+                    progress.ms(),
+                    start_failure_text(&e),
+                ));
                 self.log_kill(
                     &proc,
                     &format!("start-up failed: {}", start_failure(&e)),
@@ -1130,8 +1380,20 @@ impl RemoteInstrument {
 
     /// The start-up sequence on a spawned process; the caller kills the
     /// process if it fails.
-    fn start_up(&mut self, proc: &mut DriverProcess) -> Result<Identity, StartError> {
+    fn start_up(
+        &mut self,
+        proc: &mut DriverProcess,
+        progress: &mut StartProgress,
+    ) -> Result<Identity, StartError> {
         let deadline = self.limits.startup_deadline;
+        let inst = self.id.clone();
+        let drv_name = self.driver.name.clone();
+        let who = ProcId {
+            inst: inst.as_str(),
+            drv: &drv_name,
+            pid: proc.pid(),
+            generation: proc.log_generation(),
+        };
         let mut parts = Parts {
             links: &mut self.links,
             driver: &self.driver,
@@ -1144,6 +1406,7 @@ impl RemoteInstrument {
             notes: &mut self.notes,
         };
         // hello
+        progress.enter(StartStep::Hello);
         match exchange(
             proc,
             &mut parts,
@@ -1165,25 +1428,35 @@ impl RemoteInstrument {
                 {
                     return Err(StartError::WrongDriver);
                 }
+                emit(&logline::driver_hello(
+                    &who,
+                    &parts.driver.version,
+                    version.major,
+                    progress.ms(),
+                ));
             }
             Reply::Error { error } => return Err(StartError::Driver(error)),
             _ => return Err(StartError::WrongReply),
         }
+        progress.enter(StartStep::Stage2);
         if parts.limits.require_stage2 && !proc.stage2_active() {
             return Err(StartError::NoStage2);
         }
         // describe: byte for byte the admitted manifest
+        progress.enter(StartStep::Describe);
         match exchange(proc, &mut parts, Request::Describe {}, deadline, false)? {
             Reply::Describe { manifest } => {
                 if manifest.as_bytes() != parts.driver.manifest_bytes.as_slice() {
                     return Err(StartError::ManifestDiffers);
                 }
+                emit(&logline::driver_describe(&who, progress.ms()));
             }
             Reply::Error { error } => return Err(StartError::Driver(error)),
             _ => return Err(StartError::WrongReply),
         }
         let specs: Vec<LinkSpec> = parts.links.specs();
         // probe
+        progress.enter(StartStep::Probe);
         match exchange(
             proc,
             &mut parts,
@@ -1196,12 +1469,26 @@ impl RemoteInstrument {
             Reply::Probe {
                 result: ProbeResult::Present,
                 ..
-            } => {}
-            Reply::Probe { result, reason } => return Err(StartError::Probe(result, reason)),
+            } => emit(&logline::driver_probe(
+                &who,
+                &ProbeResult::Present,
+                None,
+                progress.ms(),
+            )),
+            Reply::Probe { result, reason } => {
+                emit(&logline::driver_probe(
+                    &who,
+                    &result,
+                    reason.as_deref(),
+                    progress.ms(),
+                ));
+                return Err(StartError::Probe(result, reason));
+            }
             Reply::Error { error } => return Err(StartError::Driver(error)),
             _ => return Err(StartError::WrongReply),
         }
         // open
+        progress.enter(StartStep::Open);
         let instrument_id = parts.id.clone();
         match exchange(
             proc,
@@ -1218,6 +1505,7 @@ impl RemoteInstrument {
                 if identity.instrument_id != *parts.id {
                     return Err(StartError::WrongInstrument);
                 }
+                emit(&logline::driver_open(&who, progress.ms()));
                 // A streaming driver is asked to stream before it serves.
                 if let Some(sub) = &self.subscribe {
                     match exchange(
@@ -1303,7 +1591,9 @@ impl Instrument for RemoteInstrument {
     }
 
     fn identify(&mut self) -> Result<Identity, InstrumentError> {
-        self.ensure_running()?;
+        let running = self.ensure_running();
+        self.note_health();
+        running?;
         self.counters.record_quiet();
         self.identity
             .clone()
@@ -1311,71 +1601,9 @@ impl Instrument for RemoteInstrument {
     }
 
     fn poll(&mut self) -> Result<Vec<Observation>, InstrumentError> {
-        // Unknown until a read succeeds: a failed poll never leaves an old
-        // dial position standing.
-        self.dial = None;
-        self.dial_current = None;
-        if self.subscribe.is_some() {
-            return self.poll_subscribed();
-        }
-        self.ensure_running()?;
-        // Only a FUNC? exchange that starts after this point counts (#586).
-        // The reset comes before the drain, so a FUNC? the drain lets the
-        // driver write is still this poll's, and an old reply is not.
-        self.links.reset_dial();
-        if let Err(e) = self.drain_events() {
-            return Err(self.fail(e));
-        }
-        let deadline = self.limits.request_deadline;
-        let reply = match self.rpc(Request::Read {}, deadline, false) {
-            Ok(r) => r,
-            Err(e) => return Err(self.fail(e)),
-        };
-        match reply {
-            Reply::Read { observations, dial } => {
-                let disagreed = self.judge_dial(dial.as_deref());
-                let mut kept = Vec::with_capacity(observations.len());
-                let mut dropped = 0u64;
-                for o in observations {
-                    if observation_ok(&self.driver, &self.id, &o) {
-                        kept.push(o);
-                    } else {
-                        dropped += 1;
-                    }
-                }
-                kept.extend(self.pending.drain(..));
-                // The time of receipt is the host's, never the driver's.
-                let received = self.clock.now();
-                for o in &mut kept {
-                    o.received_at = received;
-                }
-                if dropped > 0 {
-                    self.stats
-                        .dropped_observations
-                        .fetch_add(dropped, std::sync::atomic::Ordering::Relaxed);
-                    let why = InstrumentError::Malformed(WorldText::new(
-                        "an observation failed the manifest check and was dropped",
-                        96,
-                    ));
-                    if kept.is_empty() {
-                        if disagreed {
-                            self.record_dial_disagreement();
-                        }
-                        return Err(self.driver_error(why));
-                    }
-                    self.counters.record_partial(self.clock.now(), &why);
-                } else {
-                    self.counters.record_ok(self.clock.now());
-                    self.backoff = self.limits.restart_floor;
-                }
-                if disagreed {
-                    self.record_dial_disagreement();
-                }
-                Ok(kept)
-            }
-            Reply::Error { error } => Err(self.driver_error(error.into())),
-            _ => Err(self.fail(CallError::Fault("wrong reply to read".into()))),
-        }
+        let result = self.poll_once();
+        self.note_poll(&result);
+        result
     }
 
     fn health(&self) -> Health {
@@ -1446,7 +1674,7 @@ fn is_current_function(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::bounded;
+    use super::*;
 
     #[test]
     fn regression_634_bounded_maps_control_and_non_printable_characters_to_a_question_mark() {
@@ -1459,5 +1687,40 @@ mod tests {
         assert_eq!(bounded("abcdef", 3), "abc");
         // Cut at a character boundary, then mapped.
         assert_eq!(bounded("ab\u{e9}", 3), "ab");
+    }
+
+    #[test]
+    fn state_words_are_fixed_and_never_carry_the_withhold_text() {
+        assert_eq!(state_word(&RemoteState::Starting), "starting");
+        assert_eq!(state_word(&RemoteState::Serving), "serving");
+        assert_eq!(state_word(&RemoteState::Restarting), "restarting");
+        assert_eq!(state_word(&RemoteState::Closed), "closed");
+        assert_eq!(
+            state_word(&RemoteState::Withheld("some reason".into())),
+            "withheld"
+        );
+    }
+
+    #[test]
+    fn start_steps_have_the_words_the_failure_line_uses() {
+        let words: Vec<&str> = [
+            StartStep::Hello,
+            StartStep::Stage2,
+            StartStep::Describe,
+            StartStep::Probe,
+            StartStep::Open,
+        ]
+        .into_iter()
+        .map(StartStep::word)
+        .collect();
+        assert_eq!(words, ["hello", "stage2", "describe", "probe", "open"]);
+    }
+
+    #[test]
+    fn a_probe_failure_passes_the_drivers_words_as_text_only() {
+        let e = StartError::Probe(ProbeResult::Absent, Some("no device".into()));
+        assert_eq!(start_failure_text(&e), Some("no device"));
+        assert_eq!(start_failure_text(&StartError::WrongReply), None);
+        assert_eq!(millis(Duration::from_millis(250)), 250);
     }
 }
