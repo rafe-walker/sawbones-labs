@@ -10,26 +10,39 @@
 //! - The first token is `saw1` (the format version), then `lvl=`, `comp=` and
 //!   `ev=` (a dotted event name), then context fields in the order they were
 //!   added.
-//! - A value is double-quoted when it is empty or holds a space, `=` or `"`.
-//!   Inside quotes `"` and `\` are escaped with a backslash.
-//! - Control and non-printable characters become `?`, so a value can never
+//! - A value is double-quoted when it is empty or holds a space, `=`, `"` or
+//!   `\`. Inside quotes `"` and `\` are escaped with a backslash.
+//! - Only printable ASCII (0x20 to 0x7E) is written. Every other character,
+//!   including all non-ASCII text, control characters, Unicode whitespace and
+//!   invisible or bidirectional characters, becomes `?`. A value can never
 //!   break the line or smuggle in a second record.
-//! - Each value is cut to at most [`MAX_VALUE_BYTES`] bytes, at a char boundary.
-//! - Keys are limited to `[a-z0-9_]`.
+//! - The rendered value, quotes and escapes included, is at most
+//!   [`MAX_VALUE_BYTES`] bytes. The raw value is cut so that this holds.
+//! - Keys, the component and the event name use only `[a-z0-9_.]` and are at
+//!   most [`MAX_KEY_BYTES`] bytes. A key passed to [`Event::field`] that is
+//!   reserved (`saw1`, `lvl`, `comp`, `ev`, `drv_text`) gets an `x_` prefix.
 //! - Text supplied by a driver or device is outside text. It goes in exactly
 //!   one field, `drv_text`, through [`Event::outside`], bounded the same way.
 //!
 //! Levels are chosen per component with the `SAW_LOG` environment variable,
 //! for example `info,broker=debug,spawner=warn` (see [`Filter`]). Under
-//! systemd (`JOURNAL_STREAM` set) each line gets a `<N>` syslog priority
-//! prefix so the journal records the level (see [`emit`]).
+//! systemd each line gets a `<N>` syslog priority prefix so the journal
+//! records the level, but only when `JOURNAL_STREAM` names the very device
+//! and inode that stderr is (see [`emit`]).
 //!
 //! The crate uses only `std` and has no dependencies.
 
 use std::io::Write;
 
-/// The longest a single field value may be, in bytes, after sanitising.
+/// The longest a rendered field value may be, in bytes. This counts the
+/// surrounding quotes and any backslash escapes.
 pub const MAX_VALUE_BYTES: usize = 160;
+
+/// The longest a key, component or event name may be, in bytes.
+pub const MAX_KEY_BYTES: usize = 64;
+
+/// Keys the line format owns. A field with one of these names is renamed.
+const RESERVED_KEYS: [&str; 5] = ["saw1", "lvl", "comp", "ev", "drv_text"];
 
 /// The name of the environment variable that holds the filter spec.
 pub const ENV_FILTER: &str = "SAW_LOG";
@@ -126,30 +139,13 @@ macro_rules! int_field_value {
 
 int_field_value!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
 
-/// Make a field key safe: anything outside `[a-z0-9_]` becomes `_`, and an
-/// empty key becomes `_`.
+/// Make a key, component or event name safe: anything outside `[a-z0-9_.]`
+/// becomes `_`, it is cut to [`MAX_KEY_BYTES`] bytes, and an empty name becomes
+/// `_`.
 pub fn sanitize_key(key: &str) -> String {
     let s: String = key
         .chars()
-        .map(|c| {
-            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if s.is_empty() {
-        "_".to_string()
-    } else {
-        s
-    }
-}
-
-/// Like [`sanitize_key`] but a `.` is also allowed (event names are dotted).
-fn sanitize_event_name(name: &str) -> String {
-    let s: String = name
-        .chars()
+        .take(MAX_KEY_BYTES)
         .map(|c| {
             if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.' {
                 c
@@ -165,43 +161,45 @@ fn sanitize_event_name(name: &str) -> String {
     }
 }
 
-/// True for characters that must not appear in a line: control characters
-/// and invisible or direction-changing format characters.
-fn is_unprintable(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{200B}'..='\u{200F}'
-                | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{FEFF}'
-        )
+/// Sanitise a key for [`Event::field`] and rename it if it is reserved.
+fn field_key(key: &str) -> String {
+    let k = sanitize_key(key);
+    if RESERVED_KEYS.contains(&k.as_str()) {
+        format!("x_{k}")
+    } else {
+        k
+    }
 }
 
-/// Turn a raw value into the text that goes after `key=`: unprintable
-/// characters become `?`, the value is cut to [`MAX_VALUE_BYTES`] bytes at a
-/// char boundary, and it is quoted and escaped when it needs to be.
+/// Turn a raw value into the text that goes after `key=`. Every character
+/// outside printable ASCII becomes `?`. The value is quoted and escaped when
+/// it is empty or holds a space, `=`, `"` or `\`. The raw value is cut so the
+/// whole result, quotes and escapes included, is at most [`MAX_VALUE_BYTES`]
+/// bytes. The result is always ASCII, so a cut never splits a character.
 pub fn format_value(raw: &str) -> String {
-    let mut clean = String::with_capacity(raw.len().min(MAX_VALUE_BYTES));
-    for c in raw.chars() {
-        let c = if is_unprintable(c) { '?' } else { c };
-        if clean.len() + c.len_utf8() > MAX_VALUE_BYTES {
+    let clean: Vec<char> = raw
+        .chars()
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
+        .collect();
+    let needs_quotes =
+        clean.is_empty() || clean.iter().any(|c| matches!(c, ' ' | '=' | '"' | '\\'));
+    if !needs_quotes {
+        return clean.into_iter().take(MAX_VALUE_BYTES).collect();
+    }
+    let budget = MAX_VALUE_BYTES - 2;
+    let mut out = String::with_capacity(MAX_VALUE_BYTES);
+    out.push('"');
+    let mut used = 0;
+    for c in clean {
+        let cost = if c == '"' || c == '\\' { 2 } else { 1 };
+        if used + cost > budget {
             break;
         }
-        clean.push(c);
-    }
-    let needs_quotes = clean.is_empty() || clean.contains([' ', '=', '"']);
-    if !needs_quotes {
-        return clean;
-    }
-    let mut out = String::with_capacity(clean.len() + 2);
-    out.push('"');
-    for c in clean.chars() {
-        if c == '"' || c == '\\' {
+        if cost == 2 {
             out.push('\\');
         }
         out.push(c);
+        used += cost;
     }
     out.push('"');
     out
@@ -224,24 +222,17 @@ impl Event {
         Event {
             level,
             component: sanitize_key(component),
-            event: sanitize_event_name(event),
+            event: sanitize_key(event),
             fields: Vec::new(),
             outside: None,
         }
     }
 
-    /// Add a context field. The key must be `[a-z0-9_]`: a bad key panics in
-    /// debug builds and is sanitised in release builds.
+    /// Add a context field. The key is sanitised (see [`sanitize_key`]); a
+    /// reserved key is renamed with an `x_` prefix.
     #[must_use]
-    pub fn field<V: FieldValue>(mut self, key: &str, value: V) -> Event {
-        debug_assert!(
-            !key.is_empty()
-                && key
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
-            "telemetry key must be [a-z0-9_], got {key:?}"
-        );
-        self.fields.push((sanitize_key(key), value.to_field_text()));
+    pub fn field<V: FieldValue>(mut self, key: &'static str, value: V) -> Event {
+        self.fields.push((field_key(key), value.to_field_text()));
         self
     }
 
@@ -373,25 +364,64 @@ pub fn render(event: &Event, journal: bool) -> String {
     s
 }
 
+/// True when a `JOURNAL_STREAM` value (`dev:ino`, both decimal) names the
+/// same device and inode as stderr. Anything that does not parse, or a stderr
+/// that could not be read (`None`), is a no.
+pub fn journal_stream_matches(env: Option<&str>, stderr: Option<(u64, u64)>) -> bool {
+    let (Some(env), Some((dev, ino))) = (env, stderr) else {
+        return false;
+    };
+    let Some((d, i)) = env.trim().split_once(':') else {
+        return false;
+    };
+    matches!((d.parse::<u64>(), i.parse::<u64>()), (Ok(d), Ok(i)) if d == dev && i == ino)
+}
+
+/// The device and inode of stderr, if this platform can tell.
+#[cfg(unix)]
+fn stderr_dev_ino() -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata("/proc/self/fd/2").ok()?;
+    Some((m.dev(), m.ino()))
+}
+
+/// The device and inode of stderr, if this platform can tell.
+#[cfg(not(unix))]
+fn stderr_dev_ino() -> Option<(u64, u64)> {
+    None
+}
+
+/// Whether stderr is the systemd journal. Worked out once per process.
+fn stderr_is_journal() -> bool {
+    static JOURNAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *JOURNAL.get_or_init(|| {
+        let env = std::env::var(ENV_JOURNAL).ok();
+        journal_stream_matches(env.as_deref(), stderr_dev_ino())
+    })
+}
+
 /// Write the event to stderr if the filter allows it. The whole line goes out
 /// in one `write_all` on a locked stderr, so lines from threads do not mix.
-/// Write errors are ignored: logging must never take the program down.
+/// The `<N>` priority prefix is added only when `JOURNAL_STREAM` matches
+/// stderr (see [`journal_stream_matches`]). Write errors are ignored: logging
+/// must never take the program down.
 pub fn emit(filter: &Filter, event: Event) {
     if !filter.enabled(event.level, &event.component) {
         return;
     }
-    let text = render(&event, std::env::var_os(ENV_JOURNAL).is_some());
+    let text = render(&event, stderr_is_journal());
     let stderr = std::io::stderr();
     let mut lock = stderr.lock();
     let _ = lock.write_all(text.as_bytes());
 }
 
-/// A short, stable tag for a value that must not be logged in the clear, such
-/// as a serial number: `h:` and 8 hex digits of 32-bit FNV-1a.
+/// A short, unkeyed tag for correlating a value across log lines: `h:` and 8
+/// hex digits of 32-bit FNV-1a. The same input always gives the same tag.
 ///
-/// This is for correlation (the same input gives the same tag), not secrecy.
-/// It is not cryptographic and a short or guessable input can be found by
-/// trying candidates.
+/// This does not hide a secret. The tag is not cryptographic, and for a small
+/// or guessable value space (serial numbers, short ids) the input can be found
+/// by trying candidates. Do not use it to protect anything; do not log a
+/// secret at all.
 pub fn redact(s: &str) -> String {
     let mut h: u32 = 0x811c_9dc5;
     for b in s.bytes() {
@@ -468,8 +498,8 @@ mod tests {
         assert_eq!(format_value("a=b"), "\"a=b\"");
         assert_eq!(format_value("say \"hi\""), "\"say \\\"hi\\\"\"");
         assert_eq!(format_value("a \\ b"), "\"a \\\\ b\"");
-        // A backslash alone does not force quotes.
-        assert_eq!(format_value("a\\b"), "a\\b");
+        // A backslash alone forces quotes too.
+        assert_eq!(format_value("a\\b"), "\"a\\\\b\"");
     }
 
     #[test]
@@ -491,9 +521,40 @@ mod tests {
         assert_eq!(format_value("\u{0}\u{1b}[31m"), "??[31m");
         assert_eq!(format_value("x\u{7f}y"), "x?y");
         assert_eq!(format_value("x\u{85}y"), "x?y");
-        assert_eq!(format_value("x\u{2028}y"), "x?y");
-        assert_eq!(format_value("x\u{202e}y"), "x?y");
-        assert_eq!(format_value("x\u{feff}y"), "x?y");
+    }
+
+    #[test]
+    fn all_non_ascii_becomes_question_marks() {
+        for c in [
+            '\u{a0}',
+            '\u{3000}',
+            '\u{61c}',
+            '\u{ad}',
+            '\u{2028}',
+            '\u{202e}',
+            '\u{feff}',
+            '\u{200b}',
+            '\u{e0041}',
+            '\u{e9}',
+            '\u{6e29}',
+            '\u{1f600}',
+        ] {
+            assert_eq!(
+                format_value(&format!("x{c}y")),
+                "x?y",
+                "char {:x}",
+                c as u32
+            );
+        }
+        assert_eq!(format_value("caf\u{e9}"), "caf?");
+        assert_eq!(format_value("\u{6e29}\u{5ea6}"), "??");
+    }
+
+    #[test]
+    fn output_is_printable_ascii_only() {
+        let nasty: String = (0u32..0x3000).filter_map(char::from_u32).collect();
+        let v = format_value(&nasty);
+        assert!(v.chars().all(|c| (' '..='~').contains(&c)));
     }
 
     #[test]
@@ -506,45 +567,38 @@ mod tests {
     }
 
     #[test]
-    fn multibyte_text_is_kept() {
-        assert_eq!(format_value("caf\u{e9}"), "caf\u{e9}");
-        assert_eq!(format_value("\u{6e29}\u{5ea6}"), "\u{6e29}\u{5ea6}");
+    fn backslash_forces_quotes() {
+        assert_eq!(format_value("a\\b"), "\"a\\\\b\"");
     }
 
     #[test]
-    fn truncates_at_160_bytes() {
-        let long = "a".repeat(500);
-        assert_eq!(format_value(&long).len(), 160);
+    fn rendered_value_is_at_most_160_bytes() {
+        assert_eq!(format_value(&"a".repeat(500)).len(), 160);
         let exact = "b".repeat(160);
         assert_eq!(format_value(&exact), exact);
-    }
-
-    #[test]
-    fn truncates_at_char_boundary() {
-        // 3-byte chars: 53 of them are 159 bytes, the 54th would make 162.
-        let s = "\u{6e29}".repeat(100);
-        let v = format_value(&s);
-        assert_eq!(v.len(), 159);
-        assert_eq!(v.chars().count(), 53);
-        // 2-byte chars after one ASCII byte: 1 + 2*79 = 159, next would be 161.
-        let s = format!("a{}", "\u{e9}".repeat(100));
-        let v = format_value(&s);
-        assert_eq!(v.len(), 159);
-        // 4-byte chars: exactly 40 fit.
-        let s = "\u{1f600}".repeat(100);
-        assert_eq!(format_value(&s).len(), 160);
-    }
-
-    #[test]
-    fn truncation_happens_before_quoting() {
-        let s = format!("{} tail", "a".repeat(200));
-        let v = format_value(&s);
-        // No space survives the cut, so no quotes are needed.
-        assert_eq!(v, "a".repeat(160));
-        let s = format!("{} {}", "a".repeat(10), "b".repeat(300));
-        let v = format_value(&s);
+        // Quoted: 2 quote bytes plus 158 of content.
+        let v = format_value(&format!("a {}", "b".repeat(300)));
+        assert_eq!(v.len(), 160);
         assert!(v.starts_with('"') && v.ends_with('"'));
-        assert_eq!(v.len(), 160 + 2);
+        // Every char needs an escape: 79 chars of 2 bytes plus 2 quotes.
+        let v = format_value(&"\"".repeat(300));
+        assert_eq!(v.len(), 160);
+        assert_eq!(v.matches("\\\"").count(), 79);
+        let v = format_value(&"\\".repeat(300));
+        assert_eq!(v.len(), 160);
+        // An escape pair is never split.
+        let v = format_value(&format!("{}\"", "a".repeat(157)));
+        assert_eq!(v.len(), 160);
+        assert!(!v.ends_with("\\\""));
+    }
+
+    #[test]
+    fn worst_case_never_exceeds_limit() {
+        for n in 0..400 {
+            for body in ["a", "\"", "\\", " ", "\u{6e29}"] {
+                assert!(format_value(&body.repeat(n)).len() <= MAX_VALUE_BYTES);
+            }
+        }
     }
 
     #[test]
@@ -581,16 +635,35 @@ mod tests {
     fn sanitize_key_cases() {
         assert_eq!(sanitize_key("inst"), "inst");
         assert_eq!(sanitize_key("a_1"), "a_1");
+        assert_eq!(sanitize_key("a.b"), "a.b");
         assert_eq!(sanitize_key("Bad Key=1"), "_ad__ey_1");
         assert_eq!(sanitize_key(""), "_");
         assert_eq!(sanitize_key("k\u{e9}y"), "k_y");
+        assert_eq!(sanitize_key(&"k".repeat(200)).len(), MAX_KEY_BYTES);
     }
 
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "telemetry key")]
-    fn bad_key_panics_in_debug() {
-        let _ = Event::new(Level::Info, "c", "e").field("Bad Key", 1u8);
+    fn bad_key_is_sanitised_not_panicking() {
+        let l = Event::new(Level::Info, "c", "e")
+            .field("Bad Key", 1u8)
+            .line();
+        assert_eq!(l, "saw1 lvl=info comp=c ev=e _ad__ey=1");
+    }
+
+    #[test]
+    fn reserved_keys_are_renamed() {
+        let l = Event::new(Level::Info, "c", "e")
+            .field("lvl", "x")
+            .field("comp", "x")
+            .field("ev", "x")
+            .field("drv_text", "x")
+            .field("saw1", "x")
+            .field("inst", "x")
+            .line();
+        assert_eq!(
+            l,
+            "saw1 lvl=info comp=c ev=e x_lvl=x x_comp=x x_ev=x x_drv_text=x x_saw1=x inst=x"
+        );
     }
 
     #[test]
@@ -598,6 +671,10 @@ mod tests {
         let e = Event::new(Level::Info, "Bro ker", "Spawn Ok.1");
         assert_eq!(e.component(), "_ro_ker");
         assert_eq!(e.line(), "saw1 lvl=info comp=_ro_ker ev=_pawn__k.1");
+        let long = "a".repeat(100);
+        let l = Event::new(Level::Info, &long, &long).line();
+        assert!(l.contains(&format!("comp={} ", "a".repeat(64))));
+        assert!(l.ends_with(&format!("ev={}", "a".repeat(64))));
     }
 
     #[test]
@@ -669,6 +746,20 @@ mod tests {
         assert_eq!(priority_prefix(Level::Info, true), "<6>");
         assert_eq!(priority_prefix(Level::Debug, true), "<7>");
         assert_eq!(priority_prefix(Level::Error, false), "");
+    }
+
+    #[test]
+    fn journal_stream_comparison() {
+        assert!(journal_stream_matches(Some("12:345"), Some((12, 345))));
+        assert!(journal_stream_matches(Some(" 12:345\n"), Some((12, 345))));
+        assert!(!journal_stream_matches(Some("12:346"), Some((12, 345))));
+        assert!(!journal_stream_matches(Some("13:345"), Some((12, 345))));
+        assert!(!journal_stream_matches(None, Some((12, 345))));
+        assert!(!journal_stream_matches(Some("12:345"), None));
+        assert!(!journal_stream_matches(Some("12345"), Some((12, 345))));
+        assert!(!journal_stream_matches(Some("a:b"), Some((0, 0))));
+        assert!(!journal_stream_matches(Some("1:2:3"), Some((1, 2))));
+        assert!(!journal_stream_matches(Some(""), Some((0, 0))));
     }
 
     #[test]
