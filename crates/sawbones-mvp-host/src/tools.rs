@@ -482,6 +482,19 @@ impl Bench {
         self.config_signed = signed;
     }
 
+    /// Whether the owner's signature on the running configuration verified.
+    #[must_use]
+    pub const fn config_signed(&self) -> &ConfigSigned {
+        &self.config_signed
+    }
+
+    /// The line `orient` prints about the engine journal's start, when there
+    /// is one (host-written).
+    #[must_use]
+    pub fn journal_line(&self) -> Option<&str> {
+        self.journal_note.as_ref().map(|(line, _)| line.as_str())
+    }
+
     /// Tells `orient` whether the version epoch is kept on disk (the
     /// daemon's boot counter) or is a fallback that is not.
     pub fn set_epoch_persisted(&mut self, persisted: bool) {

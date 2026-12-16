@@ -878,6 +878,7 @@ fn unit_thread<F>(
     } = ctx;
     let (me, sweep) = (*me, *sweep);
     let state_dir: &Path = state_dir;
+    let unit_started = Instant::now();
     let mut host = match make_host() {
         Ok(h) => h,
         Err(m) => {
@@ -981,6 +982,7 @@ fn unit_thread<F>(
             return;
         }
         poll_reload_request(&mut bench, ctx);
+        poll_diag_request(&bench, ctx, unit_started);
         match rx.recv_timeout(wait(bench.host())) {
             Ok(Req::Reload { reply }) => {
                 let _ = reply.send(do_reload(&mut bench, ctx));
@@ -1117,6 +1119,40 @@ fn do_reload(bench: &mut Bench, ctx: &UnitCtx) -> Result<Vec<String>, String> {
 /// Why no answer was obtained: the directory is not the caller's, a request is
 /// already waiting, or the daemon did not answer in time.
 pub fn request_reload(state_dir: &Path, wait_for: Duration) -> Result<(bool, Vec<String>), String> {
+    let body = ask_daemon(state_dir, RELOAD_REQUEST, RELOAD_REPORT, wait_for)?;
+    let mut lines = body.lines();
+    let applied = lines.next() == Some("applied");
+    Ok((applied, lines.map(str::to_owned).collect()))
+}
+
+/// The file `sawd diag` asks with: the same kind of request as
+/// [`RELOAD_REQUEST`] (one line, a nonce). The reply is [`DIAG_REPORT`].
+pub const DIAG_REQUEST: &str = "diag.request";
+/// The answer to a diag request: the nonce on the first line, then the text.
+pub const DIAG_REPORT: &str = "diag.report";
+
+/// `sawd diag`: asks the running daemon, through its state directory, for a
+/// plain-text dump of its state, and waits for it. Read-only: the daemon
+/// changes nothing. Must run as the daemon's own user, like
+/// [`request_reload`].
+///
+/// # Errors
+///
+/// Why no answer was obtained: the directory is not the caller's, a request is
+/// already waiting, or the daemon did not answer in time.
+pub fn request_diag(state_dir: &Path, wait_for: Duration) -> Result<String, String> {
+    ask_daemon(state_dir, DIAG_REQUEST, DIAG_REPORT, wait_for)
+}
+
+/// Leaves a request file (a fresh nonce, mode 0600) in the state directory and
+/// waits for the report that begins with the same nonce. Returns what follows
+/// the nonce line. The directory must belong to the caller.
+fn ask_daemon(
+    state_dir: &Path,
+    request_name: &str,
+    report_name: &str,
+    wait_for: Duration,
+) -> Result<String, String> {
     let me = current_uid();
     let meta = std::fs::metadata(state_dir)
         .map_err(|e| format!("the state directory cannot be read: {e}"))?;
@@ -1124,23 +1160,23 @@ pub fn request_reload(state_dir: &Path, wait_for: Duration) -> Result<(bool, Vec
         return Err("the state directory is not this user's; run as the daemon's user".to_owned());
     }
     let nonce = format!("{:016x}", crate::epoch::random_u64());
-    let request = state_dir.join(RELOAD_REQUEST);
-    let report = state_dir.join(RELOAD_REPORT);
+    let request = state_dir.join(request_name);
+    let report = state_dir.join(report_name);
     let _ = std::fs::remove_file(&report);
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     opts.open(&request)
         .and_then(|mut f| f.write_all(format!("{nonce}\n").as_bytes()))
-        .map_err(|e| format!("the reload request cannot be made: {e}"))?;
+        .map_err(|e| format!("the request cannot be made: {e}"))?;
     let began = Instant::now();
     loop {
         if let Ok(text) = std::fs::read_to_string(&report) {
-            let mut lines = text.lines();
-            if lines.next() == Some(nonce.as_str()) {
-                let applied = lines.next() == Some("applied");
-                let _ = std::fs::remove_file(&report);
-                return Ok((applied, lines.map(str::to_owned).collect()));
+            if let Some((first, rest)) = text.split_once('\n') {
+                if first == nonce {
+                    let _ = std::fs::remove_file(&report);
+                    return Ok(rest.to_owned());
+                }
             }
         }
         if began.elapsed() >= wait_for {
@@ -1151,17 +1187,15 @@ pub fn request_reload(state_dir: &Path, wait_for: Duration) -> Result<(bool, Vec
     }
 }
 
-/// Answers a reload request left in the state directory, if there is one.
-/// The directory is the daemon's alone, so the request comes from the daemon's
-/// own user; what it asks is still judged in full by [`do_reload`], and the
-/// owner's signature, not the request, is what allows a change.
-fn poll_reload_request(bench: &mut Bench, ctx: &UnitCtx) {
-    let path = ctx.state_dir.join(RELOAD_REQUEST);
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
-        return;
-    };
+/// Takes a request file out of the state directory, if there is one: `None`
+/// when there is none, `Some(None)` when there is one that is not a plain file
+/// of the daemon's own user, private, short, with a nonce of 1 to 64 letters
+/// and digits, `Some(Some(nonce))` otherwise. The file is removed either way.
+fn take_request(state_dir: &Path, name: &str, me: u32) -> Option<Option<String>> {
+    let path = state_dir.join(name);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
     let nonce = if meta.file_type().is_file()
-        && meta.uid() == ctx.me
+        && meta.uid() == me
         && meta.mode() & 0o077 == 0
         && meta.len() <= 128
     {
@@ -1173,6 +1207,34 @@ fn poll_reload_request(bench: &mut Bench, ctx: &UnitCtx) {
         None
     };
     let _ = std::fs::remove_file(&path);
+    Some(nonce)
+}
+
+/// Writes a report atomically (a private temporary file, then a rename).
+fn write_report(state_dir: &Path, report_name: &str, text: &str) {
+    let tmp = state_dir.join(format!("{report_name}.tmp"));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    if opts
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .is_ok()
+    {
+        let _ = std::fs::rename(&tmp, state_dir.join(report_name));
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// Answers a reload request left in the state directory, if there is one.
+/// The directory is the daemon's alone, so the request comes from the daemon's
+/// own user; what it asks is still judged in full by [`do_reload`], and the
+/// owner's signature, not the request, is what allows a change.
+fn poll_reload_request(bench: &mut Bench, ctx: &UnitCtx) {
+    let Some(nonce) = take_request(&ctx.state_dir, RELOAD_REQUEST, ctx.me) else {
+        return;
+    };
     let (nonce, answer) = match nonce {
         Some(n) => (n, do_reload(bench, ctx)),
         None => (
@@ -1195,18 +1257,35 @@ fn poll_reload_request(bench: &mut Bench, ctx: &UnitCtx) {
             text.push('\n');
         }
     }
-    let tmp = ctx.state_dir.join("reload.report.tmp");
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    if opts
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .is_ok()
-    {
-        let _ = std::fs::rename(&tmp, ctx.state_dir.join(RELOAD_REPORT));
-    } else {
-        let _ = std::fs::remove_file(&tmp);
+    write_report(&ctx.state_dir, RELOAD_REPORT, &text);
+}
+
+/// Answers a diag request left in the state directory, if there is one, with
+/// the text of [`build_diag`]. The same access rules as a reload request (the
+/// directory is the daemon's alone, the file must be the daemon's own user's),
+/// and it changes nothing: it only reads. The answer goes to a file in the
+/// state directory, never over the MCP socket.
+fn poll_diag_request(bench: &Bench, ctx: &UnitCtx, started: Instant) {
+    // A request that is not valid gets no answer (the asker times out).
+    let Some(Some(nonce)) = take_request(&ctx.state_dir, DIAG_REQUEST, ctx.me) else {
+        return;
+    };
+    let text = crate::diag::render(&build_diag(bench, started));
+    write_report(&ctx.state_dir, DIAG_REPORT, &format!("{nonce}\n{text}"));
+}
+
+/// What the daemon knows of itself and each instrument, for `sawd diag`.
+fn build_diag(bench: &Bench, started: Instant) -> crate::diag::Diag {
+    let host = bench.host();
+    crate::diag::Diag {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        uptime_s: started.elapsed().as_secs(),
+        config_serial: host.config().config_serial,
+        config: crate::diag::signed_word(bench.config_signed()),
+        journal: bench.journal_line().map(str::to_owned),
+        store: host.recorder_status(),
+        outbox: host.sink_status(),
+        instruments: host.slots().iter().map(|s| s.diag()).collect(),
     }
 }
 
