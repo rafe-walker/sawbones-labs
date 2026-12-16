@@ -202,26 +202,54 @@ pub const STATE_TREE_MAX: usize = 200_000;
 /// [`PathProblem::Unreadable`].
 pub fn check_state_tree(dir: &Path, my_uid: u32) -> Result<(), PathProblem> {
     let mut seen = 0usize;
-    walk_state(dir, my_uid, &mut seen)
+    walk_state(dir, my_uid, &mut seen, true)
 }
 
-fn walk_state(path: &Path, my_uid: u32, seen: &mut usize) -> Result<(), PathProblem> {
+/// Whether an error says the entry is gone. The daemon's own writers make a
+/// file under a temporary name and rename it, and remove old files, while the
+/// walk runs (#680): an entry that was listed and has since vanished is
+/// nothing to refuse. Only the top directory itself must exist.
+fn vanished(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::NotFound
+}
+
+fn walk_state(path: &Path, my_uid: u32, seen: &mut usize, is_top: bool) -> Result<(), PathProblem> {
     *seen += 1;
     if *seen > STATE_TREE_MAX {
         return Err(PathProblem::StateTooBig);
     }
-    let m = fs::symlink_metadata(path).map_err(|_| PathProblem::Unreadable)?;
+    let m = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if !is_top && vanished(&e) => return Ok(()),
+        Err(_) => return Err(PathProblem::Unreadable),
+    };
     let t = m.file_type();
     if m.uid() != my_uid || m.mode() & 0o077 != 0 || !(t.is_dir() || t.is_file()) {
         return Err(PathProblem::StateReachable);
     }
-    if has_access_acl(path)? {
-        return Err(PathProblem::Acl);
+    match has_access_acl(path) {
+        Ok(false) => {}
+        Ok(true) => return Err(PathProblem::Acl),
+        // The entry went between the metadata and the ACL query.
+        Err(PathProblem::Unreadable)
+            if !is_top && fs::symlink_metadata(path).is_err_and(|e| vanished(&e)) =>
+        {
+            return Ok(());
+        }
+        Err(e) => return Err(e),
     }
     if t.is_dir() {
-        for entry in fs::read_dir(path).map_err(|_| PathProblem::Unreadable)? {
-            let entry = entry.map_err(|_| PathProblem::Unreadable)?;
-            walk_state(&entry.path(), my_uid, seen)?;
+        let entries = match fs::read_dir(path) {
+            Ok(r) => r,
+            Err(e) if !is_top && vanished(&e) => return Ok(()),
+            Err(_) => return Err(PathProblem::Unreadable),
+        };
+        for entry in entries {
+            match entry {
+                Ok(entry) => walk_state(&entry.path(), my_uid, seen, false)?,
+                Err(e) if vanished(&e) => {}
+                Err(_) => return Err(PathProblem::Unreadable),
+            }
         }
     }
     Ok(())
@@ -361,6 +389,60 @@ mod tests {
             Err(PathProblem::StateReachable)
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// #680: the daemon's own writers rename and remove files in the state
+    /// directory while the sweep walks it. An entry that vanishes between the
+    /// listing and the look is not a reason to stop the daemon.
+    #[test]
+    fn regression_680_a_file_renamed_or_removed_during_the_walk_is_not_a_problem() {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let me = current_uid();
+        let root = state_scratch("churn");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let sub = root.join("sub");
+        fs::create_dir(&sub).unwrap();
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o700)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let churn = {
+            let (root, sub, stop) = (root.clone(), sub.clone(), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let mut n = 0u64;
+                while !stop.load(Ordering::Relaxed) {
+                    n += 1;
+                    for dir in [&root, &sub] {
+                        let tmp = dir.join(format!("f{}.tmp", n % 7));
+                        let _ = fs::remove_file(&tmp);
+                        let _ = fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .mode(0o600)
+                            .open(&tmp);
+                        let _ = fs::rename(&tmp, dir.join(format!("f{}", n % 5)));
+                        let _ = fs::remove_file(dir.join(format!("f{}", (n + 2) % 5)));
+                    }
+                }
+            })
+        };
+        let mut bad = None;
+        for _ in 0..20_000 {
+            if let Err(e) = check_state_tree(&root, me) {
+                bad = Some(e);
+                break;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        churn.join().unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(bad, None, "a vanished entry stopped the walk");
+        // The top directory itself must still exist.
+        assert_eq!(
+            check_state_tree(&root, me),
+            Err(PathProblem::Unreadable),
+            "a missing state directory is still refused"
+        );
     }
 
     #[test]
