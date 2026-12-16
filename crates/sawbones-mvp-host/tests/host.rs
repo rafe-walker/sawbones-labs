@@ -310,6 +310,52 @@ fn a_lone_instrument_is_unverified_and_every_reading_reaches_the_sink() {
 }
 
 #[test]
+fn poll_timing_follows_the_host_clock_and_counts_errors() {
+    let text = "[[instrument]]\nid = \"a\"\nkind = \"brain\"";
+    let mut r = rig_with(text, volts("1"), volts("1"));
+    r.a.borrow_mut().lag_before_ns = 250 * SECOND / 1000;
+    r.host.tick();
+    r.a.borrow_mut().lag_before_ns = 3 * SECOND / 1000;
+    r.step();
+    r.a.borrow_mut()
+        .script
+        .push_back(Next::Fail(InstrumentError::Io("synthetic".into())));
+    r.a.borrow_mut().lag_before_ns = 0;
+    r.step();
+    let t = *r.host.slot("a").unwrap().poll_timing();
+    assert_eq!((t.count, t.errors, t.max_ms), (3, 1, 250));
+    assert_eq!((t.b10, t.b100, t.b1000, t.bslow), (2, 0, 1, 0));
+}
+
+#[test]
+fn metrics_lines_come_at_60_s_then_every_10_minutes_on_the_host_clock() {
+    let text = "[[instrument]]\nid = \"a\"\nkind = \"brain\"\n\
+                [[instrument]]\nid = \"b\"\nkind = \"brain\"";
+    let mut r = rig_with(text, volts("1"), volts("1"));
+    r.host.tick();
+    assert!(r.host.metrics_lines().is_empty(), "not at the start");
+    r.clock.advance_nanos(59 * SECOND);
+    assert!(r.host.metrics_lines().is_empty(), "not at 59 s");
+    r.clock.advance_nanos(SECOND);
+    let lines = r.host.metrics_lines();
+    assert_eq!(lines.len(), 3, "two instruments and the daemon");
+    assert!(lines[0].starts_with("saw1 lvl=info comp=sawd ev=metrics inst=a polls=1 errors=0 "));
+    assert!(lines[1].contains("inst=b polls=1 "));
+    assert_eq!(
+        lines[2],
+        "saw1 lvl=info comp=sawd ev=metrics.sawd uptime_s=60 instruments=2"
+    );
+    // A fake reader has no driver process, so no driver counters.
+    assert!(!lines[0].contains("starts="));
+    r.clock.advance_nanos(599 * SECOND);
+    assert!(r.host.metrics_lines().is_empty());
+    r.clock.advance_nanos(SECOND);
+    let again = r.host.metrics_lines();
+    assert_eq!(again.len(), 3);
+    assert!(again[2].ends_with("uptime_s=660 instruments=2"));
+}
+
+#[test]
 fn instruments_are_polled_on_their_own_periods() {
     let text = "[host]\npoll_ms = 1000\n[[instrument]]\nid = \"a\"\nkind = \"brain\"\n\
                 [[instrument]]\nid = \"b\"\nkind = \"brain\"\npoll_ms = 250";

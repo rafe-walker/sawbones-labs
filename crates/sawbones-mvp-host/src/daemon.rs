@@ -1052,6 +1052,9 @@ fn unit_thread<F>(
                 bench.maintain_handles();
             }
         }
+        for line in bench.host_mut().metrics_lines() {
+            let _ = writeln!(std::io::stderr().lock(), "{line}");
+        }
     }
 }
 
