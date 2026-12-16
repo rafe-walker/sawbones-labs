@@ -1,6 +1,5 @@
 # Files that call WorldText::as_untrusted_str. Add a path only after review.
 # Apart from the definition, every call site is in a test or a test-only crate.
-crates/sawbones-mvp-host/src/host.rs
 crates/sawbones-policy/tests/regression_187.rs
 crates/sawbones-reading/src/reading.rs
 crates/sawbones-reading/src/world_text.rs

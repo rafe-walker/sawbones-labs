@@ -477,15 +477,30 @@ fn kill_and_reap(
     let _ = child.kill();
     let status = child.wait().ok();
     if let Some(st) = status {
-        eprintln!("{}", exit_line(who, st, Some(why)));
+        emit(&exit_line(who, st, Some(why)));
     }
     status
 }
 
+/// Outside text as one printable ASCII value: 0x20 to 0x7E kept, every other
+/// character (all non-ASCII included) becomes `?`, cut to 160 bytes.
+fn sanitize_outside(text: &str) -> String {
+    text.chars()
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
+        .take(160)
+        .collect()
+}
+
+/// Writes one log line to stderr; a closed stderr is not an error.
+fn emit(line: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+}
+
 /// One `saw1` log line: `saw1 lvl=.. comp=.. ev=..` then `fields`. A value
-/// with a space, `=`, `"` or `\` (or none) is double-quoted with `"` and `\`
-/// escaped; control characters become `?`; each value is cut to 160 bytes at
-/// a character boundary. A field with an empty value is left out.
+/// with a space, `=`, `"` or `\` is double-quoted with `"` and `\`
+/// escaped; each value is made printable ASCII and cut to 160 bytes (see
+/// [`sanitize_outside`]). A field with an empty value is skipped, not quoted.
 fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
     use std::fmt::Write as _;
     let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
@@ -493,14 +508,7 @@ fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String
         if value.is_empty() {
             continue;
         }
-        let mut v = String::new();
-        for c in value.chars() {
-            let c = if c.is_control() { '?' } else { c };
-            if v.len() + c.len_utf8() > 160 {
-                break;
-            }
-            v.push(c);
-        }
+        let v = sanitize_outside(value);
         let _ = write!(line, " {key}=");
         if v.contains([' ', '=', '"', '\\']) {
             line.push('"');
@@ -570,7 +578,7 @@ fn exit_line(who: Who<'_>, status: std::process::ExitStatus, killed: Option<Kill
 fn refuse(stream: &UnixStream, drv: Option<&str>, reason: &str) {
     // The reasons are our own fixed text; the journal is where the operator
     // looks when a driver does not start.
-    eprintln!("{}", refuse_line(drv, reason));
+    emit(&refuse_line(drv, reason));
     let _ = send_msg(
         stream,
         &ServerMsg::Refused {
@@ -727,7 +735,7 @@ pub fn serve_connection_within(
         drv: &name,
         pid: child.id(),
     };
-    eprintln!("{}", spawn_line(who));
+    emit(&spawn_line(who));
     if let Some(c) = &cgroup {
         if c.add(child.id()).is_err() {
             kill_and_reap(&mut child, cgroup.as_ref(), who, KillWhy::StartFailed);
@@ -815,7 +823,7 @@ fn watch(
                 if let Some(c) = cgroup {
                     c.kill_all();
                 }
-                eprintln!("{}", exit_line(who, status, None));
+                emit(&exit_line(who, status, None));
                 let _ = send_msg(&stream, &exit_info(status), &[]);
                 return;
             }
@@ -1026,6 +1034,9 @@ mod tests {
         let long = "\u{e9}".repeat(200);
         let l = saw1_line("info", "spawner", "x.y", &[("v", &long)]);
         assert_eq!(l.rsplit("v=").next().unwrap_or("").len(), 160);
+        // Outside text is printable ASCII only, so a request name cannot
+        // carry anything else into the journal.
+        assert_eq!(sanitize_outside("a\u{e9}\u{202e}b\u{7f}c"), "a??b?c");
     }
 
     #[test]

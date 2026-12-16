@@ -582,9 +582,9 @@ pub struct Slot {
     next_due: UtcNanos,
     health: Health,
     last_error: Option<ErrorKind>,
-    /// A bounded copy of the detail of the last logged error, so a change of
-    /// detail within one kind is logged too.
-    last_error_detail: Option<String>,
+    /// What of the last error was logged, to keep a changing detail from
+    /// flooding the journal.
+    error_log: ErrorLog,
     withheld_since: Option<UtcNanos>,
     opens: u64,
     reidentified: u64,
@@ -678,7 +678,7 @@ impl Slot {
             carried: HealthCounters::new().health(),
             reopen_streak: 0,
             last_error: None,
-            last_error_detail: None,
+            error_log: ErrorLog::default(),
             withheld_since: None,
             opens: 0,
             reidentified: 0,
@@ -999,45 +999,95 @@ impl Slot {
         self.capture
     }
 
-    fn record_call(&mut self, outcome: Result<(), &InstrumentError>) {
+    fn record_call(&mut self, outcome: Result<(), &InstrumentError>, now: UtcNanos) {
         if let Some(d) = &self.driver {
             self.health = merged_health(&self.carried, d.health());
         }
         match outcome.err() {
-            Some(e) => self.note_error(e),
+            Some(e) => self.note_error(e, now),
             None => {
                 self.last_error = None;
-                self.last_error_detail = None;
+                self.error_log = ErrorLog::default();
             }
         }
     }
 
-    /// Logs `e` when its kind or its detail differs from the last one
-    /// logged, and remembers it.
-    fn note_error(&mut self, e: &InstrumentError) {
+    /// Logs `e` when its kind changed, or when its detail changed and the
+    /// last such line is a minute old, and remembers it.
+    fn note_error(&mut self, e: &InstrumentError, now: UtcNanos) {
         let kind = Some(ErrorKind::of(e));
-        let detail = bounded_line(&error_detail(e));
-        if kind != self.last_error || self.last_error_detail.as_deref() != Some(detail.as_str()) {
-            log_instrument_error(self.config.id.as_str(), e);
+        let key = outside_key(&error_detail(e));
+        let kind_changed = kind != self.last_error;
+        if let Some(suppressed) = self.error_log.note(kind_changed, key, now) {
+            log_instrument_error(self.config.id.as_str(), e, suppressed);
         }
         self.last_error = kind;
-        self.last_error_detail = Some(detail);
     }
 }
 
-/// Puts an instrument's error, once per change of kind or detail, in the
-/// daemon's own log (the journal), for the operator: the agent sees only the
-/// kind. Driver text in it is outside text, so it is bounded and made
-/// printable, and goes only in `drv_text`.
-fn log_instrument_error(id: &str, e: &InstrumentError) {
-    eprintln!("{}", instrument_error_line(id, e));
+/// The least time between two lines that differ only in their detail.
+const DETAIL_LOG_INTERVAL_NS: i64 = 60_000_000_000;
+
+/// What an instrument's error log remembers: a digest of the last detail
+/// (never the text), when a line was last written, and how many detail-only
+/// changes were left out since.
+#[derive(Debug, Default)]
+struct ErrorLog {
+    key: Option<u64>,
+    last_logged: Option<UtcNanos>,
+    suppressed: u64,
 }
 
-/// The `saw1` line for an instrument error.
-fn instrument_error_line(id: &str, e: &InstrumentError) -> String {
+impl ErrorLog {
+    /// Whether to write a line for an error now. `Some(n)` says write one,
+    /// with `n` detail changes left out before it. A change of kind is always
+    /// written; a change of detail at most once per minute.
+    fn note(&mut self, kind_changed: bool, key: u64, now: UtcNanos) -> Option<u64> {
+        let detail_changed = self.key != Some(key);
+        self.key = Some(key);
+        if !kind_changed && !detail_changed {
+            return None;
+        }
+        let due = self
+            .last_logged
+            .is_none_or(|t| now.nanos_since(t) >= DETAIL_LOG_INTERVAL_NS);
+        if kind_changed || due {
+            self.last_logged = Some(now);
+            return Some(std::mem::take(&mut self.suppressed));
+        }
+        self.suppressed = self.suppressed.saturating_add(1);
+        None
+    }
+}
+
+/// A digest of outside text as it would be logged (printable ASCII, bounded),
+/// so a change can be seen without keeping the text.
+fn outside_key(text: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    sanitize_outside(text).hash(&mut h);
+    h.finish()
+}
+
+/// Puts an instrument's error in the daemon's own log (the journal), for the
+/// operator: the agent sees only the kind. Driver text in it is outside text,
+/// so it is made printable ASCII, bounded, and goes only in `drv_text`.
+fn log_instrument_error(id: &str, e: &InstrumentError, suppressed: u64) {
+    use std::io::Write as _;
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "{}",
+        instrument_error_line(id, e, suppressed)
+    );
+}
+
+/// The `saw1` line for an instrument error; `suppressed` is how many
+/// detail-only changes were left out before it.
+fn instrument_error_line(id: &str, e: &InstrumentError, suppressed: u64) -> String {
     let kind = ErrorKind::of(e).name();
     let reason = e.to_string();
     let detail = error_detail(e);
+    let left_out = suppressed.to_string();
     saw1_line(
         "warn",
         "sawd",
@@ -1047,8 +1097,14 @@ fn instrument_error_line(id: &str, e: &InstrumentError) -> String {
             ("kind", kind),
             ("reason", &reason),
             ("drv_text", &detail),
+            ("suppressed", if suppressed == 0 { "" } else { &left_out }),
         ],
     )
+}
+
+/// The escaped text of a `WorldText` on one line: its fenced body.
+fn escaped_body(t: &WorldText) -> String {
+    t.fenced().lines().nth(1).unwrap_or_default().to_owned()
 }
 
 /// The detail a variant carries and its `Display` leaves out: the world's
@@ -1058,18 +1114,25 @@ fn error_detail(e: &InstrumentError) -> String {
     match e {
         InstrumentError::Absent(why) | InstrumentError::Io(why) => why.clone(),
         InstrumentError::Timeout { waited_ms } => waited_ms.to_string(),
-        InstrumentError::Rejected(t) | InstrumentError::Malformed(t) => {
-            t.as_untrusted_str().to_owned()
-        }
+        InstrumentError::Rejected(t) | InstrumentError::Malformed(t) => escaped_body(t),
         InstrumentError::Unsupported(why) => (*why).to_owned(),
         _ => String::new(),
     }
 }
 
+/// Outside text as one printable ASCII value: 0x20 to 0x7E kept, every other
+/// character (all non-ASCII included) becomes `?`, cut to 160 bytes.
+fn sanitize_outside(text: &str) -> String {
+    text.chars()
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
+        .take(160)
+        .collect()
+}
+
 /// One `saw1` log line: `saw1 lvl=.. comp=.. ev=..` then `fields`. A value
-/// with a space, `=`, `"` or `\` (or none) is double-quoted with `"` and `\`
-/// escaped; control characters become `?`; each value is cut to 160 bytes at
-/// a character boundary. A field with an empty value is left out.
+/// with a space, `=`, `"` or `\` is double-quoted with `"` and `\`
+/// escaped; each value is made printable ASCII and cut to 160 bytes (see
+/// [`sanitize_outside`]). A field with an empty value is skipped, not quoted.
 fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
     use std::fmt::Write as _;
     let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
@@ -1077,14 +1140,7 @@ fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String
         if value.is_empty() {
             continue;
         }
-        let mut v = String::new();
-        for c in value.chars() {
-            let c = if c.is_control() { '?' } else { c };
-            if v.len() + c.len_utf8() > 160 {
-                break;
-            }
-            v.push(c);
-        }
+        let v = sanitize_outside(value);
         let _ = write!(line, " {key}=");
         if v.contains([' ', '=', '"', '\\']) {
             line.push('"');
@@ -1789,7 +1845,7 @@ impl Host {
                     slot.opens = slot.opens.saturating_add(1);
                 }
                 Err(e) => {
-                    slot.note_error(&e);
+                    slot.note_error(&e, now);
                     // A tap that a check refused is not retried: the check
                     // would refuse again, and every try is one more look at
                     // a line the bench does not own.
@@ -1827,7 +1883,7 @@ impl Host {
             return;
         };
         let polled = driver.instrument().poll();
-        slot.record_call(polled.as_ref().map(|_| ()));
+        slot.record_call(polled.as_ref().map(|_| ()), now);
         let crashes = match &slot.driver {
             Some(Driver::Facts(f)) => Some(f.driver_crashes()),
             _ => None,
@@ -1961,7 +2017,7 @@ impl Host {
         };
         let was = slot.state;
         let outcome = driver.instrument().identify();
-        slot.record_call(outcome.as_ref().map(|_| ()));
+        slot.record_call(outcome.as_ref().map(|_| ()), now);
         match outcome {
             Ok(identity) => {
                 let same = slot
@@ -2333,7 +2389,7 @@ impl Host {
             }
         }
         let outcome = meter.configure(change);
-        slot.record_call(outcome.as_ref().map(|_| ()));
+        slot.record_call(outcome.as_ref().map(|_| ()), at);
         if slot.health.state == HealthState::Faulted {
             Self::fault(slot, at);
         }
@@ -2361,7 +2417,7 @@ mod tests {
             "attribute resolves outside the directory",
             200,
         ));
-        let line = instrument_error_line("psu1", &e);
+        let line = instrument_error_line("psu1", &e, 0);
         assert!(line
             .starts_with("saw1 lvl=warn comp=sawd ev=instrument.error inst=psu1 kind=rejected "));
         assert!(line.contains("reason=\"instrument refused the request\""));
@@ -2372,13 +2428,13 @@ mod tests {
 
     #[test]
     fn instrument_error_details_by_kind() {
-        let t = instrument_error_line("a", &InstrumentError::Timeout { waited_ms: 250 });
+        let t = instrument_error_line("a", &InstrumentError::Timeout { waited_ms: 250 }, 0);
         assert!(t.contains("kind=timeout") && t.contains("drv_text=250"));
-        let i = instrument_error_line("a", &InstrumentError::Io("EIO".into()));
+        let i = instrument_error_line("a", &InstrumentError::Io("EIO".into()), 0);
         assert!(i.contains("kind=io") && i.contains("drv_text=EIO"));
-        let n = instrument_error_line("a", &InstrumentError::Absent("no node".into()));
+        let n = instrument_error_line("a", &InstrumentError::Absent("no node".into()), 0);
         assert!(n.contains("kind=absent") && n.contains("drv_text=\"no node\""));
-        let c = instrument_error_line("a", &InstrumentError::IdentityChanged);
+        let c = instrument_error_line("a", &InstrumentError::IdentityChanged, 0);
         assert!(c.contains("kind=identity_changed") && !c.contains("drv_text"));
     }
 
@@ -2400,15 +2456,38 @@ mod tests {
         assert_eq!(v.len(), 160);
     }
 
+    fn at(secs: i64) -> UtcNanos {
+        UtcNanos::from_unix_nanos(secs * 1_000_000_000)
+    }
+
     #[test]
-    fn a_changed_detail_in_one_kind_is_logged_again() {
-        let a = InstrumentError::Rejected(WorldText::new("one", 20));
-        let b = InstrumentError::Rejected(WorldText::new("two", 20));
-        assert_ne!(
-            bounded_line(&error_detail(&a)),
-            bounded_line(&error_detail(&b))
-        );
-        assert_eq!(ErrorKind::of(&a), ErrorKind::of(&b));
+    fn a_detail_that_changes_every_poll_logs_once_a_minute_and_counts_the_rest() {
+        let mut log = ErrorLog::default();
+        // First error: always written.
+        assert_eq!(log.note(true, outside_key("d0"), at(0)), Some(0));
+        // A new detail every second for 59 s: nothing written.
+        for i in 1..60 {
+            assert_eq!(log.note(false, outside_key(&format!("d{i}")), at(i)), None);
+        }
+        // The same detail again is not a change.
+        assert_eq!(log.note(false, outside_key("d59"), at(59)), None);
+        // At the minute the next change is written, with the count.
+        assert_eq!(log.note(false, outside_key("d60"), at(60)), Some(59));
+        // A change of kind is always written.
+        assert_eq!(log.note(true, outside_key("x"), at(61)), Some(0));
+    }
+
+    #[test]
+    fn outside_text_is_printable_ascii_only() {
+        assert_eq!(sanitize_outside("a\u{e9}\u{202e}b\n\u{7f}c"), "a??b??c");
+        assert_eq!(outside_key("\u{e9}"), outside_key("\u{e8}"));
+    }
+
+    #[test]
+    fn a_suppressed_count_is_written_on_the_line() {
+        let e = InstrumentError::Io("EIO".into());
+        assert!(instrument_error_line("a", &e, 3).ends_with("suppressed=3"));
+        assert!(!instrument_error_line("a", &e, 0).contains("suppressed"));
     }
 
     #[test]
