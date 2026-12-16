@@ -290,7 +290,7 @@ struct LinkNotes {
 /// Prints one line (the caller built it with [`logline`]).
 ///
 /// One write per line, and no panic if stderr is closed.
-fn emit(line: &str) {
+pub(crate) fn emit(line: &str) {
     use std::io::Write as _;
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
@@ -1106,6 +1106,7 @@ impl RemoteInstrument {
     fn start(&mut self) -> Result<(DriverProcess, Identity), StartError> {
         let mut proc = DriverProcess::spawn(
             &self.spawn,
+            self.id.as_str(),
             &self.driver.name,
             &self.driver.sealed,
             &self.limits,

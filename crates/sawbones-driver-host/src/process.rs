@@ -26,6 +26,7 @@ use sawbones_driver_protocol::{
 };
 
 use crate::config::{Limits, SpawnSpec};
+use crate::logline::DriverLog;
 
 /// Why a call to the driver failed. Every one counts against the
 /// instrument's health and, except a driver-reported error, kills the
@@ -78,6 +79,10 @@ pub struct Stats {
     pub crashes: AtomicU64,
     /// Log lines kept (driver `log` events and stderr).
     pub log_lines: AtomicU64,
+    /// Driver stderr lines and `log` frames not written to the journal
+    /// because the process was over its rate limit (they are still kept in
+    /// the ring).
+    pub log_lines_dropped: AtomicU64,
     /// Link read errors on the daemon's side.
     pub link_errors: AtomicU64,
 }
@@ -105,6 +110,8 @@ pub struct StatsSnapshot {
     pub crashes: u64,
     /// See [`Stats::log_lines`].
     pub log_lines: u64,
+    /// See [`Stats::log_lines_dropped`].
+    pub log_lines_dropped: u64,
     /// See [`Stats::link_errors`].
     pub link_errors: u64,
 }
@@ -124,6 +131,7 @@ impl Stats {
             starts: g(&self.starts),
             crashes: g(&self.crashes),
             log_lines: g(&self.log_lines),
+            log_lines_dropped: g(&self.log_lines_dropped),
             link_errors: g(&self.link_errors),
         }
     }
@@ -320,6 +328,7 @@ fn reader_thread<R: Read>(
     limits: Limits,
     log: Arc<LogRing>,
     generation: u64,
+    dlog: Arc<DriverLog>,
 ) {
     let mut bucket = Bucket::new(limits.rate_per_sec, limits.rate_burst);
     let mut link_bucket = Bucket::new(limits.link_calls_per_sec, limits.link_calls_burst);
@@ -360,6 +369,7 @@ fn reader_thread<R: Read>(
                         if bucket.allow() {
                             if let DriverFrame::Log { text } = &frame {
                                 log.push(generation, text, &limits, &stats);
+                                dlog.write("driver.log", text, &stats);
                             }
                             inbox.push_event(frame, &stats);
                         } else {
@@ -408,6 +418,7 @@ fn stderr_thread<E: Read>(
     generation: u64,
     stats: Arc<Stats>,
     limits: Limits,
+    dlog: Arc<DriverLog>,
 ) {
     let mut line: Vec<u8> = Vec::new();
     let mut buf = [0u8; 1024];
@@ -417,7 +428,9 @@ fn stderr_thread<E: Read>(
             Ok(n) => {
                 for &b in &buf[..n] {
                     if b == b'\n' {
-                        log.push(generation, &String::from_utf8_lossy(&line), &limits, &stats);
+                        let text = String::from_utf8_lossy(&line);
+                        log.push(generation, &text, &limits, &stats);
+                        dlog.write("driver.stderr", &text, &stats);
                         line.clear();
                     } else if line.len() < limits.log_line_bytes {
                         line.push(b);
@@ -427,8 +440,11 @@ fn stderr_thread<E: Read>(
         }
     }
     if !line.is_empty() {
-        log.push(generation, &String::from_utf8_lossy(&line), &limits, &stats);
+        let text = String::from_utf8_lossy(&line);
+        log.push(generation, &text, &limits, &stats);
+        dlog.write("driver.stderr", &text, &stats);
     }
+    dlog.finish();
     log.finish(generation);
 }
 
@@ -512,6 +528,7 @@ impl DriverProcess {
     /// launcher checks.
     pub fn spawn(
         spec: &SpawnSpec,
+        inst: &str,
         name: &str,
         sealed: &OwnedFd,
         limits: &Limits,
@@ -584,6 +601,7 @@ impl DriverProcess {
         };
         Stats::bump(&stats.starts);
         let generation = log.begin();
+        let dlog = Arc::new(DriverLog::new(inst, name, child.pid(), generation));
         let inbox = Arc::new(Inbox {
             queue: Mutex::new(VecDeque::new()),
             ready: Condvar::new(),
@@ -601,15 +619,18 @@ impl DriverProcess {
                 limits.clone(),
                 Arc::clone(&log),
             );
+            let dlog = Arc::clone(&dlog);
             std::thread::Builder::new()
                 .name("saw-driver-reader".into())
-                .spawn(move || reader_thread(stdout, inbox, stats, limits, log, generation))?;
+                .spawn(move || {
+                    reader_thread(stdout, inbox, stats, limits, log, generation, dlog)
+                })?;
         }
         {
             let (stats, limits, log) = (Arc::clone(&stats), limits.clone(), Arc::clone(&log));
             std::thread::Builder::new()
                 .name("saw-driver-stderr".into())
-                .spawn(move || stderr_thread(stderr, log, generation, stats, limits))?;
+                .spawn(move || stderr_thread(stderr, log, generation, stats, limits, dlog))?;
         }
         Ok(Self {
             child,

@@ -13,8 +13,11 @@
 //! `drv_text`, bounded the same way.
 
 use std::fmt::Write as _;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use crate::remote::bounded;
+use crate::process::Stats;
+use crate::remote::{bounded, emit};
 
 /// The most bytes of one value in a line.
 pub const VALUE_MAX_BYTES: usize = 160;
@@ -234,6 +237,180 @@ pub fn driver_killed(
         .line("warn", "driver-host", "driver.killed")
 }
 
+/// Most driver text lines (stderr and `log` frames) written per second, per
+/// driver process.
+pub const DRIVER_LINES_PER_SEC: u32 = 20;
+
+/// Most driver text lines written per minute, per driver process.
+pub const DRIVER_LINES_PER_MIN: u32 = 200;
+
+/// One line of driver text (`lvl=info comp=driver`): `ev` is `driver.stderr`
+/// or `driver.log`. The driver's words go only in `drv_text`.
+pub fn driver_text(who: &ProcId<'_>, ev: &str, text: &str) -> String {
+    who.fields()
+        .text("drv_text", text)
+        .line("info", "driver", ev)
+}
+
+/// The line that says `n` driver text lines were not written (`ev=
+/// driver.log.suppressed`).
+pub fn driver_log_suppressed(who: &ProcId<'_>, n: u64) -> String {
+    who.fields()
+        .num("n", n)
+        .line("info", "driver", "driver.log.suppressed")
+}
+
+/// What the limiter says about one driver text line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogVerdict {
+    /// Write it. `reopened` is the number of lines dropped since the last
+    /// one written, when there were any (write the suppressed line first).
+    Allow {
+        /// Lines dropped before the window reopened.
+        reopened: Option<u64>,
+    },
+    /// Over the limit: drop it (it is counted).
+    Drop,
+}
+
+/// At most [`DRIVER_LINES_PER_SEC`] a second and [`DRIVER_LINES_PER_MIN`] a
+/// minute: two fixed windows that start at the first line after the last
+/// one ended. Time is passed in, so tests need no clock.
+#[derive(Debug)]
+pub struct LogLimiter {
+    sec_start: Instant,
+    sec_n: u32,
+    min_start: Instant,
+    min_n: u32,
+    dropped: u64,
+}
+
+impl LogLimiter {
+    /// A limiter whose windows start at `now`.
+    pub fn new(now: Instant) -> Self {
+        Self {
+            sec_start: now,
+            sec_n: 0,
+            min_start: now,
+            min_n: 0,
+            dropped: 0,
+        }
+    }
+
+    /// Judges one line arriving at `now`.
+    pub fn admit(&mut self, now: Instant) -> LogVerdict {
+        if now.saturating_duration_since(self.sec_start) >= Duration::from_secs(1) {
+            self.sec_start = now;
+            self.sec_n = 0;
+        }
+        if now.saturating_duration_since(self.min_start) >= Duration::from_secs(60) {
+            self.min_start = now;
+            self.min_n = 0;
+        }
+        if self.sec_n < DRIVER_LINES_PER_SEC && self.min_n < DRIVER_LINES_PER_MIN {
+            self.sec_n += 1;
+            self.min_n += 1;
+            LogVerdict::Allow {
+                reopened: self.take_dropped(),
+            }
+        } else {
+            self.dropped += 1;
+            LogVerdict::Drop
+        }
+    }
+
+    /// The lines dropped and not yet reported, if any, and forgets them.
+    pub fn take_dropped(&mut self) -> Option<u64> {
+        match std::mem::take(&mut self.dropped) {
+            0 => None,
+            n => Some(n),
+        }
+    }
+}
+
+/// Writes one driver process's stderr lines and `log` frames as `saw1`
+/// lines, rate limited. Shared by the reader and stderr threads.
+#[derive(Debug)]
+pub struct DriverLog {
+    inst: String,
+    drv: String,
+    pid: u32,
+    generation: u64,
+    limiter: Mutex<LogLimiter>,
+}
+
+impl DriverLog {
+    /// For the process `pid` of generation `generation`.
+    pub fn new(inst: &str, drv: &str, pid: u32, generation: u64) -> Self {
+        Self {
+            inst: inst.to_owned(),
+            drv: drv.to_owned(),
+            pid,
+            generation,
+            limiter: Mutex::new(LogLimiter::new(Instant::now())),
+        }
+    }
+
+    fn who(&self) -> ProcId<'_> {
+        ProcId {
+            inst: &self.inst,
+            drv: &self.drv,
+            pid: self.pid,
+            generation: self.generation,
+        }
+    }
+
+    /// The lines to write for one driver text line at `now`: the suppressed
+    /// line (when a window has just reopened after drops), then the text.
+    /// A dropped line is counted in `stats` and gives no lines.
+    pub fn lines(&self, ev: &str, text: &str, now: Instant, stats: &Stats) -> Vec<String> {
+        let verdict = self
+            .limiter
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .admit(now);
+        match verdict {
+            LogVerdict::Drop => {
+                Stats::bump(&stats.log_lines_dropped);
+                Vec::new()
+            }
+            LogVerdict::Allow { reopened } => {
+                let mut out = Vec::with_capacity(2);
+                if let Some(n) = reopened {
+                    out.push(driver_log_suppressed(&self.who(), n));
+                }
+                out.push(driver_text(&self.who(), ev, text));
+                out
+            }
+        }
+    }
+
+    /// Writes one driver text line (`driver.stderr` or `driver.log`).
+    pub fn write(&self, ev: &str, text: &str, stats: &Stats) {
+        for line in self.lines(ev, text, Instant::now(), stats) {
+            emit(&line);
+        }
+    }
+
+    /// The process is done writing: the suppressed line for any drops not
+    /// yet reported.
+    pub fn finish_line(&self) -> Option<String> {
+        let n = self
+            .limiter
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take_dropped()?;
+        Some(driver_log_suppressed(&self.who(), n))
+    }
+
+    /// Writes [`DriverLog::finish_line`].
+    pub fn finish(&self) {
+        if let Some(line) = self.finish_line() {
+            emit(&line);
+        }
+    }
+}
+
 /// What the instrument tells the driver and the host when it is withheld:
 /// the fixed text, with the last refusal's reason after it, bounded.
 pub fn withheld_text(last_reason: Option<&str>) -> String {
@@ -423,5 +600,100 @@ mod tests {
         let long = withheld_text(Some(&"z".repeat(400)));
         assert!(long.len() < 160, "{}", long.len());
         assert!(withheld_text(Some("a\nb")).contains("(last: a?b)"));
+    }
+
+    #[test]
+    fn a_stderr_line_with_control_and_non_ascii_text_is_one_clean_line() {
+        let line = driver_text(
+            &who(),
+            "driver.stderr",
+            "boom\x1b[31m caf\u{e9}\r\nsaw1 lvl=error x=y",
+        );
+        assert!(!line.contains(['\n', '\r', '\x1b']), "{line:?}");
+        assert!(line.is_ascii(), "{line:?}");
+        assert_eq!(
+            line,
+            "saw1 lvl=info comp=driver ev=driver.stderr inst=brain0 drv=brain pid=4242 gen=3 \
+             drv_text=\"boom?[31m caf???saw1 lvl=error x=y\""
+        );
+        let long = driver_text(&who(), "driver.log", &"q".repeat(1000));
+        assert!(long.ends_with(&format!("drv_text={}", "q".repeat(VALUE_MAX_BYTES))));
+        assert!(long.contains("ev=driver.log "), "{long}");
+    }
+
+    #[test]
+    fn the_limiter_allows_20_a_second_then_drops_and_reports_when_it_reopens() {
+        let t0 = Instant::now();
+        let mut l = LogLimiter::new(t0);
+        for _ in 0..DRIVER_LINES_PER_SEC {
+            assert_eq!(l.admit(t0), LogVerdict::Allow { reopened: None });
+        }
+        for _ in 0..5 {
+            assert_eq!(l.admit(t0 + Duration::from_millis(900)), LogVerdict::Drop);
+        }
+        assert_eq!(
+            l.admit(t0 + Duration::from_secs(1)),
+            LogVerdict::Allow { reopened: Some(5) }
+        );
+        // Reported once.
+        assert_eq!(
+            l.admit(t0 + Duration::from_secs(1)),
+            LogVerdict::Allow { reopened: None }
+        );
+    }
+
+    #[test]
+    fn the_limiter_allows_200_a_minute_across_seconds() {
+        let t0 = Instant::now();
+        let mut l = LogLimiter::new(t0);
+        let mut allowed = 0u32;
+        // 15 lines a second for 20 seconds: 300 offered, 200 allowed.
+        for s in 0..20u64 {
+            for _ in 0..15 {
+                if matches!(
+                    l.admit(t0 + Duration::from_secs(s)),
+                    LogVerdict::Allow { .. }
+                ) {
+                    allowed += 1;
+                }
+            }
+        }
+        assert_eq!(allowed, DRIVER_LINES_PER_MIN);
+        assert_eq!(l.admit(t0 + Duration::from_secs(30)), LogVerdict::Drop);
+        assert_eq!(
+            l.admit(t0 + Duration::from_secs(60)),
+            LogVerdict::Allow {
+                reopened: Some(101)
+            }
+        );
+    }
+
+    #[test]
+    fn drops_are_counted_and_the_suppressed_line_comes_first_and_at_the_end() {
+        let stats = Stats::default();
+        let log = DriverLog::new("brain0", "brain", 4242, 3);
+        let t0 = Instant::now();
+        let mut written = 0;
+        for _ in 0..25 {
+            written += log.lines("driver.stderr", "x", t0, &stats).len();
+        }
+        assert_eq!(written, 20);
+        assert_eq!(stats.snapshot().log_lines_dropped, 5);
+        let later = log.lines("driver.log", "y", t0 + Duration::from_secs(2), &stats);
+        assert_eq!(later.len(), 2);
+        assert_eq!(
+            later[0],
+            "saw1 lvl=info comp=driver ev=driver.log.suppressed inst=brain0 drv=brain \
+             pid=4242 gen=3 n=5"
+        );
+        assert!(later[1].contains("ev=driver.log "), "{}", later[1]);
+        assert_eq!(log.finish_line(), None);
+        // Drops with no later line are reported at the end.
+        for _ in 0..22 {
+            log.lines("driver.stderr", "z", t0 + Duration::from_secs(5), &stats);
+        }
+        let end = log.finish_line().unwrap_or_default();
+        assert!(end.ends_with("n=2"), "{end}");
+        assert_eq!(log.finish_line(), None);
     }
 }
