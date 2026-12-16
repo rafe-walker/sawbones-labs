@@ -1013,10 +1013,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      # cargo-deny as a prebuilt binary from its GitHub release, not the
+      # Docker action: that one builds an image from Docker Hub on every run,
+      # and Docker Hub's rate limit (429) failed the job on its own (#663).
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo --version
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          command: check
-          arguments: --all-features
+          tool: cargo-deny@0.22.2
+      - name: cargo deny check
+        run: cargo deny --all-features check
 
   mws-standalone:
     name: "mws crates build alone (no S.A.W. dependencies)"
