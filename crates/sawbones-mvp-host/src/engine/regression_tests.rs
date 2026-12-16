@@ -277,8 +277,22 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// Opens the file journal under `dir`. A reopen right after a drop can find
+/// the lock still held for a moment: `flock` belongs to the open file
+/// description, and a child that another test thread is spawning shares it
+/// between its fork and its exec (#665, seen under coverage). So a `Locked`
+/// answer is retried for a short while; any other error fails at once.
 fn open_at(dir: &Path, f: &Arc<Facts>, first_after: u64) -> SawEngine<FileJournal> {
-    let j = FileJournal::open(dir, crate::peer::current_uid()).unwrap();
+    use mws_engine::file_journal::FileJournalError;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let j = loop {
+        match FileJournal::open(dir, crate::peer::current_uid()) {
+            Err(FileJournalError::Locked) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            other => break other.unwrap(),
+        }
+    };
     SawEngine::new(j, f.clone(), first_after).unwrap()
 }
 
