@@ -640,6 +640,8 @@ pub struct Slot {
     caps: Vec<Capability>,
     /// The last time the meter was seen on a current function.
     last_current: Option<UtcNanos>,
+    /// How its polls have gone since the daemon started (bounded).
+    poll_timing: crate::metrics::PollTiming,
 }
 
 /// The capabilities the first-party driver of a configured kind declares in
@@ -724,6 +726,7 @@ impl Slot {
             crash_new: 0,
             detached_at: None,
             caps,
+            poll_timing: crate::metrics::PollTiming::default(),
         }
     }
 
@@ -895,7 +898,14 @@ impl Slot {
                 .last_error
                 .map(|k| (k.name().to_owned(), self.last_error_detail.clone())),
             process: self.driver.as_ref().and_then(Driver::diag),
+            timing: self.poll_timing,
         }
+    }
+
+    /// How this instrument's polls have gone since the daemon started.
+    #[must_use]
+    pub const fn poll_timing(&self) -> &crate::metrics::PollTiming {
+        &self.poll_timing
     }
 
     /// Whether [`Slot::latest_identity`] is an identity the host knows was
@@ -1194,7 +1204,7 @@ fn sanitize_outside(text: &str) -> String {
 /// with a space, `=`, `"` or `\` is double-quoted with `"` and `\`
 /// escaped; each value is made printable ASCII and cut to 160 bytes (see
 /// [`sanitize_outside`]). A field with an empty value is skipped, not quoted.
-fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
+pub(crate) fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
     use std::fmt::Write as _;
     let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
     for (key, value) in fields {
@@ -1491,6 +1501,7 @@ pub struct Host {
     attacher: Option<Box<dyn Attacher>>,
     events: Vec<LifecycleEvent>,
     last_reload: Option<ReloadReport>,
+    metrics: crate::metrics::MetricsSchedule,
 }
 
 impl std::fmt::Debug for Host {
@@ -1601,6 +1612,7 @@ impl Host {
             attacher: None,
             events: Vec::new(),
             last_reload: None,
+            metrics: crate::metrics::MetricsSchedule::new(now),
         }
     }
 
@@ -1852,6 +1864,30 @@ impl Host {
         report
     }
 
+    /// The `ev=metrics` lines that are due now on the host clock: one per
+    /// instrument and one for the daemon, once 60 s after the start and then
+    /// every 10 minutes. Empty when none is due. The daemon writes them to
+    /// stderr.
+    pub fn metrics_lines(&mut self) -> Vec<String> {
+        let now = self.clock.now();
+        if !self.metrics.due(now) {
+            return Vec::new();
+        }
+        let live = self.slots.iter().filter(|s| !s.is_detached());
+        let mut lines: Vec<String> = live
+            .clone()
+            .map(|s| {
+                let stats = s.driver.as_ref().and_then(Driver::diag).map(|d| d.stats);
+                crate::metrics::metrics_line(s.config.id.as_str(), &s.poll_timing, stats.as_ref())
+            })
+            .collect();
+        lines.push(crate::metrics::sawd_line(
+            self.metrics.uptime_s(now),
+            live.count(),
+        ));
+        lines
+    }
+
     /// Makes the reading, checks the limit, hands it on and keeps it.
     fn release(&mut self, i: usize, o: Observation, tier: Trust, report: &mut TickReport) {
         let reading = Reading::from_observation_host_only(o, tier);
@@ -1943,7 +1979,11 @@ impl Host {
         let Some(driver) = slot.driver.as_mut() else {
             return;
         };
+        let poll_start = self.clock.now();
         let polled = driver.instrument().poll();
+        let poll_end = self.clock.now();
+        slot.poll_timing
+            .record_span(poll_start, poll_end, polled.is_err());
         slot.record_call(polled.as_ref().map(|_| ()), now);
         let crashes = match &slot.driver {
             Some(Driver::Facts(f)) => Some(f.driver_crashes()),

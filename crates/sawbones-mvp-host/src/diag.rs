@@ -48,6 +48,8 @@ pub struct InstrumentDiag {
     pub last_error: Option<(String, String)>,
     /// What the driver program says, if it is one with a reader open.
     pub process: Option<DriverDiag>,
+    /// How its polls have gone since the daemon started.
+    pub timing: crate::metrics::PollTiming,
 }
 
 /// Everything `sawd diag` prints.
@@ -168,6 +170,7 @@ fn render_instrument(out: &mut String, i: &InstrumentDiag) {
         }
         None => out.push_str("  last error: none\n"),
     }
+    let _ = writeln!(out, "  {}", crate::metrics::timing_text(&i.timing));
     let Some(p) = &i.process else {
         out.push_str("  driver process: none\n");
         return;
@@ -226,6 +229,7 @@ mod tests {
                 },
                 log: vec!["hello".to_owned()],
             }),
+            timing: crate::metrics::PollTiming::default(),
         }
     }
 
@@ -308,6 +312,26 @@ mod tests {
         assert!(text.contains("  driver: in process\n"));
         assert!(text.contains("  state: withheld (faulted: its reader faulted)\n"));
         assert!(text.contains("  last error: timeout: 250\n"));
+        assert!(text.contains("  driver process: none\n"));
+    }
+
+    #[test]
+    fn an_instrument_shows_its_poll_timing_on_one_line() {
+        let mut i = instrument("m");
+        i.timing.record(250, true);
+        i.timing.record(4, false);
+        let text = render(&diag(vec![i]));
+        assert!(text
+            .contains("  timing: polls=2 errors=1 max_ms=250 <10ms=1 <100ms=0 <1000ms=1 slow=0\n"));
+        assert_eq!(text.matches("timing:").count(), 1);
+    }
+
+    #[test]
+    fn an_instrument_with_no_process_still_shows_its_timing() {
+        let mut i = instrument("m");
+        i.process = None;
+        let text = render(&diag(vec![i]));
+        assert!(text.contains("  timing: polls=0 errors=0 max_ms=0 "));
         assert!(text.contains("  driver process: none\n"));
     }
 

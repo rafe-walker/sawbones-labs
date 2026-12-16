@@ -123,6 +123,7 @@ pub mod jobs;
 pub mod joints;
 pub mod journal;
 pub mod latch;
+pub mod metrics;
 pub mod operator;
 pub mod outbox;
 pub mod peer;
