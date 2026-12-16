@@ -56,7 +56,7 @@ use sawbones_instrument::{
     Tolerance,
 };
 use sawbones_joint::{JointReport, JointThresholds, JointWatch};
-use sawbones_reading::{Ident, Observation, Reading, Trust, UtcNanos};
+use sawbones_reading::{Ident, Observation, Reading, Trust, UtcNanos, WorldText};
 
 use crate::config::{Config, DriverEntry, InstrumentConfig, Kind, PairConfig};
 use crate::energy::{EnergyIntegrator, EnergyTotals, IntegratorError, Sample};
@@ -2409,7 +2409,6 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sawbones_reading::WorldText;
 
     #[test]
     fn regression_666_a_rejected_instrument_error_logs_its_reason() {
