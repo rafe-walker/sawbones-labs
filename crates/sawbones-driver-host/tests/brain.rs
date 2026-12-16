@@ -293,3 +293,37 @@ fn regression_534_a_brain_file_that_links_out_of_the_root_is_refused_and_leaks_n
     assert_eq!(inst.stats().refused_writes, 1);
     drop(dir);
 }
+
+/// #666: on the real board `/proc/device-tree` is an absolute symlink to
+/// `/sys/firmware/devicetree/base`. The `proc` link opens with
+/// `RESOLVE_BENEATH`, so a model read through it left the root and was
+/// refused; three refusals withheld the driver and the daemon killed it. The
+/// model is now read under `sys`, and nothing is refused.
+#[test]
+fn regression_666_board_model_is_read_when_proc_device_tree_links_into_sys() {
+    let (_dir, mut inst) = rig_with(&[], true, |d| {
+        board(d);
+        std::fs::remove_dir_all(d.path().join("proc/device-tree")).unwrap();
+        d.put(
+            "sys",
+            "firmware/devicetree/base/model",
+            "Synthetic Compute Module 4\0",
+        );
+        std::os::unix::fs::symlink(
+            d.path().join("sys/firmware/devicetree/base"),
+            d.path().join("proc/device-tree"),
+        )
+        .unwrap();
+    });
+    let id = inst.identify().unwrap();
+    let model = id.model.expect("the board model is read");
+    assert!(model.fenced().contains("Synthetic Compute Module 4"));
+    // More polls than the three-refusal limit: none may be refused.
+    for _ in 0..4 {
+        let obs = inst.poll().unwrap();
+        assert_eq!(find(&obs, "soc").value.text(), "48.312");
+    }
+    assert_eq!(inst.state(), RemoteState::Serving);
+    assert_eq!(inst.health().state, HealthState::Ok);
+    assert_eq!(inst.stats().refused_writes, 0);
+}

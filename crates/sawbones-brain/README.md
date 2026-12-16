@@ -43,9 +43,9 @@ A poll fails only when the temperature cannot be read. Its one health event is s
 | `/sys/class/rtc/rtc0/name` | RTC | RTC reads as absent |
 | `/sys/bus/usb/devices/*` | USB inventory (not part of a poll) | inventory is `Absent` |
 | `/proc/sys/kernel/osrelease` | kernel release (identity) | identity field `None`, a `Note::Unavailable`, no failure |
-| `/proc/device-tree/model` | board model (identity) | same |
+| `/sys/firmware/devicetree/base/model`, else `/proc/device-tree/model` | board model (identity) | same |
 
-`ProcSubset=pid` in a systemd unit hides the last two. The reader copes (identity `claimed: None`, so a board swap cannot be detected), but the service should be allowed to read them for the identity check to mean anything.
+The board model is read under `/sys` first because `/proc/device-tree` is an absolute symlink into `/sys`, and a driver's `proc` link refuses a path that leaves `/proc` (#666). `ProcSubset=pid` in a systemd unit hides the `/proc` files. The reader copes (identity `claimed: None`, so a board swap cannot be detected), but the service should be allowed to read them for the identity check to mean anything.
 
 ## USB inventory and privacy
 
@@ -59,4 +59,4 @@ Device strings (manufacturer, product, serial number) stay in the typed inventor
 - No `get_throttled` file exists on 6.12 (the crate reads one if it does).
 - The RTC `name` text for the PCF85063.
 - Where `ttyUSBn` and `ttyACMn` sit under `bus/usb/devices` interfaces.
-- `proc/sys/kernel/osrelease` and `proc/device-tree/model` are readable under the installed service unit.
+- `proc/sys/kernel/osrelease` and `sys/firmware/devicetree/base/model` are readable under the installed service unit.

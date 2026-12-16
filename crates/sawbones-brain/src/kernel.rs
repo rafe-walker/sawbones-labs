@@ -86,16 +86,24 @@ pub struct BrainInfo {
     pub kernel_release: Option<WorldText>,
     /// `(major, minor)` parsed from the release, if it parses.
     pub kernel: Option<KernelVersion>,
-    /// `/proc/device-tree/model` (for example a Compute Module 4 model
-    /// string), with the trailing NUL the device tree adds removed.
+    /// The device-tree model (for example a Compute Module 4 model string),
+    /// with the trailing NUL the device tree adds removed. Read from
+    /// `/sys/firmware/devicetree/base/model`, or from
+    /// `/proc/device-tree/model` when that is absent.
     pub board_model: Option<WorldText>,
 }
 
 impl BrainInfo {
-    /// Reads the kernel release and board model under `proc_root`. A missing
-    /// file is `None` plus a [`Note`], not an error; any other failure is `None` and goes
-    /// into `problems`.
-    pub(crate) fn read(proc: &Tree, problems: &mut Vec<Problem>, notes: &mut Vec<Note>) -> Self {
+    /// Reads the kernel release under `proc_root` and the board model under
+    /// `sys_root` (or `proc_root`, see `read_model`). A missing file is
+    /// `None` plus a [`Note`], not an error; any other failure is `None` and
+    /// goes into `problems`.
+    pub(crate) fn read(
+        sys: &Tree,
+        proc: &Tree,
+        problems: &mut Vec<Problem>,
+        notes: &mut Vec<Note>,
+    ) -> Self {
         let mut kernel_release = None;
         let mut kernel = None;
         let kdir = proc.dir("sys/kernel");
@@ -114,8 +122,7 @@ impl BrainInfo {
         }
 
         let mut board_model = None;
-        let ddir = proc.dir("device-tree");
-        match ddir.read_bytes("model") {
+        match read_model(sys, proc) {
             Ok(bytes) => {
                 // Device-tree strings end in a NUL byte; nothing after the
                 // first NUL is part of the model.
@@ -133,6 +140,22 @@ impl BrainInfo {
             kernel,
             board_model,
         }
+    }
+}
+
+/// The device-tree model: `firmware/devicetree/base/model` under `sys`
+/// first, then `device-tree/model` under `proc` only when the first is
+/// absent.
+///
+/// On Raspberry Pi OS `/proc/device-tree` is an absolute symlink to
+/// `/sys/firmware/devicetree/base`. Through a driver's `proc` link the daemon
+/// opens files with `RESOLVE_BENEATH` under `/proc`, so that symlink leaves
+/// the root and the read is refused, and three refusals withhold the driver
+/// (#666). The `sys` path is the same file without the symlink.
+fn read_model(sys: &Tree, proc: &Tree) -> Result<Vec<u8>, InstrumentError> {
+    match sys.dir("firmware/devicetree/base").read_bytes("model") {
+        Err(InstrumentError::Absent(_)) => proc.dir("device-tree").read_bytes("model"),
+        other => other,
     }
 }
 

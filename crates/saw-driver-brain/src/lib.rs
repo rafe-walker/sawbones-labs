@@ -178,6 +178,7 @@ mod tests {
             "class/hwmon/hwmon15/fan1_input",
             "devices/platform/soc/soc:firmware/get_throttled",
             "class/rtc/rtc0/name",
+            "firmware/devicetree/base/model",
             "sys/kernel/osrelease",
             "device-tree/model",
         ] {

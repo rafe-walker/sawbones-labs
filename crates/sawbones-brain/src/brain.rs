@@ -404,7 +404,7 @@ impl BrainHealth {
         let fan = read_fan(sys, &hwmon, problems, &mut samples);
         let throttle = read_throttle(sys, &hwmon, problems, &mut samples);
         let rtc = read_rtc(sys, problems, &mut samples);
-        let info = BrainInfo::read(&self.roots.proc, problems, notes);
+        let info = BrainInfo::read(&self.roots.sys, &self.roots.proc, problems, notes);
 
         Ok((
             BrainSnapshot {
@@ -666,7 +666,7 @@ impl Instrument for BrainHealth {
         }
         let mut problems = Vec::new();
         let mut notes = Vec::new();
-        let info = BrainInfo::read(&self.roots.proc, &mut problems, &mut notes);
+        let info = BrainInfo::read(&self.roots.sys, &self.roots.proc, &mut problems, &mut notes);
         self.problems = problems;
         self.notes = notes;
         self.check_identity(&info)?;
