@@ -26,7 +26,8 @@ use sawbones_driver_protocol::{
 };
 
 use crate::config::{Limits, SpawnSpec};
-use crate::logline::DriverLog;
+use crate::logline::{self, DriverLog, ProcId};
+use crate::remote::emit;
 
 /// Why a call to the driver failed. Every one counts against the
 /// instrument's health and, except a driver-reported error, kills the
@@ -448,6 +449,24 @@ fn stderr_thread<E: Read>(
     log.finish(generation);
 }
 
+/// How a driver process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcExit {
+    /// The exit code, if it exited.
+    pub code: Option<i32>,
+    /// The signal that ended it, if one did.
+    pub signal: Option<i32>,
+}
+
+#[cfg(feature = "direct-spawn")]
+fn proc_exit(status: std::process::ExitStatus) -> ProcExit {
+    use std::os::unix::process::ExitStatusExt;
+    ProcExit {
+        code: status.code(),
+        signal: status.signal(),
+    }
+}
+
 /// The process itself: a child of the daemon (same user: CI and tests), or
 /// one the root spawner started as the driver user.
 enum Handle {
@@ -484,15 +503,22 @@ impl Handle {
         }
     }
 
-    fn kill(&mut self) {
+    /// Kills the process, reaps it, and says how it ended if that is known.
+    fn kill(&mut self) -> Option<ProcExit> {
         match self {
             #[cfg(feature = "direct-spawn")]
             Handle::Direct(c) => {
                 let _ = c.kill();
-                let _ = c.wait();
+                c.wait().ok().map(proc_exit)
             }
             #[cfg(target_os = "linux")]
-            Handle::Spawned(c) => c.kill(),
+            Handle::Spawned(c) => {
+                c.kill();
+                c.exit_info().map(|i| ProcExit {
+                    code: i.code,
+                    signal: i.signal,
+                })
+            }
         }
     }
 
@@ -510,6 +536,9 @@ impl Handle {
     }
 }
 
+/// The most a kill waits for the process's last stderr line.
+const EXIT_LINE_WAIT_MS: u64 = 50;
+
 /// A running driver process.
 pub struct DriverProcess {
     child: Handle,
@@ -519,6 +548,13 @@ pub struct DriverProcess {
     log: Arc<LogRing>,
     log_generation: u64,
     next_id: u64,
+    /// The instrument and driver names, for the log lines.
+    inst: String,
+    drv: String,
+    /// The host asked this process to close, and it answered.
+    closed_by_host: bool,
+    /// The `driver.exit` line has been written.
+    exit_logged: bool,
 }
 
 impl DriverProcess {
@@ -640,6 +676,10 @@ impl DriverProcess {
             log,
             log_generation: generation,
             next_id: 1,
+            inst: inst.to_owned(),
+            drv: name.to_owned(),
+            closed_by_host: false,
+            exit_logged: false,
         })
     }
 
@@ -711,10 +751,40 @@ impl DriverProcess {
         self.child.exited()
     }
 
-    /// Kills the process and reaps it. Idempotent.
+    /// Records that the host asked this process to close and it answered, so
+    /// that its end is logged as a clean close.
+    pub fn note_closed_by_host(&mut self) {
+        self.closed_by_host = true;
+    }
+
+    /// Kills the process and reaps it. Idempotent. The first call writes the
+    /// `driver.exit` line: how it ended, and the last line it wrote to stderr.
     pub fn kill(&mut self) {
         self.to_driver = None;
-        self.child.kill();
+        let exit = self.child.kill();
+        if self.exit_logged {
+            return;
+        }
+        self.exit_logged = true;
+        let last = self.log.last_line_of(
+            self.log_generation,
+            Duration::from_millis(EXIT_LINE_WAIT_MS),
+        );
+        let who = ProcId {
+            inst: &self.inst,
+            drv: &self.drv,
+            pid: self.child.pid(),
+            generation: self.log_generation,
+        };
+        let (code, signal) = exit.map_or((None, None), |e| (e.code, e.signal));
+        let clean = logline::exit_is_clean(self.closed_by_host, code, signal);
+        emit(&logline::driver_exit(
+            &who,
+            code,
+            signal,
+            clean,
+            last.as_deref(),
+        ));
     }
 }
 

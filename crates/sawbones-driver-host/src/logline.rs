@@ -16,6 +16,9 @@ use std::fmt::Write as _;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use sawbones_driver_protocol::ProbeResult;
+use sawbones_instrument::HealthState;
+
 use crate::process::Stats;
 use crate::remote::{bounded, emit};
 
@@ -423,6 +426,187 @@ pub fn withheld_text(last_reason: Option<&str>) -> String {
     }
 }
 
+/// The instrument and driver, and the process when there is one.
+fn ids(inst: &str, drv: &str, proc: Option<(u32, u64)>) -> Fields {
+    let f = Fields::default().text("inst", inst).text("drv", drv);
+    match proc {
+        Some((pid, generation)) => f.num("pid", pid).num("gen", generation),
+        None => f,
+    }
+}
+
+/// The driver process was spawned (`lvl=info ev=driver.start`). `ms` is how
+/// long the spawn took.
+pub fn driver_start(who: &ProcId<'_>, ms: u64) -> String {
+    who.fields()
+        .num("ms", ms)
+        .line("info", "driver-host", "driver.start")
+}
+
+/// The driver answered `hello` as the admitted driver (`ev=driver.hello`).
+/// `version` is the admitted version (it matched), `proto` the protocol major.
+pub fn driver_hello(who: &ProcId<'_>, version: &str, proto: u16, ms: u64) -> String {
+    who.fields()
+        .text("version", version)
+        .num("proto", proto)
+        .num("ms", ms)
+        .line("info", "driver-host", "driver.hello")
+}
+
+/// The driver's manifest matched the admitted one (`ev=driver.describe`).
+pub fn driver_describe(who: &ProcId<'_>, ms: u64) -> String {
+    who.fields()
+        .num("ms", ms)
+        .line("info", "driver-host", "driver.describe")
+}
+
+/// The word for a probe result, as logged.
+pub fn probe_word(result: &ProbeResult) -> &'static str {
+    match result {
+        ProbeResult::Present => "present",
+        ProbeResult::Absent => "absent",
+        ProbeResult::Unsupported => "unsupported",
+    }
+}
+
+/// The probe answered (`ev=driver.probe`): `result` is `present`, `absent` or
+/// `unsupported`; anything but `present` is `lvl=warn` with a `reason`, and
+/// the driver's own words, if it gave any, in `drv_text`.
+pub fn driver_probe(
+    who: &ProcId<'_>,
+    result: &ProbeResult,
+    drv_text: Option<&str>,
+    ms: u64,
+) -> String {
+    let f = who
+        .fields()
+        .text("result", probe_word(result))
+        .num("ms", ms);
+    match result {
+        ProbeResult::Present => f.line("info", "driver-host", "driver.probe"),
+        ProbeResult::Absent => f
+            .text("reason", "the probe found nothing")
+            .opt("drv_text", drv_text)
+            .line("warn", "driver-host", "driver.probe"),
+        ProbeResult::Unsupported => f
+            .text("reason", "the driver does not support this instrument")
+            .opt("drv_text", drv_text)
+            .line("warn", "driver-host", "driver.probe"),
+    }
+}
+
+/// The instrument was opened and is the one asked for (`ev=driver.open`).
+pub fn driver_open(who: &ProcId<'_>, ms: u64) -> String {
+    who.fields()
+        .num("ms", ms)
+        .line("info", "driver-host", "driver.open")
+}
+
+/// The first successful poll after an open (`ev=driver.ready`); `ms` is the
+/// time since the open.
+pub fn driver_ready(who: &ProcId<'_>, ms: u64) -> String {
+    who.fields()
+        .num("ms", ms)
+        .line("info", "driver-host", "driver.ready")
+}
+
+/// The host asked the driver to close (`ev=driver.close`); `ms` is how long
+/// the close took.
+pub fn driver_close(who: &ProcId<'_>, ms: u64) -> String {
+    who.fields()
+        .num("ms", ms)
+        .line("info", "driver-host", "driver.close")
+}
+
+/// Whether a process end was a clean close: the host asked it to close, and
+/// it then exited with code 0 or was ended by the host's own kill (signal 9).
+pub fn exit_is_clean(closed_by_host: bool, code: Option<i32>, signal: Option<i32>) -> bool {
+    closed_by_host && (code == Some(0) || signal == Some(9))
+}
+
+/// The driver process ended (`ev=driver.exit`): its `code` or `signal`, and
+/// the last line it wrote to stderr in `drv_text`. `lvl=warn` unless `clean`
+/// (see [`exit_is_clean`]).
+pub fn driver_exit(
+    who: &ProcId<'_>,
+    code: Option<i32>,
+    signal: Option<i32>,
+    clean: bool,
+    drv_text: Option<&str>,
+) -> String {
+    let mut f = who.fields();
+    if let Some(c) = code {
+        f = f.num("code", c);
+    }
+    if let Some(s) = signal {
+        f = f.num("signal", s);
+    }
+    let reason = if clean {
+        "closed by the host"
+    } else {
+        "not a clean close"
+    };
+    f.text("reason", reason).opt("drv_text", drv_text).line(
+        if clean { "info" } else { "warn" },
+        "driver-host",
+        "driver.exit",
+    )
+}
+
+/// A start-up step failed (`lvl=warn ev=driver.start.failed`). `step` is
+/// `spawn`, `hello`, `describe`, `stage2`, `probe` or `open`; `reason` is the
+/// host's word; the driver's own words, if any, go in `drv_text`.
+pub fn driver_start_failed(
+    inst: &str,
+    drv: &str,
+    proc: Option<(u32, u64)>,
+    step: &str,
+    reason: &str,
+    ms: u64,
+    drv_text: Option<&str>,
+) -> String {
+    ids(inst, drv, proc)
+        .text("step", step)
+        .text("reason", reason)
+        .num("ms", ms)
+        .opt("drv_text", drv_text)
+        .line("warn", "driver-host", "driver.start.failed")
+}
+
+/// The word for a health state, as logged.
+pub fn health_word(state: HealthState) -> &'static str {
+    match state {
+        HealthState::Ok => "ok",
+        HealthState::Degraded => "degraded",
+        HealthState::Faulted => "faulted",
+        HealthState::Absent => "absent",
+    }
+}
+
+/// An instrument's health changed from `from` to `to`
+/// (`ev=instrument.health`). `lvl=warn` when it is now faulted or absent.
+/// `n` is the errors in a row; `state` is the driver's own state word.
+pub fn instrument_health(
+    inst: &str,
+    drv: &str,
+    proc: Option<(u32, u64)>,
+    from: HealthState,
+    to: HealthState,
+    n: u32,
+    state: &str,
+) -> String {
+    let lvl = match to {
+        HealthState::Faulted | HealthState::Absent => "warn",
+        HealthState::Ok | HealthState::Degraded => "info",
+    };
+    ids(inst, drv, proc)
+        .text("from", health_word(from))
+        .text("to", health_word(to))
+        .num("n", n)
+        .text("state", state)
+        .line(lvl, "driver-host", "instrument.health")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,5 +879,162 @@ mod tests {
         let end = log.finish_line().unwrap_or_default();
         assert!(end.ends_with("n=2"), "{end}");
         assert_eq!(log.finish_line(), None);
+    }
+    #[test]
+    fn lifecycle_lines_have_the_fixed_head_and_the_process_fields() {
+        let w = who();
+        let cases = [
+            (driver_start(&w, 12), "driver.start", "ms=12"),
+            (driver_describe(&w, 3), "driver.describe", "ms=3"),
+            (driver_open(&w, 9), "driver.open", "ms=9"),
+            (driver_ready(&w, 40), "driver.ready", "ms=40"),
+            (driver_close(&w, 5), "driver.close", "ms=5"),
+        ];
+        for (line, ev, ms) in cases {
+            assert!(
+                line.starts_with(&format!("saw1 lvl=info comp=driver-host ev={ev} ")),
+                "{line}"
+            );
+            for part in ["inst=brain0", "drv=brain", "pid=4242", "gen=3", ms] {
+                assert!(line.contains(part), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn driver_hello_names_the_version_and_protocol_major() {
+        let line = driver_hello(&who(), "1.2.0", 1, 7);
+        assert!(line.starts_with("saw1 lvl=info comp=driver-host ev=driver.hello "));
+        assert!(line.contains("version=1.2.0 proto=1 ms=7"), "{line}");
+    }
+
+    #[test]
+    fn driver_probe_is_info_when_present_and_warn_with_a_reason_otherwise() {
+        let ok = driver_probe(&who(), &ProbeResult::Present, None, 4);
+        assert!(ok.starts_with("saw1 lvl=info comp=driver-host ev=driver.probe "));
+        assert!(
+            ok.contains("result=present") && !ok.contains("reason="),
+            "{ok}"
+        );
+        let absent = driver_probe(&who(), &ProbeResult::Absent, Some("no device at port"), 4);
+        assert!(absent.starts_with("saw1 lvl=warn "), "{absent}");
+        assert!(absent.contains("result=absent"), "{absent}");
+        assert!(
+            absent.contains("reason=\"the probe found nothing\""),
+            "{absent}"
+        );
+        assert!(
+            absent.contains("drv_text=\"no device at port\""),
+            "{absent}"
+        );
+        let unsupported = driver_probe(&who(), &ProbeResult::Unsupported, None, 4);
+        assert!(unsupported.starts_with("saw1 lvl=warn "), "{unsupported}");
+        assert!(unsupported.contains("result=unsupported"), "{unsupported}");
+        assert!(!unsupported.contains("drv_text="), "{unsupported}");
+    }
+
+    #[test]
+    fn exit_is_clean_only_after_a_host_close_with_code_zero_or_the_host_kill() {
+        assert!(exit_is_clean(true, Some(0), None));
+        assert!(exit_is_clean(true, None, Some(9)));
+        assert!(!exit_is_clean(true, Some(1), None));
+        assert!(!exit_is_clean(true, None, Some(11)));
+        assert!(!exit_is_clean(false, Some(0), None));
+        assert!(!exit_is_clean(false, None, Some(9)));
+    }
+
+    #[test]
+    fn driver_exit_is_warn_with_code_signal_and_the_last_stderr_line_unless_clean() {
+        let bad = driver_exit(
+            &who(),
+            None,
+            Some(11),
+            false,
+            Some("panic: index out of range"),
+        );
+        assert!(
+            bad.starts_with("saw1 lvl=warn comp=driver-host ev=driver.exit "),
+            "{bad}"
+        );
+        assert!(bad.contains("signal=11") && !bad.contains("code="), "{bad}");
+        assert!(
+            bad.contains("drv_text=\"panic: index out of range\""),
+            "{bad}"
+        );
+        let clean = driver_exit(&who(), Some(0), None, true, None);
+        assert!(clean.starts_with("saw1 lvl=info "), "{clean}");
+        assert!(
+            clean.contains("code=0") && !clean.contains("drv_text="),
+            "{clean}"
+        );
+    }
+
+    #[test]
+    fn driver_exit_text_is_bounded_and_made_printable() {
+        let long = format!("{}\u{1b}[31m", "x".repeat(400));
+        let line = driver_exit(&who(), Some(1), None, false, Some(&long));
+        let text = line.split("drv_text=").nth(1).unwrap_or_default();
+        assert!(text.len() <= VALUE_MAX_BYTES + 2, "{}", text.len());
+        assert!(!line.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn driver_start_failed_names_the_step_and_works_without_a_process() {
+        let line = driver_start_failed(
+            "brain0",
+            "brain",
+            Some((4242, 3)),
+            "describe",
+            "the manifest is not the admitted one",
+            8,
+            None,
+        );
+        assert!(
+            line.starts_with("saw1 lvl=warn comp=driver-host ev=driver.start.failed "),
+            "{line}"
+        );
+        for part in ["pid=4242", "gen=3", "step=describe", "ms=8"] {
+            assert!(line.contains(part), "{line}");
+        }
+        let spawn = driver_start_failed("brain0", "brain", None, "spawn", "no launcher", 1, None);
+        assert!(
+            spawn.contains("step=spawn") && !spawn.contains("pid="),
+            "{spawn}"
+        );
+    }
+
+    #[test]
+    fn instrument_health_shows_the_change_and_warns_on_faulted() {
+        let down = instrument_health(
+            "brain0",
+            "brain",
+            Some((4242, 3)),
+            HealthState::Ok,
+            HealthState::Faulted,
+            3,
+            "serving",
+        );
+        assert!(
+            down.starts_with("saw1 lvl=warn comp=driver-host ev=instrument.health "),
+            "{down}"
+        );
+        assert!(
+            down.contains("from=ok to=faulted n=3 state=serving"),
+            "{down}"
+        );
+        let up = instrument_health(
+            "brain0",
+            "brain",
+            None,
+            HealthState::Faulted,
+            HealthState::Ok,
+            0,
+            "serving",
+        );
+        assert!(up.starts_with("saw1 lvl=info "), "{up}");
+        assert!(
+            up.contains("from=faulted to=ok") && !up.contains("pid="),
+            "{up}"
+        );
     }
 }
