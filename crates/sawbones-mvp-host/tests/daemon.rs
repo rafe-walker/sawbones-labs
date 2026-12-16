@@ -3021,3 +3021,39 @@ fn regression_344_an_unloadable_configuration_exits_78_with_its_reason() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("cannot read the configuration file"), "{err}");
 }
+
+#[test]
+fn sawd_diag_dumps_the_running_daemons_state_as_text_and_changes_nothing() {
+    let w = World::new("diag");
+    let me = current_uid();
+    let _d = start(&w, &[("mac-1", me)]);
+    let text = sawbones_mvp_host::daemon::request_diag(&w.state, Duration::from_secs(20))
+        .expect("the daemon answers");
+    assert!(text.starts_with("sawd "), "{text}");
+    for want in ["uptime: ", "config serial: ", "config: ", "instruments: "] {
+        assert!(text.contains(want), "{want} missing from {text}");
+    }
+    assert!(text.contains("\ninstrument "), "{text}");
+    assert!(text.is_ascii(), "{text}");
+    // The request and the report are gone and nothing else was left behind.
+    assert!(!w.state.join("diag.request").exists());
+    assert!(!w.state.join("diag.report").exists());
+    assert!(!w.state.join("diag.report.tmp").exists());
+}
+
+#[test]
+fn sawd_diag_ignores_a_request_file_that_is_not_private_and_removes_it() {
+    let w = World::new("diagbad");
+    let me = current_uid();
+    let _d = start(&w, &[("mac-1", me)]);
+    let request = w.state.join("diag.request");
+    std::fs::write(&request, "abc123\n").unwrap();
+    std::fs::set_permissions(&request, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let began = Instant::now();
+    while request.exists() && began.elapsed() < BOUND {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!request.exists(), "the daemon removes the request");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!w.state.join("diag.report").exists(), "and gives no answer");
+}

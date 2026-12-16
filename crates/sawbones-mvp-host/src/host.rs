@@ -153,6 +153,13 @@ pub trait DriverFacts: Instrument {
         0
     }
 
+    /// What `sawd diag` shows of the driver process: its state, pid,
+    /// counters and stderr lines. Read-only; `None` for a reader that is not a
+    /// driver program.
+    fn driver_diag(&self) -> Option<crate::diag::DriverDiag> {
+        None
+    }
+
     /// What a swap to `to` would ask for beyond the running version (a
     /// "widening": a write list, command list, sysfs list or link set that
     /// grew); empty for a reader that is not a driver program.
@@ -294,6 +301,13 @@ impl Driver {
         }
     }
 
+    fn diag(&self) -> Option<crate::diag::DriverDiag> {
+        match self {
+            Driver::Facts(f) => f.driver_diag(),
+            Driver::Plain(_) => None,
+        }
+    }
+
     fn health(&self) -> Health {
         match self {
             Driver::Plain(i) => i.health(),
@@ -430,6 +444,21 @@ pub enum Withheld {
 }
 
 impl Withheld {
+    /// A closed word for the journal and `sawd diag`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Withheld::OpenFailed => "absent",
+            Withheld::IdentifyFailed => "identify_failed",
+            Withheld::IdentityChanged => "identity_changed",
+            Withheld::Faulted => "faulted",
+            Withheld::LinkLost => "link_lost",
+            Withheld::Silent => "silent",
+            Withheld::Noise => "noise",
+            Withheld::Refused(_) => "refused",
+        }
+    }
+
     /// A host-written sentence for the tools.
     #[must_use]
     pub const fn reason(self) -> &'static str {
@@ -582,6 +611,9 @@ pub struct Slot {
     next_due: UtcNanos,
     health: Health,
     last_error: Option<ErrorKind>,
+    /// The detail of the last error as `sawd diag` shows it (outside text,
+    /// printable ASCII, bounded); empty when there is none.
+    last_error_detail: String,
     /// What of the last error was logged, to keep a changing detail from
     /// flooding the journal.
     error_log: ErrorLog,
@@ -678,6 +710,7 @@ impl Slot {
             carried: HealthCounters::new().health(),
             reopen_streak: 0,
             last_error: None,
+            last_error_detail: String::new(),
             error_log: ErrorLog::default(),
             withheld_since: None,
             opens: 0,
@@ -838,6 +871,31 @@ impl Slot {
     #[must_use]
     pub const fn last_error(&self) -> Option<ErrorKind> {
         self.last_error
+    }
+
+    /// What `sawd diag` shows of this instrument. Read-only; every piece of
+    /// outside text in it is bounded again when it is printed.
+    #[must_use]
+    pub fn diag(&self) -> crate::diag::InstrumentDiag {
+        let state = match self.state {
+            SlotState::Starting => "starting, not identified yet".to_owned(),
+            SlotState::Serving => "open".to_owned(),
+            SlotState::Withheld(w) => format!("withheld ({}: {})", w.word(), w.reason()),
+            SlotState::Detached => "detached".to_owned(),
+        };
+        crate::diag::InstrumentDiag {
+            id: self.config.id.as_str().to_owned(),
+            driver: self
+                .config
+                .driver
+                .as_ref()
+                .map(|d| format!("{} {}", d.name, d.version)),
+            state,
+            last_error: self
+                .last_error
+                .map(|k| (k.name().to_owned(), self.last_error_detail.clone())),
+            process: self.driver.as_ref().and_then(Driver::diag),
+        }
     }
 
     /// Whether [`Slot::latest_identity`] is an identity the host knows was
@@ -1007,6 +1065,7 @@ impl Slot {
             Some(e) => self.note_error(e, now),
             None => {
                 self.last_error = None;
+                self.last_error_detail.clear();
                 self.error_log = ErrorLog::default();
             }
         }
@@ -1016,7 +1075,9 @@ impl Slot {
     /// last such line is a minute old, and remembers it.
     fn note_error(&mut self, e: &InstrumentError, now: UtcNanos) {
         let kind = Some(ErrorKind::of(e));
-        let key = outside_key(&error_detail(e));
+        let detail = error_detail(e);
+        let key = outside_key(&detail);
+        self.last_error_detail = sanitize_outside(&detail);
         let kind_changed = kind != self.last_error;
         if let Some(suppressed) = self.error_log.note(kind_changed, key, now) {
             log_instrument_error(self.config.id.as_str(), e, suppressed);

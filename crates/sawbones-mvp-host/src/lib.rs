@@ -109,6 +109,7 @@ pub mod config;
 pub mod config_sig;
 pub mod daemon;
 pub mod daemon_config;
+pub mod diag;
 pub mod driver_log;
 pub mod energy;
 pub mod engine;

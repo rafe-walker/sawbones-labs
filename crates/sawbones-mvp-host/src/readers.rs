@@ -193,6 +193,10 @@ impl DriverFacts for RemoteInstrument {
         self.stats().crashes
     }
 
+    fn driver_diag(&self) -> Option<crate::diag::DriverDiag> {
+        Some(driver_diag_of(self))
+    }
+
     fn swap_widening(&self, to: &SwapTo) -> Widening {
         widening(&self.driver().manifest, &to.driver.manifest)
     }
@@ -272,6 +276,22 @@ pub(crate) fn driver_run_of(remote: &RemoteInstrument) -> DriverRun {
     }
 }
 
+/// What `sawd diag` shows of a driver program: read-only accessors only.
+pub(crate) fn driver_diag_of(remote: &RemoteInstrument) -> crate::diag::DriverDiag {
+    crate::diag::DriverDiag {
+        run: match remote.state() {
+            RemoteState::Starting => "starting",
+            RemoteState::Serving => "serving",
+            RemoteState::Restarting => "restarting",
+            RemoteState::Withheld(_) => "withheld",
+            RemoteState::Closed => "closed",
+        },
+        pid: remote.pid(),
+        stats: remote.stats(),
+        log: remote.log_lines(),
+    }
+}
+
 /// Why a version swap did not happen, in the host's words.
 pub(crate) fn swap_failure_of(e: SwapError) -> SwapFailure {
     match e {
@@ -327,6 +347,10 @@ impl DriverFacts for NoSettings {
 
     fn driver_crashes(&self) -> u64 {
         self.0.stats().crashes
+    }
+
+    fn driver_diag(&self) -> Option<crate::diag::DriverDiag> {
+        Some(driver_diag_of(&self.0))
     }
 
     fn swap_widening(&self, to: &SwapTo) -> Widening {
