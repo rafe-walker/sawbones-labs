@@ -1838,6 +1838,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sawbones-telemetry"
+version = "0.0.0"
+
+[[package]]
 name = "sawbones-trust-root"
 version = "0.0.0"
 dependencies = [
