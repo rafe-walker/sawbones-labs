@@ -430,19 +430,147 @@ fn reap_in_background(dir: PathBuf, slot: Option<LiveGuard>) {
     drop(reaper);
 }
 
-/// Kills the child, and its cgroup's other processes first, and reaps it.
-fn kill_and_reap(child: &mut std::process::Child, cgroup: Option<&Cgroup>) {
+/// Why the spawner killed a driver: the `reason` of its `driver.exit` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KillWhy {
+    /// The daemon sent a kill.
+    ClientAsked,
+    /// The daemon's connection closed or faulted.
+    ConnectionClosed,
+    /// The start did not complete (cgroup, hand-over of the pipes).
+    StartFailed,
+    /// The process could not be watched (a thread, a clone, a wait).
+    WatchFailed,
+}
+
+impl KillWhy {
+    const fn as_str(self) -> &'static str {
+        match self {
+            KillWhy::ClientAsked => "client_asked_kill",
+            KillWhy::ConnectionClosed => "connection_closed",
+            KillWhy::StartFailed => "start_failed",
+            KillWhy::WatchFailed => "watch_failed",
+        }
+    }
+}
+
+/// The driver a connection is about, for its log lines.
+#[derive(Clone, Copy)]
+struct Who<'a> {
+    /// The driver's name, as the daemon asked for it.
+    drv: &'a str,
+    /// Its process id.
+    pid: u32,
+}
+
+/// Kills the child, and its cgroup's other processes first, reaps it, and
+/// logs how it ended, with the reason it was killed. Returns its status.
+fn kill_and_reap(
+    child: &mut std::process::Child,
+    cgroup: Option<&Cgroup>,
+    who: Who<'_>,
+    why: KillWhy,
+) -> Option<std::process::ExitStatus> {
     if let Some(c) = cgroup {
         c.kill_all();
     }
     let _ = child.kill();
-    let _ = child.wait();
+    let status = child.wait().ok();
+    if let Some(st) = status {
+        eprintln!("{}", exit_line(who, st, Some(why)));
+    }
+    status
 }
 
-fn refuse(stream: &UnixStream, reason: &str) {
+/// One `saw1` log line: `saw1 lvl=.. comp=.. ev=..` then `fields`. A value
+/// with a space, `=`, `"` or `\` (or none) is double-quoted with `"` and `\`
+/// escaped; control characters become `?`; each value is cut to 160 bytes at
+/// a character boundary. A field with an empty value is left out.
+fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
+    use std::fmt::Write as _;
+    let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
+    for (key, value) in fields {
+        if value.is_empty() {
+            continue;
+        }
+        let mut v = String::new();
+        for c in value.chars() {
+            let c = if c.is_control() { '?' } else { c };
+            if v.len() + c.len_utf8() > 160 {
+                break;
+            }
+            v.push(c);
+        }
+        let _ = write!(line, " {key}=");
+        if v.contains([' ', '=', '"', '\\']) {
+            line.push('"');
+            for c in v.chars() {
+                if c == '"' || c == '\\' {
+                    line.push('\\');
+                }
+                line.push(c);
+            }
+            line.push('"');
+        } else {
+            line.push_str(&v);
+        }
+    }
+    line
+}
+
+/// The line for a refusal: `drv` when the request got far enough to name one.
+fn refuse_line(drv: Option<&str>, reason: &str) -> String {
+    saw1_line(
+        "warn",
+        "spawner",
+        "spawn.refused",
+        &[
+            ("drv", drv.unwrap_or("")),
+            ("decision", "refuse"),
+            ("reason", reason),
+        ],
+    )
+}
+
+/// The line for a spawned driver.
+fn spawn_line(who: Who<'_>) -> String {
+    saw1_line(
+        "info",
+        "spawner",
+        "driver.spawn",
+        &[("drv", who.drv), ("pid", &who.pid.to_string())],
+    )
+}
+
+/// The line for a driver's end: `warn` when a signal ended it. When the
+/// spawner killed it, `decision=kill` and the reason say who and why.
+fn exit_line(who: Who<'_>, status: std::process::ExitStatus, killed: Option<KillWhy>) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    let pid = who.pid.to_string();
+    let code = status.code().map(|c| c.to_string()).unwrap_or_default();
+    let signal = status.signal().map(|s| s.to_string()).unwrap_or_default();
+    let mut fields = vec![
+        ("drv", who.drv),
+        ("pid", pid.as_str()),
+        ("code", code.as_str()),
+        ("signal", signal.as_str()),
+    ];
+    if let Some(why) = killed {
+        fields.push(("decision", "kill"));
+        fields.push(("reason", why.as_str()));
+    }
+    let lvl = if status.signal().is_some() {
+        "warn"
+    } else {
+        "info"
+    };
+    saw1_line(lvl, "spawner", "driver.exit", &fields)
+}
+
+fn refuse(stream: &UnixStream, drv: Option<&str>, reason: &str) {
     // The reasons are our own fixed text; the journal is where the operator
     // looks when a driver does not start.
-    eprintln!("saw-driver-spawn: refused: {reason}");
+    eprintln!("{}", refuse_line(drv, reason));
     let _ = send_msg(
         stream,
         &ServerMsg::Refused {
@@ -454,12 +582,6 @@ fn refuse(stream: &UnixStream, reason: &str) {
 
 fn exit_info(status: std::process::ExitStatus) -> ServerMsg {
     use std::os::unix::process::ExitStatusExt;
-    // Numbers only: the operator's journal says how each driver ended.
-    eprintln!(
-        "saw-driver-spawn: a driver ended: code {:?}, signal {:?}",
-        status.code(),
-        status.signal()
-    );
     ServerMsg::Exited {
         code: status.code(),
         signal: status.signal(),
@@ -515,22 +637,26 @@ pub fn serve_connection_within(
     let (msg, mut fds) = match first {
         Ok(Some(x)) => x,
         Ok(None) => return,
-        Err(_) => return refuse(&stream, "the request is not valid"),
+        Err(_) => return refuse(&stream, None, "the request is not valid"),
     };
     let ClientMsg::Spawn { name, args, limits } = msg else {
-        return refuse(&stream, "the first message must be a spawn request");
+        return refuse(&stream, None, "the first message must be a spawn request");
     };
     let Some(sealed) = (fds.len() == 1).then(|| fds.remove(0)) else {
-        return refuse(&stream, "a spawn request carries exactly one descriptor");
+        return refuse(
+            &stream,
+            Some(&name),
+            "a spawn request carries exactly one descriptor",
+        );
     };
     if let Err(why) = validate_request(&name, &args, &limits, &config.ceiling) {
-        return refuse(&stream, why);
+        return refuse(&stream, Some(&name), why);
     }
     if let Err(why) = check_sealed(&sealed) {
-        return refuse(&stream, why);
+        return refuse(&stream, Some(&name), why);
     }
     let Some(slot) = live.try_take(config.max_children) else {
-        return refuse(&stream, "too many drivers are running");
+        return refuse(&stream, Some(&name), "too many drivers are running");
     };
     // The slot stays counted until the cgroup is gone (it moves into the
     // cgroup), or, with no cgroup, until this function returns.
@@ -541,7 +667,7 @@ pub fn serve_connection_within(
                 c.hold(slot);
                 Some(c)
             }
-            Err(why) => return refuse(&stream, &why),
+            Err(why) => return refuse(&stream, Some(&name), &why),
         },
         None => {
             bare_slot = Some(slot);
@@ -551,15 +677,15 @@ pub fn serve_connection_within(
     let _bare_slot = bare_slot;
     let Ok((child_in, daemon_in)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
     else {
-        return refuse(&stream, "pipes could not be made");
+        return refuse(&stream, Some(&name), "pipes could not be made");
     };
     let Ok((daemon_out, child_out)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
     else {
-        return refuse(&stream, "pipes could not be made");
+        return refuse(&stream, Some(&name), "pipes could not be made");
     };
     let Ok((daemon_err, child_err)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
     else {
-        return refuse(&stream, "pipes could not be made");
+        return refuse(&stream, Some(&name), "pipes could not be made");
     };
     let mut cmd = Command::new(&config.launcher);
     cmd.arg("--exec")
@@ -592,15 +718,24 @@ pub fn serve_connection_within(
     // launcher's parent-death signal follows it.
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(_) => return refuse(&stream, "the driver could not be started"),
+        Err(_) => return refuse(&stream, Some(&name), "the driver could not be started"),
     };
     // `cmd` holds the pipe ends the child has; drop it so the daemon sees
     // end-of-file when the child goes.
     drop(cmd);
+    let who = Who {
+        drv: &name,
+        pid: child.id(),
+    };
+    eprintln!("{}", spawn_line(who));
     if let Some(c) = &cgroup {
         if c.add(child.id()).is_err() {
-            kill_and_reap(&mut child, cgroup.as_ref());
-            return refuse(&stream, "the process could not be put in its cgroup");
+            kill_and_reap(&mut child, cgroup.as_ref(), who, KillWhy::StartFailed);
+            return refuse(
+                &stream,
+                Some(&name),
+                "the process could not be put in its cgroup",
+            );
         }
     }
     let handed = [daemon_in, daemon_out, daemon_err];
@@ -611,14 +746,14 @@ pub fn serve_connection_within(
     )
     .is_err()
     {
-        kill_and_reap(&mut child, cgroup.as_ref());
+        kill_and_reap(&mut child, cgroup.as_ref(), who, KillWhy::StartFailed);
         return;
     }
     drop(handed);
     // `sealed` stays open until the child is gone: the launcher opens it
     // through /proc/<spawner>/fd/<n> after it starts, and a close before
     // that would leave it with nothing to run.
-    watch(stream, child, cgroup.as_ref(), baseline);
+    watch(stream, child, cgroup.as_ref(), baseline, who);
     drop(sealed);
     // Kills what is left in the cgroup, removes it, and gives the slot back
     // only once it is gone.
@@ -638,6 +773,7 @@ fn watch(
     mut child: std::process::Child,
     cgroup: Option<&Cgroup>,
     baseline: Option<u32>,
+    who: Who<'_>,
 ) {
     let _ = stream.set_read_timeout(None);
     let (tx, rx) = mpsc::channel();
@@ -665,11 +801,11 @@ fn watch(
                 }
             });
         if spawned.is_err() {
-            kill_and_reap(&mut child, cgroup);
+            kill_and_reap(&mut child, cgroup, who, KillWhy::WatchFailed);
             return;
         }
     } else {
-        kill_and_reap(&mut child, cgroup);
+        kill_and_reap(&mut child, cgroup, who, KillWhy::WatchFailed);
         return;
     }
     loop {
@@ -679,12 +815,13 @@ fn watch(
                 if let Some(c) = cgroup {
                     c.kill_all();
                 }
+                eprintln!("{}", exit_line(who, status, None));
                 let _ = send_msg(&stream, &exit_info(status), &[]);
                 return;
             }
             Ok(None) => {}
             Err(_) => {
-                kill_and_reap(&mut child, cgroup);
+                kill_and_reap(&mut child, cgroup, who, KillWhy::WatchFailed);
                 return;
             }
         }
@@ -693,9 +830,14 @@ fn watch(
                 let stage2 = sandbox::wait_stage2(child.id(), baseline, STAGE2_WAIT);
                 let _ = send_msg(&stream, &ServerMsg::Sandbox { stage2 }, &[]);
             }
-            Ok(FromDaemon::Kill | FromDaemon::Gone) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                kill_and_reap(&mut child, cgroup);
-                if let Ok(status) = child.wait() {
+            ended @ (Ok(FromDaemon::Kill | FromDaemon::Gone)
+            | Err(mpsc::RecvTimeoutError::Disconnected)) => {
+                let why = if matches!(ended, Ok(FromDaemon::Kill)) {
+                    KillWhy::ClientAsked
+                } else {
+                    KillWhy::ConnectionClosed
+                };
+                if let Some(status) = kill_and_reap(&mut child, cgroup, who, why) {
                     let _ = send_msg(&stream, &exit_info(status), &[]);
                 }
                 return;
@@ -822,6 +964,68 @@ mod tests {
             ceiling: Ceiling::default(),
             max_children: 8,
         }
+    }
+
+    fn status_of(raw: i32) -> std::process::ExitStatus {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(raw)
+    }
+
+    #[test]
+    fn a_signalled_exit_after_a_kill_carries_drv_pid_signal_and_reason() {
+        let who = Who {
+            drv: "powerz",
+            pid: 4242,
+        };
+        // A wait status of 9 is "killed by signal 9".
+        let line = exit_line(who, status_of(9), Some(KillWhy::ClientAsked));
+        assert_eq!(
+            line,
+            "saw1 lvl=warn comp=spawner ev=driver.exit drv=powerz pid=4242 signal=9 decision=kill reason=client_asked_kill"
+        );
+    }
+
+    #[test]
+    fn a_clean_exit_is_info_with_its_code_and_no_kill() {
+        let who = Who { drv: "d", pid: 7 };
+        let line = exit_line(who, status_of(3 << 8), None);
+        assert_eq!(
+            line,
+            "saw1 lvl=info comp=spawner ev=driver.exit drv=d pid=7 code=3"
+        );
+    }
+
+    #[test]
+    fn refusal_and_spawn_lines() {
+        assert_eq!(
+            refuse_line(Some("powerz"), "too many drivers are running"),
+            "saw1 lvl=warn comp=spawner ev=spawn.refused drv=powerz decision=refuse reason=\"too many drivers are running\""
+        );
+        assert_eq!(
+            refuse_line(None, "the request is not valid"),
+            "saw1 lvl=warn comp=spawner ev=spawn.refused decision=refuse reason=\"the request is not valid\""
+        );
+        assert_eq!(
+            spawn_line(Who { drv: "d", pid: 9 }),
+            "saw1 lvl=info comp=spawner ev=driver.spawn drv=d pid=9"
+        );
+    }
+
+    #[test]
+    fn saw1_line_quotes_escapes_and_bounds() {
+        let l = saw1_line(
+            "info",
+            "spawner",
+            "x.y",
+            &[("a", "p q"), ("b", "x\"y\\z"), ("c", "t\nu")],
+        );
+        assert_eq!(
+            l,
+            "saw1 lvl=info comp=spawner ev=x.y a=\"p q\" b=\"x\\\"y\\\\z\" c=t?u"
+        );
+        let long = "\u{e9}".repeat(200);
+        let l = saw1_line("info", "spawner", "x.y", &[("v", &long)]);
+        assert_eq!(l.rsplit("v=").next().unwrap_or("").len(), 160);
     }
 
     #[test]

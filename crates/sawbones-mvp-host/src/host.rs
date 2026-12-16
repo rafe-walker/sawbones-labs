@@ -501,6 +501,19 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    /// The kind's name in the journal.
+    const fn name(self) -> &'static str {
+        match self {
+            ErrorKind::Absent => "absent",
+            ErrorKind::Timeout => "timeout",
+            ErrorKind::Rejected => "rejected",
+            ErrorKind::Malformed => "malformed",
+            ErrorKind::IdentityChanged => "identity_changed",
+            ErrorKind::Io => "io",
+            ErrorKind::Unsupported => "unsupported",
+        }
+    }
+
     fn of(e: &InstrumentError) -> Self {
         match e {
             InstrumentError::Absent(_) => ErrorKind::Absent,
@@ -569,6 +582,9 @@ pub struct Slot {
     next_due: UtcNanos,
     health: Health,
     last_error: Option<ErrorKind>,
+    /// A bounded copy of the detail of the last logged error, so a change of
+    /// detail within one kind is logged too.
+    last_error_detail: Option<String>,
     withheld_since: Option<UtcNanos>,
     opens: u64,
     reidentified: u64,
@@ -662,6 +678,7 @@ impl Slot {
             carried: HealthCounters::new().health(),
             reopen_streak: 0,
             last_error: None,
+            last_error_detail: None,
             withheld_since: None,
             opens: 0,
             reidentified: 0,
@@ -986,25 +1003,103 @@ impl Slot {
         if let Some(d) = &self.driver {
             self.health = merged_health(&self.carried, d.health());
         }
-        let kind = outcome.err().map(ErrorKind::of);
-        if let Some(e) = outcome.err() {
-            if kind != self.last_error {
-                log_instrument_error(self.config.id.as_str(), e);
+        match outcome.err() {
+            Some(e) => self.note_error(e),
+            None => {
+                self.last_error = None;
+                self.last_error_detail = None;
             }
         }
+    }
+
+    /// Logs `e` when its kind or its detail differs from the last one
+    /// logged, and remembers it.
+    fn note_error(&mut self, e: &InstrumentError) {
+        let kind = Some(ErrorKind::of(e));
+        let detail = bounded_line(&error_detail(e));
+        if kind != self.last_error || self.last_error_detail.as_deref() != Some(detail.as_str()) {
+            log_instrument_error(self.config.id.as_str(), e);
+        }
         self.last_error = kind;
+        self.last_error_detail = Some(detail);
     }
 }
 
-/// Puts an instrument's error, once per change of kind, in the daemon's own
-/// log (the journal), for the operator: the agent sees only the kind. Driver
-/// text in it is outside text, so it is bounded and made printable.
+/// Puts an instrument's error, once per change of kind or detail, in the
+/// daemon's own log (the journal), for the operator: the agent sees only the
+/// kind. Driver text in it is outside text, so it is bounded and made
+/// printable, and goes only in `drv_text`.
 fn log_instrument_error(id: &str, e: &InstrumentError) {
-    eprintln!(
-        "sawd: instrument {}: {}",
-        bounded_line(id),
-        bounded_line(&e.to_string())
-    );
+    eprintln!("{}", instrument_error_line(id, e));
+}
+
+/// The `saw1` line for an instrument error.
+fn instrument_error_line(id: &str, e: &InstrumentError) -> String {
+    let kind = ErrorKind::of(e).name();
+    let reason = e.to_string();
+    let detail = error_detail(e);
+    saw1_line(
+        "warn",
+        "sawd",
+        "instrument.error",
+        &[
+            ("inst", id),
+            ("kind", kind),
+            ("reason", &reason),
+            ("drv_text", &detail),
+        ],
+    )
+}
+
+/// The detail a variant carries and its `Display` leaves out: the world's
+/// text for a refusal or a malformed reply, the link's text, the reason an
+/// instrument is absent, the wait for a timeout. Empty when there is none.
+fn error_detail(e: &InstrumentError) -> String {
+    match e {
+        InstrumentError::Absent(why) | InstrumentError::Io(why) => why.clone(),
+        InstrumentError::Timeout { waited_ms } => waited_ms.to_string(),
+        InstrumentError::Rejected(t) | InstrumentError::Malformed(t) => {
+            t.as_untrusted_str().to_owned()
+        }
+        InstrumentError::Unsupported(why) => (*why).to_owned(),
+        InstrumentError::IdentityChanged | InstrumentError::InvalidId => String::new(),
+    }
+}
+
+/// One `saw1` log line: `saw1 lvl=.. comp=.. ev=..` then `fields`. A value
+/// with a space, `=`, `"` or `\` (or none) is double-quoted with `"` and `\`
+/// escaped; control characters become `?`; each value is cut to 160 bytes at
+/// a character boundary. A field with an empty value is left out.
+fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
+    use std::fmt::Write as _;
+    let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
+    for (key, value) in fields {
+        if value.is_empty() {
+            continue;
+        }
+        let mut v = String::new();
+        for c in value.chars() {
+            let c = if c.is_control() { '?' } else { c };
+            if v.len() + c.len_utf8() > 160 {
+                break;
+            }
+            v.push(c);
+        }
+        let _ = write!(line, " {key}=");
+        if v.contains([' ', '=', '"', '\\']) {
+            line.push('"');
+            for c in v.chars() {
+                if c == '"' || c == '\\' {
+                    line.push('\\');
+                }
+                line.push(c);
+            }
+            line.push('"');
+        } else {
+            line.push_str(&v);
+        }
+    }
+    line
 }
 
 /// Which side of a pair.
@@ -1694,10 +1789,7 @@ impl Host {
                     slot.opens = slot.opens.saturating_add(1);
                 }
                 Err(e) => {
-                    if slot.last_error != Some(ErrorKind::of(&e)) {
-                        log_instrument_error(slot.config.id.as_str(), &e);
-                    }
-                    slot.last_error = Some(ErrorKind::of(&e));
+                    slot.note_error(&e);
                     // A tap that a check refused is not retried: the check
                     // would refuse again, and every try is one more look at
                     // a line the bench does not own.
@@ -2261,6 +2353,63 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sawbones_reading::WorldText;
+
+    #[test]
+    fn regression_666_a_rejected_instrument_error_logs_its_reason() {
+        let e = InstrumentError::Rejected(WorldText::new(
+            "attribute resolves outside the directory",
+            200,
+        ));
+        let line = instrument_error_line("psu1", &e);
+        assert!(line
+            .starts_with("saw1 lvl=warn comp=sawd ev=instrument.error inst=psu1 kind=rejected "));
+        assert!(line.contains("reason=\"instrument refused the request\""));
+        assert!(line.contains("drv_text=\"attribute resolves outside the directory\""));
+        // The Display the agents see is unchanged.
+        assert_eq!(e.to_string(), "instrument refused the request");
+    }
+
+    #[test]
+    fn instrument_error_details_by_kind() {
+        let t = instrument_error_line("a", &InstrumentError::Timeout { waited_ms: 250 });
+        assert!(t.contains("kind=timeout") && t.contains("drv_text=250"));
+        let i = instrument_error_line("a", &InstrumentError::Io("EIO".into()));
+        assert!(i.contains("kind=io") && i.contains("drv_text=EIO"));
+        let n = instrument_error_line("a", &InstrumentError::Absent("no node".into()));
+        assert!(n.contains("kind=absent") && n.contains("drv_text=\"no node\""));
+        let c = instrument_error_line("a", &InstrumentError::IdentityChanged);
+        assert!(c.contains("kind=identity_changed") && !c.contains("drv_text"));
+    }
+
+    #[test]
+    fn saw1_line_quotes_escapes_and_bounds() {
+        let l = saw1_line(
+            "info",
+            "sawd",
+            "x.y",
+            &[("a", "p q"), ("b", "x\"y\\z"), ("c", "t\nu")],
+        );
+        assert_eq!(
+            l,
+            "saw1 lvl=info comp=sawd ev=x.y a=\"p q\" b=\"x\\\"y\\\\z\" c=t?u"
+        );
+        let long = "é".repeat(200);
+        let l = saw1_line("info", "sawd", "x.y", &[("v", &long)]);
+        let v = l.rsplit("v=").next().unwrap_or("");
+        assert_eq!(v.len(), 160);
+    }
+
+    #[test]
+    fn a_changed_detail_in_one_kind_is_logged_again() {
+        let a = InstrumentError::Rejected(WorldText::new("one", 20));
+        let b = InstrumentError::Rejected(WorldText::new("two", 20));
+        assert_ne!(
+            bounded_line(&error_detail(&a)),
+            bounded_line(&error_detail(&b))
+        );
+        assert_eq!(ErrorKind::of(&a), ErrorKind::of(&b));
+    }
 
     #[test]
     fn parse_milli_takes_exact_decimals_only() {
