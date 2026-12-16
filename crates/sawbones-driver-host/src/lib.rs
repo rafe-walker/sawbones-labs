@@ -38,6 +38,7 @@ pub mod config;
 pub mod conformance;
 pub mod dial;
 pub mod launch;
+pub mod logline;
 pub mod process;
 pub mod remote;
 pub mod safety;
@@ -68,7 +69,7 @@ pub use process::{CallError, Stats, StatsSnapshot};
 pub use remote::{RemoteConfig, RemoteInstrument, RemoteState, SubscribeSpec, SwapError, SwapTo};
 pub use scpi::ScpiMeterTable;
 pub use static_exe::{check_static_executable, StaticExeError};
-pub use sysfs::{SysfsLink, SysfsRead};
+pub use sysfs::{SysfsLink, SysfsRead, SysfsRefusal};
 pub use widen::{widening, Widening};
 
 /// Lowercase hexadecimal SHA-256 of `bytes`.

@@ -1,0 +1,375 @@
+//! The host's own log lines, in the `saw1` format (#666).
+//!
+//! One line on stderr, logfmt: the first token is `saw1`, then
+//! `lvl=<error|warn|info|debug> comp=<component> ev=<dotted.event>`, then the
+//! context fields that are known (`inst`, `drv`, `pid`, `gen`, `req`, `verb`,
+//! `link`, `path`, `errno`, `decision`, `reason`, `ms`, `n`).
+//!
+//! Every function here is pure and returns the line; the caller prints it.
+//! Values that contain a space, `=` or `"` are double-quoted with `"` and `\`
+//! escaped with a backslash; anything that is not printable ASCII becomes
+//! `?`; each value is cut to [`VALUE_MAX_BYTES`] at a character boundary.
+//! Text that a driver or a device supplied goes only in a field named
+//! `drv_text`, bounded the same way.
+
+use std::fmt::Write as _;
+
+/// The most bytes of one value in a line.
+pub const VALUE_MAX_BYTES: usize = 160;
+
+/// One value, cut, made printable and quoted if it needs it.
+fn value(raw: &str) -> String {
+    let mut end = raw.len().min(VALUE_MAX_BYTES);
+    while !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    let clean: String = raw[..end]
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    if clean.is_empty() || clean.contains([' ', '=', '"']) {
+        let mut out = String::with_capacity(clean.len() + 2);
+        out.push('"');
+        for c in clean.chars() {
+            if c == '"' || c == '\\' {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push('"');
+        out
+    } else {
+        clean
+    }
+}
+
+/// Builds one `saw1` line. `lvl`, `comp`, `ev` and the field names are fixed
+/// words chosen by the host; only the values are treated as text.
+pub fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
+    let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
+    for (key, raw) in fields {
+        let _ = write!(line, " {key}={}", value(raw));
+    }
+    line
+}
+
+/// The fields of a line, in the order they were added, with the optional and
+/// numeric ones handled.
+#[derive(Debug, Default)]
+struct Fields(Vec<(&'static str, String)>);
+
+impl Fields {
+    fn text(mut self, key: &'static str, v: &str) -> Self {
+        self.0.push((key, v.to_owned()));
+        self
+    }
+
+    fn opt(self, key: &'static str, v: Option<&str>) -> Self {
+        match v {
+            Some(v) => self.text(key, v),
+            None => self,
+        }
+    }
+
+    fn num(self, key: &'static str, v: impl std::fmt::Display) -> Self {
+        self.text(key, &v.to_string())
+    }
+
+    fn line(&self, lvl: &str, comp: &str, ev: &str) -> String {
+        let refs: Vec<(&str, &str)> = self.0.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        saw1_line(lvl, comp, ev, &refs)
+    }
+}
+
+/// Who a line is about: the instrument and its driver process.
+#[derive(Debug, Clone, Copy)]
+pub struct ProcId<'a> {
+    /// The instrument id.
+    pub inst: &'a str,
+    /// The driver's name, from the admitted manifest.
+    pub drv: &'a str,
+    /// The process id.
+    pub pid: u32,
+    /// The generation of the process (one per start).
+    pub generation: u64,
+}
+
+impl ProcId<'_> {
+    fn fields(&self) -> Fields {
+        Fields::default()
+            .text("inst", self.inst)
+            .text("drv", self.drv)
+            .num("pid", self.pid)
+            .num("gen", self.generation)
+    }
+}
+
+/// One link call, as the driver asked for it.
+#[derive(Debug, Clone, Copy)]
+pub struct LinkCall<'a> {
+    /// The link call id.
+    pub req: u64,
+    /// The link's name.
+    pub link: &'a str,
+    /// `write`, `read_sysfs` or `run_command`.
+    pub verb: &'a str,
+    /// The sysfs attribute, the frame name or the command name.
+    pub path: &'a str,
+}
+
+impl LinkCall<'_> {
+    fn fields(&self, who: &ProcId<'_>) -> Fields {
+        who.fields()
+            .num("req", self.req)
+            .text("link", self.link)
+            .text("verb", self.verb)
+            .text("path", self.path)
+    }
+}
+
+/// A link call the broker refused (`lvl=warn ev=link.refused`). `n` is the
+/// refusal count of this instrument, out of the three that withhold it.
+pub fn link_refused(
+    who: &ProcId<'_>,
+    call: &LinkCall<'_>,
+    errno: Option<&str>,
+    reason: &str,
+    n: u32,
+) -> String {
+    call.fields(who)
+        .opt("errno", errno)
+        .text("decision", "refuse")
+        .text("reason", reason)
+        .text("n", &format!("{n}/3"))
+        .line("warn", "broker", "link.refused")
+}
+
+/// A link call that failed without being a refusal (`lvl=info
+/// ev=link.failed`): the host tried and the link said no.
+pub fn link_failed(who: &ProcId<'_>, call: &LinkCall<'_>, reason: &str) -> String {
+    call.fields(who)
+        .text("reason", reason)
+        .line("info", "broker", "link.failed")
+}
+
+/// The instrument is withheld after its third refusal (`lvl=error
+/// ev=instrument.withheld`), with the last refusal's cause in the line.
+pub fn instrument_withheld(
+    who: &ProcId<'_>,
+    call: &LinkCall<'_>,
+    errno: Option<&str>,
+    reason: &str,
+    n: u32,
+) -> String {
+    call.fields(who)
+        .opt("errno", errno)
+        .text("decision", "withhold")
+        .text("reason", reason)
+        .text("n", &format!("{n}/3"))
+        .line("error", "broker", "instrument.withheld")
+}
+
+/// The host killed a driver process (`lvl=warn ev=driver.killed`). `reason`
+/// is the host's word for why; `ms` is the deadline that was missed, if that
+/// was it; `drv_text` is text the driver supplied, if any.
+pub fn driver_killed(
+    who: &ProcId<'_>,
+    reason: &str,
+    ms: Option<u64>,
+    drv_text: Option<&str>,
+) -> String {
+    let mut f = who.fields().text("decision", "kill").text("reason", reason);
+    if let Some(ms) = ms {
+        f = f.num("ms", ms);
+    }
+    f.opt("drv_text", drv_text)
+        .line("warn", "driver-host", "driver.killed")
+}
+
+/// What the instrument tells the driver and the host when it is withheld:
+/// the fixed text, with the last refusal's reason after it, bounded.
+pub fn withheld_text(last_reason: Option<&str>) -> String {
+    match last_reason {
+        Some(r) => {
+            let mut end = r.len().min(80);
+            while !r.is_char_boundary(end) {
+                end -= 1;
+            }
+            let clean: String = r[..end]
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_graphic() || c == ' ' {
+                        c
+                    } else {
+                        '?'
+                    }
+                })
+                .collect();
+            format!("three writes were refused: the instrument is withheld (last: {clean})")
+        }
+        None => "three writes were refused: the instrument is withheld".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn who() -> ProcId<'static> {
+        ProcId {
+            inst: "brain0",
+            drv: "brain",
+            pid: 4242,
+            generation: 3,
+        }
+    }
+
+    #[test]
+    fn regression_666_a_refused_link_read_logs_its_reason_and_errno() {
+        let call = LinkCall {
+            req: 7,
+            link: "proc",
+            verb: "read_sysfs",
+            path: "device-tree/model",
+        };
+        let line = link_refused(
+            &who(),
+            &call,
+            Some("EXDEV"),
+            "attribute resolves outside the directory",
+            1,
+        );
+        assert!(line.starts_with("saw1 lvl=warn comp=broker ev=link.refused "));
+        for part in [
+            "inst=brain0",
+            "drv=brain",
+            "pid=4242",
+            "gen=3",
+            "req=7",
+            "link=proc",
+            "verb=read_sysfs",
+            "path=device-tree/model",
+            "errno=EXDEV",
+            "decision=refuse",
+            "reason=\"attribute resolves outside the directory\"",
+            "n=1/3",
+        ] {
+            assert!(line.contains(part), "{part} missing in {line}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_without_an_errno_has_no_errno_field() {
+        let call = LinkCall {
+            req: 1,
+            link: "port",
+            verb: "write",
+            path: "idn",
+        };
+        let line = link_refused(&who(), &call, None, "frame is not on the list", 2);
+        assert!(!line.contains("errno"), "{line}");
+        assert!(line.contains("n=2/3"), "{line}");
+    }
+
+    #[test]
+    fn the_withhold_line_is_an_error_with_the_last_cause() {
+        let call = LinkCall {
+            req: 9,
+            link: "proc",
+            verb: "read_sysfs",
+            path: "device-tree/model",
+        };
+        let line = instrument_withheld(&who(), &call, Some("EXDEV"), "outside", 3);
+        assert!(line.starts_with("saw1 lvl=error comp=broker ev=instrument.withheld "));
+        for part in [
+            "decision=withhold",
+            "reason=outside",
+            "errno=EXDEV",
+            "link=proc",
+            "path=device-tree/model",
+            "n=3/3",
+        ] {
+            assert!(line.contains(part), "{part} missing in {line}");
+        }
+    }
+
+    #[test]
+    fn a_failed_link_call_is_info_and_not_a_decision() {
+        let call = LinkCall {
+            req: 2,
+            link: "dev",
+            verb: "read_sysfs",
+            path: "temp1_input",
+        };
+        let line = link_failed(&who(), &call, "open: PermissionDenied");
+        assert!(line.starts_with("saw1 lvl=info comp=broker ev=link.failed "));
+        assert!(line.contains("reason=\"open: PermissionDenied\""), "{line}");
+        assert!(!line.contains("decision"), "{line}");
+    }
+
+    #[test]
+    fn a_kill_line_names_the_process_and_why() {
+        let line = driver_killed(&who(), "deadline missed", Some(2000), None);
+        assert_eq!(
+            line,
+            "saw1 lvl=warn comp=driver-host ev=driver.killed inst=brain0 drv=brain pid=4242 \
+             gen=3 decision=kill reason=\"deadline missed\" ms=2000"
+        );
+        let fault = driver_killed(&who(), "protocol fault", None, Some("bad frame"));
+        assert!(fault.ends_with("drv_text=\"bad frame\""), "{fault}");
+        assert!(!fault.contains(" ms="), "{fault}");
+    }
+
+    #[test]
+    fn values_with_space_equals_or_quote_are_quoted_and_escaped() {
+        assert_eq!(value("plain"), "plain");
+        assert_eq!(value("a b"), "\"a b\"");
+        assert_eq!(value("a=b"), "\"a=b\"");
+        assert_eq!(value("say \"hi\""), "\"say \\\"hi\\\"\"");
+        // A backslash alone does not force quotes; inside quotes it is escaped.
+        assert_eq!(value("a\\b"), "a\\b");
+        assert_eq!(value("a\\b c"), "\"a\\\\b c\"");
+        assert_eq!(value(""), "\"\"");
+    }
+
+    #[test]
+    fn control_and_non_ascii_characters_become_question_marks() {
+        assert_eq!(value("a\nb\tc\u{7}"), "a?b?c?");
+        assert_eq!(value("caf\u{e9}\u{2028}x"), "caf??x");
+        // A newline cannot start a second line.
+        let line = saw1_line("warn", "broker", "x", &[("reason", "one\nsaw1 lvl=error")]);
+        assert!(!line.contains('\n'), "{line:?}");
+    }
+
+    #[test]
+    fn a_value_is_cut_at_160_bytes_at_a_character_boundary() {
+        let long = "a".repeat(500);
+        assert_eq!(value(&long).len(), VALUE_MAX_BYTES);
+        // 159 ASCII bytes then a two-byte character straddling the limit.
+        let straddle = format!("{}\u{e9}", "b".repeat(159));
+        assert_eq!(value(&straddle), "b".repeat(159));
+        let spaced = format!("x {}", "c".repeat(300));
+        assert_eq!(value(&spaced).len(), VALUE_MAX_BYTES + 2);
+    }
+
+    #[test]
+    fn the_withheld_text_carries_the_last_reason_bounded() {
+        assert_eq!(
+            withheld_text(None),
+            "three writes were refused: the instrument is withheld"
+        );
+        assert_eq!(
+            withheld_text(Some("outside the directory")),
+            "three writes were refused: the instrument is withheld (last: outside the directory)"
+        );
+        let long = withheld_text(Some(&"z".repeat(400)));
+        assert!(long.len() < 160, "{}", long.len());
+        assert!(withheld_text(Some("a\nb")).contains("(last: a?b)"));
+    }
+}
