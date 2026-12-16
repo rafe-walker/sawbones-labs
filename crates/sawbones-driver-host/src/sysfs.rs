@@ -41,6 +41,27 @@ use std::path::{Path, PathBuf};
 use sawbones_driver_protocol::{valid_sysfs_attribute, valid_sysfs_path};
 use sawbones_instrument::sysfs::read_bounded;
 
+/// Why a sysfs read was refused: the text the driver is told, and, when the
+/// kernel said no, the symbolic errno (`EXDEV`, `ELOOP`) for the host's log
+/// (#666). The errno is never sent to the driver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SysfsRefusal {
+    /// The reason text, as sent to the driver.
+    pub reason: &'static str,
+    /// The symbolic errno behind the refusal, when there is one.
+    pub errno: Option<&'static str>,
+}
+
+impl SysfsRefusal {
+    /// A refusal the host decided itself, with no errno behind it.
+    pub const fn host(reason: &'static str) -> Self {
+        Self {
+            reason,
+            errno: None,
+        }
+    }
+}
+
 /// The outcome of one attribute read.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SysfsRead {
@@ -50,7 +71,7 @@ pub enum SysfsRead {
     Absent,
     /// The name or a link in it would leave the directory, or the name is not
     /// a plain file name. Counts as a refusal.
-    Refused(&'static str),
+    Refused(SysfsRefusal),
     /// The read failed (the device stopped answering, the file is not a
     /// regular file or is longer than the limit).
     Failed(String),
@@ -99,7 +120,9 @@ impl SysfsLink {
             valid_sysfs_attribute(name)
         };
         if !ok {
-            return SysfsRead::Refused("attribute name is not a plain file name");
+            return SysfsRead::Refused(SysfsRefusal::host(
+                "attribute name is not a plain file name",
+            ));
         }
         let real = match fs::canonicalize(&self.dir) {
             Ok(p) => p,
@@ -173,9 +196,10 @@ fn beneath(real: &Path, name: &str) -> Beneath {
         Err(Errno::NOENT) => Beneath::Done(SysfsRead::Absent),
         // RESOLVE_BENEATH: a path, link or `..` that leaves the directory.
         // ELOOP: a magic link, or a loop of links.
-        Err(Errno::XDEV | Errno::LOOP) => Beneath::Done(SysfsRead::Refused(
-            "attribute resolves outside the directory",
-        )),
+        Err(e @ (Errno::XDEV | Errno::LOOP)) => Beneath::Done(SysfsRead::Refused(SysfsRefusal {
+            reason: "attribute resolves outside the directory",
+            errno: Some(if e == Errno::XDEV { "EXDEV" } else { "ELOOP" }),
+        })),
         Err(e) => Beneath::Done(SysfsRead::Failed(format!(
             "open: {}",
             io::Error::from(e).kind()
@@ -192,7 +216,9 @@ fn canonical_fallback(real: &Path, name: &str) -> SysfsRead {
         Err(e) => return SysfsRead::Failed(format!("open: {}", e.kind())),
     };
     if !target.starts_with(real) {
-        return SysfsRead::Refused("attribute resolves outside the directory");
+        return SysfsRead::Refused(SysfsRefusal::host(
+            "attribute resolves outside the directory",
+        ));
     }
     match fs::File::open(&target) {
         Ok(f) => read_regular(f),
@@ -358,6 +384,29 @@ mod tests {
         }
         assert_eq!(link.read("alias"), SysfsRead::Data(b"inside".to_vec()));
         assert_eq!(link.read("dangling"), SysfsRead::Absent);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn regression_666_a_refused_read_names_the_errno_and_a_host_refusal_has_none() {
+        use std::os::unix::fs::symlink;
+        let root = scratch("errno");
+        fs::create_dir_all(root.join("dev")).unwrap();
+        fs::write(root.join("secret"), "outside").unwrap();
+        symlink("../secret", root.join("dev/up")).unwrap();
+        let link = SysfsLink::new(root.join("dev"));
+        match link.read("up") {
+            SysfsRead::Refused(r) => {
+                assert_eq!(r.errno, Some("EXDEV"));
+                assert_eq!(r.reason, "attribute resolves outside the directory");
+            }
+            other => panic!("{other:?}"),
+        }
+        match link.read("../secret") {
+            SysfsRead::Refused(r) => assert_eq!(r.errno, None),
+            other => panic!("{other:?}"),
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

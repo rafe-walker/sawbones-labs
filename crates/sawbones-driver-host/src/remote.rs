@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sawbones_driver_protocol::{
-    LinkSpec, ProbeResult, Reply, Request, Version, WireError, PROTOCOL_MAJOR,
+    LinkRequest, LinkResult, LinkSpec, ProbeResult, Reply, Request, Version, WireError,
+    PROTOCOL_MAJOR, SYSFS_ABSENT,
 };
 use sawbones_instrument::{
     Clock, ConfigChange, ConfigEffect, ConfigOutcome, Configurable, Health, HealthCounters,
@@ -26,6 +27,7 @@ use sawbones_reading::{Ident, Observation, WorldText};
 use crate::admit::AdmittedDriver;
 use crate::broker::{LinkSet, WriteCheck};
 use crate::config::{Limits, SpawnSpec};
+use crate::logline::{self, LinkCall, ProcId};
 use crate::process::{CallError, DriverProcess, Inbound, LogRing, Stats, StatsSnapshot};
 
 /// Everything a [`RemoteInstrument`] needs.
@@ -222,7 +224,7 @@ impl From<CallError> for StartError {
 ///
 /// Control and non-printable characters become `?`, as in the daemon's
 /// `bounded_line` (#634).
-fn bounded(text: &str, max: usize) -> String {
+pub(crate) fn bounded(text: &str, max: usize) -> String {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -257,6 +259,60 @@ fn call_error(e: &CallError) -> InstrumentError {
     }
 }
 
+/// Why a start failed, in the host's own words (never the driver's), for the
+/// log line of the kill that follows.
+fn start_failure(e: &StartError) -> &'static str {
+    match e {
+        StartError::Spawn(_) => "the process could not be spawned",
+        StartError::Call(CallError::Timeout { .. }) => "a start-up call missed its deadline",
+        StartError::Call(CallError::Exited) => "the driver exited during start-up",
+        StartError::Call(CallError::TooManyRefusals) => "three writes were refused",
+        StartError::Call(_) => "a start-up call failed",
+        StartError::WrongDriver => "the driver is not the admitted one",
+        StartError::ManifestDiffers => "the manifest is not the admitted one",
+        StartError::NoStage2 => "no second sandbox",
+        StartError::Probe(..) => "the probe did not say present",
+        StartError::Driver(_) => "the driver answered with an error",
+        StartError::WrongReply => "a reply of the wrong kind",
+        StartError::WrongInstrument => "the driver opened another instrument",
+    }
+}
+
+/// What the log lines of link calls remember between calls.
+#[derive(Debug, Default)]
+struct LinkNotes {
+    /// The reason of the last refused link call, for the withhold text.
+    last_refusal: Option<String>,
+    /// The link failures already logged for this process (capped).
+    failed: logline::FailSeen,
+}
+
+/// Prints one line (the caller built it with [`logline`]).
+///
+/// One write per line, and no panic if stderr is closed.
+fn emit(line: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+}
+
+/// Logs that `proc` is about to be killed, and why.
+fn log_kill(
+    inst: &Ident,
+    drv: &str,
+    proc: &DriverProcess,
+    reason: &str,
+    ms: Option<u64>,
+    drv_text: Option<&str>,
+) {
+    let who = ProcId {
+        inst: inst.as_str(),
+        drv,
+        pid: proc.pid(),
+        generation: proc.log_generation(),
+    };
+    emit(&logline::driver_killed(&who, reason, ms, drv_text));
+}
+
 /// Everything an exchange needs besides the process.
 struct Parts<'a> {
     links: &'a mut LinkSet,
@@ -267,6 +323,7 @@ struct Parts<'a> {
     refusals: &'a mut u32,
     limits: &'a Limits,
     id: &'a Ident,
+    notes: &'a mut LinkNotes,
 }
 
 /// Whether an observation passes the admitted manifest: the channel is
@@ -340,10 +397,68 @@ fn service_one(
                     invoke,
                     &request,
                 );
+                let errno = p.links.take_errno();
+                let (verb, path) = match &request {
+                    LinkRequest::Write { frame, .. } => ("write", frame.as_str()),
+                    LinkRequest::ReadSysfs { attribute } => ("read_sysfs", attribute.as_str()),
+                    LinkRequest::RunCommand { command, .. } => ("run_command", command.as_str()),
+                };
+                let who = ProcId {
+                    inst: p.id.as_str(),
+                    drv: &p.driver.name,
+                    pid: proc.pid(),
+                    generation: proc.log_generation(),
+                };
+                let what = LinkCall {
+                    req: call,
+                    link: &link,
+                    verb,
+                    path,
+                };
                 if refused {
                     Stats::bump(&p.stats.refused_writes);
                     *p.refusals += 1;
                 }
+                match &result {
+                    LinkResult::Refused { reason } => {
+                        emit(&logline::link_refused(
+                            &who,
+                            &what,
+                            errno,
+                            reason,
+                            *p.refusals,
+                        ));
+                        if *p.refusals >= 3 {
+                            emit(&logline::instrument_withheld(
+                                &who,
+                                &what,
+                                errno,
+                                reason,
+                                *p.refusals,
+                            ));
+                        }
+                        p.notes.last_refusal = Some(reason.clone());
+                    }
+                    // A missing attribute is an answer, not a problem.
+                    LinkResult::Failed { reason } if reason != SYSFS_ABSENT => {
+                        // Each distinct failure is logged once per process, up to
+                        // a cap, so a driver polling a failing link cannot
+                        // write a line per poll.
+                        let key = format!("{link}|{verb}|{path}|{reason}");
+                        match p.notes.failed.admit(who.generation, &key) {
+                            logline::FailVerdict::Log => {
+                                emit(&logline::link_failed(&who, &what, reason));
+                            }
+                            logline::FailVerdict::LogCapReached => {
+                                emit(&logline::link_failed(&who, &what, reason));
+                                emit(&logline::link_failed_suppressed(&who));
+                            }
+                            logline::FailVerdict::Quiet => {}
+                        }
+                    }
+                    _ => {}
+                }
+
                 // A full queue means the driver is not reading; it will miss
                 // its own deadline.
                 let _ = proc.send_link_result(call, result);
@@ -406,6 +521,7 @@ fn retire(
     let mut links = LinkSet::new();
     let mut pending = VecDeque::new();
     let mut refusals = 0u32;
+    let mut notes = LinkNotes::default();
     let mut parts = Parts {
         links: &mut links,
         driver,
@@ -415,6 +531,7 @@ fn retire(
         refusals: &mut refusals,
         limits,
         id,
+        notes: &mut notes,
     };
     let _ = exchange(
         &mut proc,
@@ -422,6 +539,14 @@ fn retire(
         Request::Close {},
         limits.close_deadline,
         false,
+    );
+    log_kill(
+        id,
+        &driver.name,
+        &proc,
+        "replaced by a new version",
+        None,
+        None,
     );
     proc.kill();
 }
@@ -449,6 +574,7 @@ pub struct RemoteInstrument {
     /// Whether the dial is on a current function, known only when `dial` is.
     dial_current: Option<bool>,
     refusals: u32,
+    notes: LinkNotes,
     withheld: Option<String>,
     closed: bool,
     backoff: Duration,
@@ -487,6 +613,7 @@ impl RemoteInstrument {
             dial: None,
             dial_current: None,
             refusals: 0,
+            notes: LinkNotes::default(),
             withheld: None,
             closed: false,
             backoff,
@@ -560,6 +687,7 @@ impl RemoteInstrument {
             let _ = self.rpc(Request::Close {}, deadline, false);
         }
         if let Some(mut proc) = self.proc.take() {
+            self.log_kill(&proc, "closed by the host", None, None);
             proc.kill();
         }
         self.closed = true;
@@ -605,6 +733,7 @@ impl RemoteInstrument {
         let old_check = std::mem::replace(&mut self.check, to.write_check);
         let old_pending = std::mem::take(&mut self.pending);
         let old_refusals = std::mem::take(&mut self.refusals);
+        let old_notes = std::mem::take(&mut self.notes);
         let old_withheld = self.withheld.take();
         let old_not_before = self.not_before.take();
         let old_identity = self.identity.take();
@@ -612,6 +741,12 @@ impl RemoteInstrument {
             Ok((proc, identity)) => match &self.pinned {
                 Some(first) if !first.same_instrument(&identity) => {
                     let mut proc = proc;
+                    self.log_kill(
+                        &proc,
+                        "swap: the new version opened as another instrument",
+                        None,
+                        None,
+                    );
                     proc.kill();
                     Err(SwapError::IdentityDiffers)
                 }
@@ -646,6 +781,7 @@ impl RemoteInstrument {
                 self.check = old_check;
                 self.pending = old_pending;
                 self.refusals = old_refusals;
+                self.notes = old_notes;
                 self.withheld = old_withheld;
                 self.not_before = old_not_before;
                 self.identity = old_identity;
@@ -780,6 +916,7 @@ impl RemoteInstrument {
             refusals: &mut self.refusals,
             limits: &self.limits,
             id: &self.id,
+            notes: &mut self.notes,
         };
         exchange(proc, &mut parts, body, deadline, bind_invoke)
     }
@@ -798,6 +935,7 @@ impl RemoteInstrument {
             refusals: &mut self.refusals,
             limits: &self.limits,
             id: &self.id,
+            notes: &mut self.notes,
         };
         for _ in 0..64 {
             let pumped = parts.links.pump();
@@ -820,12 +958,23 @@ impl RemoteInstrument {
         Stats::bump(&self.stats.crashes);
         let generation = self.proc.as_ref().map(DriverProcess::log_generation);
         if let Some(mut proc) = self.proc.take() {
+            let (reason, ms, drv_text) = match &e {
+                CallError::TooManyRefusals => ("withheld after three refusals", None, None),
+                CallError::Timeout { waited_ms } => ("deadline missed", Some(*waited_ms), None),
+                CallError::Exited => ("the driver exited", None, None),
+                CallError::QueueFull => ("the queue to the driver is full", None, None),
+                CallError::Fault(why) => ("protocol fault", None, Some(why.as_str())),
+            };
+            self.log_kill(&proc, reason, ms, drv_text);
             proc.kill();
         }
         self.identity = None;
         self.pending.clear();
         if e == CallError::TooManyRefusals {
-            self.withheld = Some("three writes were refused".into());
+            self.withheld = Some(match self.notes.last_refusal.as_deref() {
+                Some(r) => format!("three writes were refused (last: {})", bounded(r, 80)),
+                None => "three writes were refused".into(),
+            });
         } else {
             self.schedule_restart();
         }
@@ -838,10 +987,25 @@ impl RemoteInstrument {
             CallError::Timeout { .. } if self.subscribe.is_some() => {
                 InstrumentError::Io("the driver did not answer in time".into())
             }
+            CallError::TooManyRefusals => InstrumentError::Rejected(WorldText::new(
+                &logline::withheld_text(self.notes.last_refusal.as_deref()),
+                160,
+            )),
             other => call_error(other),
         };
         self.counters.record_error(&err);
         err
+    }
+
+    /// Logs that `proc` is about to be killed, and why.
+    fn log_kill(
+        &self,
+        proc: &DriverProcess,
+        reason: &str,
+        ms: Option<u64>,
+        drv_text: Option<&str>,
+    ) {
+        log_kill(&self.id, &self.driver.name, proc, reason, ms, drv_text);
     }
 
     /// "the driver exited", with the last line that process wrote to stderr.
@@ -860,6 +1024,7 @@ impl RemoteInstrument {
     /// instrument withheld.
     fn withhold(&mut self, why: String) -> InstrumentError {
         if let Some(mut proc) = self.proc.take() {
+            self.log_kill(&proc, &format!("withheld: {why}"), None, None);
             proc.kill();
         }
         self.identity = None;
@@ -899,6 +1064,12 @@ impl RemoteInstrument {
                         // The restarted driver is another instrument, or the
                         // same one reflashed: withhold, show what it gave.
                         let mut proc = proc;
+                        self.log_kill(
+                            &proc,
+                            "the identity changed since the first open",
+                            None,
+                            None,
+                        );
                         proc.kill();
                         self.refused = Some(identity);
                         self.withheld = Some("the identity changed since the first open".into());
@@ -914,7 +1085,12 @@ impl RemoteInstrument {
                 Ok(())
             }
             Err(e) => {
-                if let Some(why) = e.permanent() {
+                if let Some(mut why) = e.permanent() {
+                    if let (StartError::Call(CallError::TooManyRefusals), Some(r)) =
+                        (&e, self.notes.last_refusal.as_deref())
+                    {
+                        why = format!("{why} (last: {})", bounded(r, 80));
+                    }
                     return Err(self.withhold(why));
                 }
                 self.schedule_restart();
@@ -937,6 +1113,23 @@ impl RemoteInstrument {
             Arc::clone(&self.log),
         )
         .map_err(StartError::Spawn)?;
+        match self.start_up(&mut proc) {
+            Ok(identity) => Ok((proc, identity)),
+            Err(e) => {
+                self.log_kill(
+                    &proc,
+                    &format!("start-up failed: {}", start_failure(&e)),
+                    None,
+                    None,
+                );
+                Err(e)
+            }
+        }
+    }
+
+    /// The start-up sequence on a spawned process; the caller kills the
+    /// process if it fails.
+    fn start_up(&mut self, proc: &mut DriverProcess) -> Result<Identity, StartError> {
         let deadline = self.limits.startup_deadline;
         let mut parts = Parts {
             links: &mut self.links,
@@ -947,10 +1140,11 @@ impl RemoteInstrument {
             refusals: &mut self.refusals,
             limits: &self.limits,
             id: &self.id,
+            notes: &mut self.notes,
         };
         // hello
         match exchange(
-            &mut proc,
+            proc,
             &mut parts,
             Request::Hello {
                 versions: vec![Version::CURRENT],
@@ -978,7 +1172,7 @@ impl RemoteInstrument {
             return Err(StartError::NoStage2);
         }
         // describe: byte for byte the admitted manifest
-        match exchange(&mut proc, &mut parts, Request::Describe {}, deadline, false)? {
+        match exchange(proc, &mut parts, Request::Describe {}, deadline, false)? {
             Reply::Describe { manifest } => {
                 if manifest.as_bytes() != parts.driver.manifest_bytes.as_slice() {
                     return Err(StartError::ManifestDiffers);
@@ -990,7 +1184,7 @@ impl RemoteInstrument {
         let specs: Vec<LinkSpec> = parts.links.specs();
         // probe
         match exchange(
-            &mut proc,
+            proc,
             &mut parts,
             Request::Probe {
                 links: specs.clone(),
@@ -1009,7 +1203,7 @@ impl RemoteInstrument {
         // open
         let instrument_id = parts.id.clone();
         match exchange(
-            &mut proc,
+            proc,
             &mut parts,
             Request::Open {
                 instrument_id,
@@ -1026,7 +1220,7 @@ impl RemoteInstrument {
                 // A streaming driver is asked to stream before it serves.
                 if let Some(sub) = &self.subscribe {
                     match exchange(
-                        &mut proc,
+                        proc,
                         &mut parts,
                         Request::Subscribe {
                             channels: sub.channels.clone(),
@@ -1043,7 +1237,7 @@ impl RemoteInstrument {
                     self.sub_seen = SubSeen::default();
                     self.last_heard = Instant::now();
                 }
-                Ok((proc, identity))
+                Ok(identity)
             }
             Reply::Error { error } => Err(StartError::Driver(error)),
             _ => Err(StartError::WrongReply),
@@ -1087,6 +1281,7 @@ impl RemoteInstrument {
         {
             Stats::bump(&self.stats.crashes);
             if let Some(mut proc) = self.proc.take() {
+                self.log_kill(&proc, "the driver's errors made it faulted", None, None);
                 proc.kill();
             }
             self.identity = None;

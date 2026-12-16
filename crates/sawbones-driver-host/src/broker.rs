@@ -219,6 +219,9 @@ pub struct LinkSet {
     /// A link read failed since it was last taken; true if one said the
     /// device is gone.
     failures: Option<bool>,
+    /// The symbolic errno of the refusal the last `handle_call` made, if the
+    /// kernel was behind it (#666); taken by the caller for its log line.
+    last_errno: Option<&'static str>,
 }
 
 /// Linux `ENODEV`: the device went away.
@@ -446,6 +449,12 @@ impl LinkSet {
         seen
     }
 
+    /// The symbolic errno behind the refusal the last [`Self::handle_call`]
+    /// made, if any (taken: a second call returns `None`).
+    pub(crate) fn take_errno(&mut self) -> Option<&'static str> {
+        self.last_errno.take()
+    }
+
     /// Handles one driver link call. The second value is true if the call
     /// was a refused write (counted by the caller).
     pub(crate) fn handle_call(
@@ -457,6 +466,7 @@ impl LinkSet {
         invoke: Option<u64>,
         request: &LinkRequest,
     ) -> (LinkResult, bool) {
+        self.last_errno = None;
         let refuse = |reason: &str| {
             (
                 LinkResult::Refused {
@@ -482,7 +492,10 @@ impl LinkSet {
                         },
                         false,
                     ),
-                    SysfsRead::Refused(reason) => refuse(reason),
+                    SysfsRead::Refused(r) => {
+                        self.last_errno = r.errno;
+                        refuse(r.reason)
+                    }
                     SysfsRead::Failed(reason) => (LinkResult::Failed { reason }, false),
                 };
             }
