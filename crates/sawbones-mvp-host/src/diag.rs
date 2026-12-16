@@ -336,7 +336,7 @@ mod tests {
         let mut i = instrument("m");
         i.last_error = Some((
             "io".to_owned(),
-            format!("bad\nbyte\u{1b}[31m caf\u{e9} {}", "x".repeat(500)),
+            format!("bad\nbyte\u{1b}[31m dot\u{e9} {}", "x".repeat(500)),
         ));
         if let Some(p) = i.process.as_mut() {
             p.log = vec![format!("evil\r\nsawd 9.9.9\t\u{0}{}", "y".repeat(500))];
@@ -344,7 +344,7 @@ mod tests {
         let text = render(&diag(vec![i]));
         assert!(text.is_ascii());
         assert!(text.chars().all(|c| c == '\n' || (' '..='~').contains(&c)));
-        assert!(text.contains("  last error: io: bad?byte?[31m caf? xxx"));
+        assert!(text.contains("  last error: io: bad?byte?[31m dot? xxx"));
         assert!(text.contains("    | evil??sawd 9.9.9??yyy"));
         for line in text.lines() {
             assert!(line.len() <= MAX_VALUE_BYTES + 40, "{line}");
