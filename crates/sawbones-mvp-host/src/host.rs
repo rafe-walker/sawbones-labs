@@ -2625,10 +2625,7 @@ mod tests {
         assert_eq!(written.len(), 10, "{written:?}");
         assert!(written.iter().all(|&(_, n)| n == 0));
         // The next window's first line carries the 50 left out.
-        assert_eq!(
-            log.note(true, outside_key("k0"), at_ms(60_000)),
-            Some(50)
-        );
+        assert_eq!(log.note(true, outside_key("k0"), at_ms(60_000)), Some(50));
     }
 
     #[test]
