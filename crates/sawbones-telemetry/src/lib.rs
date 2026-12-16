@@ -546,7 +546,7 @@ mod tests {
                 c as u32
             );
         }
-        assert_eq!(format_value("caf\u{e9}"), "caf?");
+        assert_eq!(format_value("dot\u{e9}"), "dot?");
         assert_eq!(format_value("\u{6e29}\u{5ea6}"), "??");
     }
 
