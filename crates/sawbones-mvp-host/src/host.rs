@@ -1062,7 +1062,7 @@ fn error_detail(e: &InstrumentError) -> String {
             t.as_untrusted_str().to_owned()
         }
         InstrumentError::Unsupported(why) => (*why).to_owned(),
-        InstrumentError::IdentityChanged | InstrumentError::InvalidId => String::new(),
+        _ => String::new(),
     }
 }
 
