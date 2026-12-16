@@ -587,9 +587,10 @@ mod tests {
         let v = format_value(&"\\".repeat(300));
         assert_eq!(v.len(), 160);
         // An escape pair is never split.
+        // 157 bytes fit, the quote needs 2 more (159 > 158), so it is dropped.
         let v = format_value(&format!("{}\"", "a".repeat(157)));
-        assert_eq!(v.len(), 160);
-        assert!(!v.ends_with("\\\""));
+        assert_eq!(v.len(), 159);
+        assert!(!v.ends_with("\\\"\""));
     }
 
     #[test]
