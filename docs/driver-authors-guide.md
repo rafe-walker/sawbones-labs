@@ -253,6 +253,12 @@ Version your driver per `[0-9a-z.+-]{1,32}`; any change to the executable change
 | `refused: ...; this needs a restart of sawd` | A reload that changes more than instruments' drivers. |
 | The instrument is withheld | Missed deadlines, malformed frames, an identity that changed after restart, a refused link call (three withhold it), or, for a `listen_quiet` driver, silence or noise from the device. `inventory` gives the reason. |
 
+## Logging and telemetry
+
+What a driver writes to stderr, and the log frames it sends, now reach the system journal, tagged with the instrument and the driver. They are rate-limited, cut to printable ASCII, and each line is at most 160 bytes. The journal is read by operators and kept, so a driver must never print secrets, keys, tokens or raw recordings, not even in an error message. Print what went wrong and where, not what the device or the user said.
+
+`sawd diag` shows the last 20 of these lines for each instrument, along with the daemon's state.
+
 ## 12. Checklist
 
 1. Manifest valid under `Manifest::parse`, with every observation of your sim input accepted by `ChannelDecl::accepts`.

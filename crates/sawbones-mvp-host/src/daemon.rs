@@ -1213,17 +1213,22 @@ fn take_request(state_dir: &Path, name: &str, me: u32) -> Option<Option<String>>
     Some(nonce)
 }
 
-/// Writes a report atomically (a private temporary file, then a rename).
+/// Writes a report atomically (a private temporary file, then a rename). Any
+/// file or link already at the temporary name is removed first, and the file
+/// is made new (`O_EXCL`, `O_NOFOLLOW`, mode 0600), so a planted link is never
+/// followed and nothing is truncated through it.
 fn write_report(state_dir: &Path, report_name: &str, text: &str) {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let tmp = state_dir.join(format!("{report_name}.tmp"));
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    if opts
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc_o_nofollow())
         .open(&tmp)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .is_ok()
-    {
+        .and_then(|mut f| f.write_all(text.as_bytes()));
+    if written.is_ok() {
         let _ = std::fs::rename(&tmp, state_dir.join(report_name));
     } else {
         let _ = std::fs::remove_file(&tmp);

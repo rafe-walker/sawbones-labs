@@ -3057,3 +3057,46 @@ fn sawd_diag_ignores_a_request_file_that_is_not_private_and_removes_it() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(!w.state.join("diag.report").exists(), "and gives no answer");
 }
+
+#[test]
+fn sawd_diag_removes_a_symlink_or_a_fifo_at_the_request_without_answering() {
+    let w = World::new("diaglink");
+    let me = current_uid();
+    let _d = start(&w, &[("mac-1", me)]);
+    let request = w.state.join("diag.request");
+    let target = w.state.join("diag-target");
+    std::fs::write(&target, "abc123\n").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink(&target, &request).unwrap();
+    wait_gone(&request);
+    assert!(target.exists(), "the link's target is not removed");
+    let status = Command::new("mkfifo").arg(&request).status().unwrap();
+    assert!(status.success());
+    wait_gone(&request);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!w.state.join("diag.report").exists(), "and gives no answer");
+}
+
+#[test]
+fn sawd_diag_does_not_follow_a_symlink_at_the_temporary_report() {
+    let w = World::new("diagtmp");
+    let me = current_uid();
+    let _d = start(&w, &[("mac-1", me)]);
+    let target = w.state.join("diag-victim");
+    std::fs::write(&target, "untouched").unwrap();
+    std::os::unix::fs::symlink(&target, w.state.join("diag.report.tmp")).unwrap();
+    let text = sawbones_mvp_host::daemon::request_diag(&w.state, Duration::from_secs(20))
+        .expect("the daemon answers");
+    assert!(text.starts_with("sawd "), "{text}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched");
+    assert!(!w.state.join("diag.report.tmp").exists());
+}
+
+/// Waits until `path` is gone (the daemon took it), up to [`BOUND`].
+fn wait_gone(path: &Path) {
+    let began = Instant::now();
+    while path.symlink_metadata().is_ok() && began.elapsed() < BOUND {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(path.symlink_metadata().is_err(), "the daemon removes it");
+}

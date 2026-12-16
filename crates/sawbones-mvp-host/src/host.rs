@@ -1076,7 +1076,7 @@ impl Slot {
             None => {
                 self.last_error = None;
                 self.last_error_detail.clear();
-                self.error_log = ErrorLog::default();
+                self.error_log.reset_detail();
             }
         }
     }
@@ -1099,20 +1099,39 @@ impl Slot {
 /// The least time between two lines that differ only in their detail.
 const DETAIL_LOG_INTERVAL_NS: i64 = 60_000_000_000;
 
+/// The most `instrument.error` lines one instrument writes in one window,
+/// whatever the reason (a kind that flips every poll, error and ok taking
+/// turns).
+const ERROR_LINES_PER_WINDOW: u32 = 10;
+
+/// How long one window of [`ERROR_LINES_PER_WINDOW`] is, on the host clock.
+const ERROR_WINDOW_NS: i64 = 60_000_000_000;
+
 /// What an instrument's error log remembers: a digest of the last detail
-/// (never the text), when a line was last written, and how many detail-only
-/// changes were left out since.
+/// (never the text), when a line was last written, how many lines were left
+/// out since, and the window the per-minute cap counts in.
 #[derive(Debug, Default)]
 struct ErrorLog {
     key: Option<u64>,
     last_logged: Option<UtcNanos>,
     suppressed: u64,
+    window_start: Option<UtcNanos>,
+    window_lines: u32,
 }
 
 impl ErrorLog {
+    /// Forgets the last detail after a good poll, so the next error is new.
+    /// The cap's window and the count of lines left out are kept: an
+    /// instrument that alternates error and ok is still capped.
+    fn reset_detail(&mut self) {
+        self.key = None;
+        self.last_logged = None;
+    }
+
     /// Whether to write a line for an error now. `Some(n)` says write one,
-    /// with `n` detail changes left out before it. A change of kind is always
-    /// written; a change of detail at most once per minute.
+    /// with `n` lines left out before it. A change of kind is written; a
+    /// change of detail at most once per minute; and never more than
+    /// [`ERROR_LINES_PER_WINDOW`] lines per minute, for any reason.
     fn note(&mut self, kind_changed: bool, key: u64, now: UtcNanos) -> Option<u64> {
         let detail_changed = self.key != Some(key);
         self.key = Some(key);
@@ -1122,12 +1141,24 @@ impl ErrorLog {
         let due = self
             .last_logged
             .is_none_or(|t| now.nanos_since(t) >= DETAIL_LOG_INTERVAL_NS);
-        if kind_changed || due {
-            self.last_logged = Some(now);
-            return Some(std::mem::take(&mut self.suppressed));
+        if !(kind_changed || due) {
+            self.suppressed = self.suppressed.saturating_add(1);
+            return None;
         }
-        self.suppressed = self.suppressed.saturating_add(1);
-        None
+        if self
+            .window_start
+            .is_none_or(|t| now.nanos_since(t) >= ERROR_WINDOW_NS)
+        {
+            self.window_start = Some(now);
+            self.window_lines = 0;
+        }
+        if self.window_lines >= ERROR_LINES_PER_WINDOW {
+            self.suppressed = self.suppressed.saturating_add(1);
+            return None;
+        }
+        self.window_lines += 1;
+        self.last_logged = Some(now);
+        Some(std::mem::take(&mut self.suppressed))
     }
 }
 
@@ -2560,6 +2591,10 @@ mod tests {
         UtcNanos::from_unix_nanos(secs * 1_000_000_000)
     }
 
+    fn at_ms(ms: i64) -> UtcNanos {
+        UtcNanos::from_unix_nanos(ms * 1_000_000)
+    }
+
     #[test]
     fn a_detail_that_changes_every_poll_logs_once_a_minute_and_counts_the_rest() {
         let mut log = ErrorLog::default();
@@ -2575,6 +2610,41 @@ mod tests {
         assert_eq!(log.note(false, outside_key("d60"), at(60)), Some(59));
         // A change of kind is always written.
         assert_eq!(log.note(true, outside_key("x"), at(61)), Some(0));
+    }
+
+    #[test]
+    fn a_kind_that_flips_every_poll_is_capped_per_minute_and_counted() {
+        let mut log = ErrorLog::default();
+        let mut written = Vec::new();
+        // Kinds alternate every poll, twice a second, for 30 s.
+        for i in 0..60 {
+            if let Some(n) = log.note(true, outside_key(&format!("k{}", i % 2)), at_ms(i * 500)) {
+                written.push((i, n));
+            }
+        }
+        assert_eq!(written.len(), 10, "{written:?}");
+        assert!(written.iter().all(|&(_, n)| n == 0));
+        // The next window's first line carries the 50 left out.
+        assert_eq!(
+            log.note(true, outside_key("k0"), at_ms(60_000)),
+            Some(50)
+        );
+    }
+
+    #[test]
+    fn error_and_ok_taking_turns_is_capped_too() {
+        let mut log = ErrorLog::default();
+        let mut written = 0;
+        for i in 0..40 {
+            // An ok poll, then an error, every second.
+            log.reset_detail();
+            if log.note(true, outside_key("same"), at(i)).is_some() {
+                written += 1;
+            }
+        }
+        assert_eq!(written, 10);
+        log.reset_detail();
+        assert_eq!(log.note(true, outside_key("same"), at(60)), Some(30));
     }
 
     #[test]
