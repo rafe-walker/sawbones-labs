@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn control_and_non_ascii_characters_become_question_marks() {
         assert_eq!(value("a\nb\tc\u{7}"), "a?b?c?");
-        assert_eq!(value("caf\u{e9}\u{2028}x"), "caf??x");
+        assert_eq!(value("dot\u{e9}\u{2028}x"), "dot??x");
         // A newline cannot start a second line.
         let line = saw1_line("warn", "broker", "x", &[("reason", "one\nsaw1 lvl=error")]);
         assert!(!line.contains('\n'), "{line:?}");
