@@ -322,6 +322,16 @@ impl LogRing {
     }
 }
 
+/// Tells the [`DriverLog`] that a writer thread ended (on any return); the
+/// last one writes the final suppressed count.
+struct WriterDone(Arc<DriverLog>);
+
+impl Drop for WriterDone {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
+}
+
 fn reader_thread<R: Read>(
     mut out: R,
     inbox: Arc<Inbox>,
@@ -331,6 +341,7 @@ fn reader_thread<R: Read>(
     generation: u64,
     dlog: Arc<DriverLog>,
 ) {
+    let _done = WriterDone(Arc::clone(&dlog));
     let mut bucket = Bucket::new(limits.rate_per_sec, limits.rate_burst);
     let mut link_bucket = Bucket::new(limits.link_calls_per_sec, limits.link_calls_burst);
     loop {
@@ -368,11 +379,18 @@ fn reader_thread<R: Read>(
                     }
                     Ok(frame) => {
                         if bucket.allow() {
-                            if let DriverFrame::Log { text } = &frame {
+                            // The saw1 line is written after the push: a slow
+                            // stderr must not delay delivering the frame.
+                            let text = if let DriverFrame::Log { text } = &frame {
                                 log.push(generation, text, &limits, &stats);
-                                dlog.write("driver.log", text, &stats);
-                            }
+                                Some(text.clone())
+                            } else {
+                                None
+                            };
                             inbox.push_event(frame, &stats);
+                            if let Some(text) = text {
+                                dlog.write("driver.log", &text, &stats);
+                            }
                         } else {
                             Stats::bump(&stats.dropped_rate_limited);
                         }
@@ -421,6 +439,7 @@ fn stderr_thread<E: Read>(
     limits: Limits,
     dlog: Arc<DriverLog>,
 ) {
+    let _done = WriterDone(Arc::clone(&dlog));
     let mut line: Vec<u8> = Vec::new();
     let mut buf = [0u8; 1024];
     loop {
@@ -445,7 +464,6 @@ fn stderr_thread<E: Read>(
         log.push(generation, &text, &limits, &stats);
         dlog.write("driver.stderr", &text, &stats);
     }
-    dlog.finish();
     log.finish(generation);
 }
 
@@ -778,13 +796,10 @@ impl DriverProcess {
         };
         let (code, signal) = exit.map_or((None, None), |e| (e.code, e.signal));
         let clean = logline::exit_is_clean(self.closed_by_host, code, signal);
-        emit(&logline::driver_exit(
-            &who,
-            code,
-            signal,
-            clean,
-            last.as_deref(),
-        ));
+        emit(
+            who.inst,
+            &logline::driver_exit(&who, code, signal, clean, last.as_deref()),
+        );
     }
 }
 
