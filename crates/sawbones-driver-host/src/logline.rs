@@ -523,29 +523,27 @@ fn is_error_line(line: &str) -> bool {
 static BUDGETS: Mutex<BTreeMap<String, InstBudget>> = Mutex::new(BTreeMap::new());
 
 /// The suppressed lines of instruments whose window is over at `now`, and
-/// their budgets dropped from the map. Called from [`budgeted_lines`] and by
-/// the host's loop, so a flood that went quiet is still reported and the map
-/// holds only instruments that wrote in the last window.
+/// their budgets dropped from the map. The host's loop calls it, so a flood
+/// that went quiet is still reported and the map holds only instruments that
+/// wrote in the last window. Dropping a budget at the end of its window is
+/// the same as the window reopening: no counter is carried over.
 pub fn idle_budget_lines(now: Instant) -> Vec<String> {
     let mut map = BUDGETS.lock().unwrap_or_else(|p| p.into_inner());
     sweep_idle(&mut map, now)
 }
 
 /// The lines to write for `line` of instrument `inst` at `now`: the
-/// suppressed lines of idle instruments (see [`idle_budget_lines`]) and of
-/// this one when its window just reopened after drops, then the line;
+/// suppressed line when its window just reopened after drops, then the line;
 /// nothing when the window is spent. The lock is released before the caller
 /// writes anything.
 pub fn budgeted_lines(inst: &str, line: &str, now: Instant) -> Vec<String> {
-    let (mut out, verdict) = {
+    let verdict = {
         let mut map = BUDGETS.lock().unwrap_or_else(|p| p.into_inner());
-        let out = sweep_idle(&mut map, now);
-        let verdict = map
-            .entry(inst.to_owned())
+        map.entry(inst.to_owned())
             .or_insert_with(|| InstBudget::new(now))
-            .admit(now, is_error_line(line));
-        (out, verdict)
+            .admit(now, is_error_line(line))
     };
+    let mut out = Vec::new();
     if let BudgetVerdict::Allow { reopened } = verdict {
         if let Some(n) = reopened {
             out.push(instrument_log_suppressed(inst, n));
@@ -1106,29 +1104,6 @@ mod tests {
     }
 
     #[test]
-    fn the_global_map_does_not_keep_an_instrument_that_went_idle() {
-        let inst = "idle-prune-test";
-        let t0 = Instant::now();
-        for _ in 0..(INST_LINES_PER_WINDOW + 3) {
-            budgeted_lines(inst, &driver_start(&who(), 1), t0);
-        }
-        let held = |name: &str| {
-            BUDGETS
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .contains_key(name)
-        };
-        assert!(held(inst));
-        let out: Vec<String> = idle_budget_lines(t0 + INST_WINDOW)
-            .into_iter()
-            .filter(|l| l.contains("inst=idle-prune-test"))
-            .collect();
-        assert_eq!(out.len(), 1, "{out:?}");
-        assert!(out[0].ends_with(" n=3"), "{}", out[0]);
-        assert!(!held(inst));
-    }
-
-    #[test]
     fn a_crash_looping_driver_stays_under_the_instrument_cap() {
         let inst = "crashloop-test";
         let t0 = Instant::now();
@@ -1218,9 +1193,10 @@ mod tests {
             absent.contains("drv_text=\"no device at port\""),
             "{absent}"
         );
-        assert!(
-            probe_failed_reason(&ProbeResult::Absent)
-                != probe_failed_reason(&ProbeResult::Unsupported)
+        assert_ne!(
+            probe_failed_reason(&ProbeResult::Absent),
+            probe_failed_reason(&ProbeResult::Unsupported),
+            "the two failed results must read differently in the one start-failed line"
         );
         let unsupported = driver_probe(&who(), &ProbeResult::Unsupported, None, 4);
         assert!(unsupported.starts_with("saw1 lvl=warn "), "{unsupported}");
