@@ -808,7 +808,7 @@ mod tests {
         let line = driver_killed(&who(), "deadline missed", Some(2000), None);
         assert_eq!(
             line,
-            "saw1 lvl=warn comp=driver-host ev=driver.killed inst=brain0 drv=brain pid=4242 \
+            "saw1 lvl=warn comp=driver_host ev=driver.killed inst=brain0 drv=brain pid=4242 \
              gen=3 decision=kill reason=\"deadline missed\" ms=2000"
         );
         let fault = driver_killed(&who(), "protocol fault", None, Some("bad frame"));
@@ -1078,7 +1078,7 @@ mod tests {
         ];
         for (line, ev, ms) in cases {
             assert!(
-                line.starts_with(&format!("saw1 lvl=info comp=driver-host ev={ev} ")),
+                line.starts_with(&format!("saw1 lvl=info comp=driver_host ev={ev} ")),
                 "{line}"
             );
             for part in ["inst=brain0", "drv=brain", "pid=4242", "gen=3", ms] {
@@ -1090,14 +1090,14 @@ mod tests {
     #[test]
     fn driver_hello_names_the_version_and_protocol_major() {
         let line = driver_hello(&who(), "1.2.0", 1, 7);
-        assert!(line.starts_with("saw1 lvl=info comp=driver-host ev=driver.hello "));
+        assert!(line.starts_with("saw1 lvl=info comp=driver_host ev=driver.hello "));
         assert!(line.contains("version=1.2.0 proto=1 ms=7"), "{line}");
     }
 
     #[test]
     fn driver_probe_is_info_when_present_and_warn_with_a_reason_otherwise() {
         let ok = driver_probe(&who(), &ProbeResult::Present, None, 4);
-        assert!(ok.starts_with("saw1 lvl=info comp=driver-host ev=driver.probe "));
+        assert!(ok.starts_with("saw1 lvl=info comp=driver_host ev=driver.probe "));
         assert!(
             ok.contains("result=present") && !ok.contains("reason="),
             "{ok}"
@@ -1139,7 +1139,7 @@ mod tests {
             Some("panic: index out of range"),
         );
         assert!(
-            bad.starts_with("saw1 lvl=warn comp=driver-host ev=driver.exit "),
+            bad.starts_with("saw1 lvl=warn comp=driver_host ev=driver.exit "),
             "{bad}"
         );
         assert!(bad.contains("signal=11") && !bad.contains("code="), "{bad}");
@@ -1180,7 +1180,7 @@ mod tests {
             None,
         );
         assert!(
-            line.starts_with("saw1 lvl=warn comp=driver-host ev=driver.start.failed "),
+            line.starts_with("saw1 lvl=warn comp=driver_host ev=driver.start.failed "),
             "{line}"
         );
         for part in ["pid=4242", "gen=3", "step=describe", "ms=8"] {
@@ -1205,7 +1205,7 @@ mod tests {
             "serving",
         );
         assert!(
-            down.starts_with("saw1 lvl=warn comp=driver-host ev=instrument.health "),
+            down.starts_with("saw1 lvl=warn comp=driver_host ev=instrument.health "),
             "{down}"
         );
         assert!(
