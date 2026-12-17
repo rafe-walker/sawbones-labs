@@ -226,6 +226,7 @@
   "class/hwmon/hwmon15/in0_lcrit_alarm",
   "devices/platform/soc/soc:firmware/get_throttled",
   "class/rtc/rtc0/name",
+  "firmware/devicetree/base/model",
   "sys/kernel/osrelease",
   "device-tree/model"
  ],
@@ -248,7 +249,7 @@
   {
    "symptom": "the kernel release or board model is missing",
    "cause": "the proc_root hides the file (ProcSubset=pid in the unit) or is wrong",
-   "check": "read sys/kernel/osrelease and device-tree/model under the proc_root"
+   "check": "read sys/kernel/osrelease under the proc_root and firmware/devicetree/base/model under the sys_root"
   }
  ]
 }

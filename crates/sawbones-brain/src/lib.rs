@@ -90,7 +90,8 @@ pub enum Piece {
     Rtc,
     /// `proc/sys/kernel/osrelease`.
     KernelRelease,
-    /// `proc/device-tree/model`.
+    /// `sys/firmware/devicetree/base/model`, or `proc/device-tree/model`
+    /// when that is absent (#666).
     BoardModel,
 }
 
