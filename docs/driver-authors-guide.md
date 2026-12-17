@@ -259,6 +259,8 @@ What a driver writes to stderr, and the log frames it sends, now reach the syste
 
 `sawd diag` shows the last 20 of these lines, along with the daemon's state.
 
+Every `ev=` event name the tools emit is on a closed list: [`telemetry-events.md`](telemetry-events.md). A CI check keeps the list and the code in step.
+
 ## 12. Checklist
 
 1. Manifest valid under `Manifest::parse`, with every observation of your sim input accepted by `ChannelDecl::accepts`.
