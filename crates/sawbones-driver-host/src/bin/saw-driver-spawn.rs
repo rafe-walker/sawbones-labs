@@ -23,9 +23,18 @@ use std::sync::Arc;
 use sawbones_driver_host::spawner::{
     lookup_user, serve_connection, Ceiling, Live, RunAs, SpawnerConfig,
 };
+use sawbones_telemetry::{Event, Level};
+
+/// Writes one `saw1` line (comp `spawner`) through the telemetry crate.
+fn log(level: Level, ev: &str, reason: &str) {
+    let line = Event::new(level, "spawner", ev)
+        .field("reason", reason)
+        .line();
+    sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), &line);
+}
 
 fn fail(msg: &str) -> ExitCode {
-    eprintln!("saw-driver-spawn: {msg}");
+    log(Level::Error, "start.failed", msg);
     ExitCode::from(2)
 }
 
@@ -120,9 +129,14 @@ fn main() -> ExitCode {
     if let Some(root) = &config.cgroup_root {
         let n = sawbones_driver_host::spawner::clean_stale_groups(root);
         if n > 0 {
-            eprintln!(
-                "saw-driver-spawn: removed {n} stale driver cgroup(s) left by an earlier run"
-            );
+            let line = Event::new(Level::Info, "spawner", "stale.cleaned")
+                .field("n", n)
+                .field(
+                    "reason",
+                    format!("removed {n} stale driver cgroup(s) left by an earlier run"),
+                )
+                .line();
+            sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), &line);
         }
     }
     // Our own supplementary groups go before any thread starts: every
@@ -165,7 +179,7 @@ fn main() -> ExitCode {
         })
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
-    eprintln!("saw-driver-spawn: ready; {}", caps.join("; "));
+    log(Level::Info, "ready", &format!("ready; {}", caps.join("; ")));
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
         let (config, live) = (Arc::clone(&config), Arc::clone(&live));

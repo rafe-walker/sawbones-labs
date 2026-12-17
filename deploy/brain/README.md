@@ -88,10 +88,10 @@ Build both binaries with `cargo build --release --locked -p sawbones-driver-host
 The spawner turns on the `memory`, `pids` and `cpu` controllers in its delegated cgroup (`cgroup.subtree_control`) at start-up and again on every driver start, because systemd can rewrite them after a `daemon-reload` or a unit restart. If a controller has been taken away (or the delegation is gone), that write fails and the spawner **refuses the start and fails closed**: no driver runs without its memory, process and CPU limits. The operator sees this in `journalctl -u saw-driver-spawn`:
 
 ```text
-saw-driver-spawn: refused: the cgroup could not be made (cgroup.subtree_control, os error 13)
+saw1 lvl=warn comp=spawner ev=spawn.refused decision=refuse reason="the cgroup could not be made (cgroup.subtree_control, os error 13)"
 ```
 
-and `sawd` shows the instrument as withheld with the same text. The number is the OS error (13 is a permission error, 16 a busy group, 2 a missing file). Check `Delegate=` in the unit, `cgroup_enable=memory` in `cmdline.txt` and `sudo ./spawner-checks.sh` (`SPAWN_CONTROLLERS`), then `sudo systemctl restart saw-driver-spawn`. The `ready` line the spawner prints at start also lists the `Uid`, `Cap*`, `NoNewPrivs` and `SecBits` fields it runs with, for the same journal.
+and `sawd` shows the instrument as withheld with the same text. The number is the OS error (13 is a permission error, 16 a busy group, 2 a missing file). Check `Delegate=` in the unit, `cgroup_enable=memory` in `cmdline.txt` and `sudo ./spawner-checks.sh` (`SPAWN_CONTROLLERS`), then `sudo systemctl restart saw-driver-spawn`. The `ev=ready` line the spawner writes at start also lists the `Uid`, `Cap*`, `NoNewPrivs` and `SecBits` fields it runs with, for the same journal.
 
 The spawner also checks each caller's user id, accepts only a sealed memory file as the executable, and refuses to start if the driver user is root or the daemon's user. These lines are not part of "Order of use" above. `ci/install_to_working.sh` runs them through `install-drivers.sh` in its MCP-session leg (step 3b), after the README's commands, on a hosted aarch64 runner. **Not yet proved on the real Pi:** the cgroup delegation (`Delegate=`, `DelegateSubgroup=`), the user switch and the capability list; the unit's own header says what CI does and does not prove.
 
@@ -124,7 +124,7 @@ The daemon refuses to start if the socket's directory, the state directory or an
 ## Notes
 
 - If the hub and other USB devices do not appear after first boot, use USB Plan B: put the card back in the Mac and run `prepare-sd.sh --usb-dwc2 ...` (see the runbook). Running it later without `--usb-dwc2` undoes Plan B.
-- If `/etc/sawbones/saw.toml` is missing, unreadable or invalid (a missing `[[principal]]` included), `sawd daemon` exits with status 78 and prints `sawd: cannot read the configuration file: ...` (or the validation message) on stderr; the unit lists 78 in `RestartPreventExitStatus=`, so it stops in `failed` and is not retried (#344). Read the reason with `journalctl -u sawd`, fix the file, then `sudo systemctl reset-failed sawd && sudo systemctl start sawd`. Other start failures (for example a state directory that fails its check) still exit 1 and are retried every five seconds.
+- If `/etc/sawbones/saw.toml` is missing, unreadable or invalid (a missing `[[principal]]` included), `sawd daemon` exits with status 78 and writes `saw1 lvl=error comp=sawd ev=config.invalid reason="cannot read the configuration file: ..."` (or the validation message in `reason`) on stderr; the unit lists 78 in `RestartPreventExitStatus=`, so it stops in `failed` and is not retried (#344). Read the reason with `journalctl -u sawd`, fix the file, then `sudo systemctl reset-failed sawd && sudo systemctl start sawd`. Other start failures (for example a state directory that fails its check) still exit 1 and are retried every five seconds.
 - Nothing in this folder holds a key, a password, a Wi-Fi name or an address. Keep it that way.
 - `prepare-sd.sh` keeps the first original of each file it changes as `<name>.sawbones-orig` on the card. It copies through a temporary file and refuses to run if a backup name is a symbolic link or not a plain file.
 

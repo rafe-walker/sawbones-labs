@@ -122,6 +122,7 @@ use sawbones_mcp::store::Store;
 use sawbones_mcp::{too_long_reply, Backend, Progress, Server, ToolResult};
 
 use sawbones_instrument::{Clock, SystemClock};
+use sawbones_telemetry::Level;
 
 use crate::config::Config;
 use crate::daemon_config::{gid_in_group_file, DaemonConfig, GroupSpec, Principal};
@@ -451,7 +452,11 @@ impl Daemon {
                     unit_thread(make_host, &ctx, &rx, &ready_tx);
                 }));
                 if ran.is_err() {
-                    eprintln!("sawd: the unit thread panicked; the daemon is stopping");
+                    crate::sawdlog::log(
+                        Level::Error,
+                        "unit.panicked",
+                        "the unit thread panicked; the daemon is stopping",
+                    );
                 }
             })
             .map_err(|e| io_err(&e))?;
@@ -594,7 +599,11 @@ pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
     // orient says the outbox is off.
     match OutboxSink::open(state_dir, stated, heartbeat) {
         Ok(sink) => host.set_sink(Box::new(sink)),
-        Err(e) => eprintln!("sawd: {e}; serving without the outbox"),
+        Err(e) => crate::sawdlog::log(
+            Level::Warn,
+            "outbox.unavailable",
+            &format!("{e}; serving without the outbox"),
+        ),
     }
     // The persistent reading store. If it cannot be opened (a state directory
     // that is not private, a full disk), the S.A.W. still serves readings.
@@ -603,11 +612,19 @@ pub fn real_host(config: Config, state_dir: &Path) -> Result<Host, String> {
             // The unit thread must never wait for the disk: syncs are made
             // by a thread of their own.
             if let Err(e) = store.start_background_sync() {
-                eprintln!("sawd: {e}; the reading store syncs on the unit thread");
+                crate::sawdlog::log(
+                    Level::Warn,
+                    "store.sync_local",
+                    &format!("{e}; the reading store syncs on the unit thread"),
+                );
             }
             host.set_recorder(Box::new(StoreRecorder::new(store)));
         }
-        Err(e) => eprintln!("sawd: {e}; serving without the reading store"),
+        Err(e) => crate::sawdlog::log(
+            Level::Warn,
+            "store.unavailable",
+            &format!("{e}; serving without the reading store"),
+        ),
     }
     Ok(host)
 }
@@ -918,8 +935,10 @@ fn unit_thread<F>(
     // `orient` says so.
     let boot = crate::epoch::boot_epoch(state_dir, me);
     if !boot.persisted {
-        eprintln!(
-            "sawd: the boot counter in the state directory cannot be read or written; version tokens use a random epoch"
+        crate::sawdlog::log(
+            Level::Warn,
+            "boot.counter",
+            "the boot counter in the state directory cannot be read or written; version tokens use a random epoch",
         );
     }
     bench.set_version_ledger(Box::new(crate::shape::MemoryLedger::with_epoch(boot.epoch)));
@@ -939,13 +958,15 @@ fn unit_thread<F>(
         crate::engine::first_after(boot.epoch, boot.persisted, crate::epoch::random_u64()),
     );
     if let Some(line) = state.orient_line() {
-        eprintln!("sawd: {line}");
+        crate::sawdlog::log(Level::Info, "engine.journal", &line);
     }
     bench.set_engine_journal(state);
     match crate::driver_log::DriverLog::open(state_dir) {
         Ok(log) => bench.set_driver_log(log),
-        Err(e) => eprintln!(
-            "sawd: the driver record could not be opened ({e}); driver events are not recorded"
+        Err(e) => crate::sawdlog::log(
+            Level::Warn,
+            "driver_record.unavailable",
+            &format!("the driver record could not be opened ({e}); driver events are not recorded"),
         ),
     }
     bench.observe();
@@ -976,8 +997,10 @@ fn unit_thread<F>(
                 check_state_tree(state_dir, me).is_err()
             })
         {
-            eprintln!(
-                "sawd: the state directory is reachable by group or others; the daemon is stopping"
+            crate::sawdlog::log(
+                Level::Error,
+                "state_dir.reachable",
+                "the state directory is reachable by group or others; the daemon is stopping",
             );
             return;
         }
@@ -1053,7 +1076,7 @@ fn unit_thread<F>(
             }
         }
         for line in bench.host_mut().metrics_lines() {
-            let _ = writeln!(std::io::stderr().lock(), "{line}");
+            sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), &line);
         }
     }
 }

@@ -44,6 +44,7 @@ core=(
   sawbones-serial
   sawbones-sim-modules
   sawbones-supervisor
+  sawbones-telemetry
   sawbones-usb
 )
 

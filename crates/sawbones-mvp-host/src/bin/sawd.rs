@@ -36,8 +36,10 @@ use sawbones_mcp::{read_message, serve, too_long_reply, Server};
 use sawbones_mvp_host::config;
 use sawbones_mvp_host::outbox::{OutboxSink, StatedClock};
 use sawbones_mvp_host::readers::real_opener_in;
+use sawbones_mvp_host::sawdlog;
 use sawbones_mvp_host::sim::SimWorld;
 use sawbones_mvp_host::{Bench, Host};
+use sawbones_telemetry::Level;
 
 const USAGE: &str = "usage: sawd daemon --config FILE --state-dir DIR [--unit-id ID] [--config-allowed-signers PATH]\n       sawd front [--socket PATH]\n       sawd config canonical FILE\n       sawd config diff FILE --state-dir DIR\n       sawd reload --state-dir DIR\n       sawd diag --state-dir DIR\n       sawd --sim | sawd --config FILE [--state-dir DIR] [--headless]   (single-process development mode, not for the brain)\n       sawd --help";
 
@@ -80,7 +82,7 @@ fn usage_exit() -> ! {
 }
 
 fn fail(message: &str) -> ! {
-    eprintln!("sawd: {message}");
+    sawdlog::log(Level::Error, "fatal", message);
     std::process::exit(1)
 }
 
@@ -91,7 +93,7 @@ fn fail(message: &str) -> ! {
 const EXIT_CONFIG: i32 = 78;
 
 fn fail_config(message: &str) -> ! {
-    eprintln!("sawd: {message}");
+    sawdlog::log(Level::Error, "config.invalid", message);
     std::process::exit(EXIT_CONFIG)
 }
 
@@ -161,7 +163,11 @@ fn main() {
     if let Some(dir) = &args.state_dir {
         match OutboxSink::open(dir, stated, heartbeat) {
             Ok(sink) => host.set_sink(Box::new(sink)),
-            Err(e) => eprintln!("sawd: {e}; serving without the outbox"),
+            Err(e) => sawdlog::log(
+                Level::Warn,
+                "outbox.unavailable",
+                &format!("{e}; serving without the outbox"),
+            ),
         }
     }
     if args.headless {
@@ -422,8 +428,10 @@ fn daemon_main(args: Vec<std::ffi::OsString>) -> ! {
     }
     #[cfg(debug_assertions)]
     if allow_own_uid {
-        eprintln!(
-            "sawd: --allow-own-uid: development mode, the daemon's own user may be a principal"
+        sawdlog::log(
+            Level::Warn,
+            "dev.own_uid",
+            "--allow-own-uid: development mode, the daemon's own user may be a principal",
         );
     }
     #[cfg(not(debug_assertions))]
@@ -448,7 +456,7 @@ fn daemon_main(args: Vec<std::ffi::OsString>) -> ! {
     let make = move || sawbones_mvp_host::daemon::real_host(config, &dir);
     let daemon = sawbones_mvp_host::daemon::Daemon::start(settings, make)
         .unwrap_or_else(|e| fail(&e.to_string()));
-    eprintln!("sawd: daemon listening");
+    sawdlog::log(Level::Info, "daemon.listening", "daemon listening");
     match daemon.serve() {
         Ok(()) => std::process::exit(0),
         Err(e) => fail(&e.to_string()),
