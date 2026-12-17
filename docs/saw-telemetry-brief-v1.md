@@ -132,7 +132,8 @@ lines; Kora can match `comp` and `ev`, and alert on `lvl=error`,
 7. **Counters and timings,** plus the periodic `ev=metrics` line.
 8. **`sawd diag`.**
 9. **A CI check** that every `ev=` name is on the closed list, and a doc page
-   listing them.
+   listing them: [`telemetry-events.md`](telemetry-events.md), checked by
+   `ci/check_telemetry_events.py`.
 
 1 and 2 write the `saw1` line format by hand so they can ship first; 6 moves
 them to the crate.
