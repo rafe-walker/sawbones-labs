@@ -15,7 +15,7 @@ sawbones-reading = { path = "../sawbones-reading" }
 # Data-only decoders (#174), run in process through the same Decoder trait.
 sawbones-regmap = { path = "../sawbones-regmap" }
 thiserror.workspace = true
-wasmparser = { version = "0.263", default-features = false, features = ["std", "component-model"] }
+wasmparser = { version = "0.264", default-features = false, features = ["std", "component-model"] }
 wasmtime = { version = "51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
 
 # The child-side sandbox (Linux only for now).
@@ -27,6 +27,6 @@ seccompiler = { version = "0.5", default-features = false }
 [dev-dependencies]
 # The conformance suite (#176) checks write-map entries.
 sawbones-policy = { path = "../sawbones-policy" }
-wasm-encoder = { version = "0.263", default-features = false, features = ["std", "component-model"] }
+wasm-encoder = { version = "0.264", default-features = false, features = ["std", "component-model"] }
 wat = "1.263"
 
