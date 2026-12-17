@@ -731,6 +731,14 @@ impl Slot {
         }
     }
 
+    /// Starts the poll clock over for a slot a reload rebuilt around a new
+    /// driver: it is due now, and its poll counts begin at zero, so the new
+    /// driver is not judged by the old one's timing or held to its schedule.
+    fn restart_polling(&mut self, now: UtcNanos) {
+        self.next_due = now;
+        self.poll_timing = crate::metrics::PollTiming::default();
+    }
+
     /// What this instrument's driver declares it can do. While a driver is
     /// attached and answers [`DriverFacts`] this is that driver's own list;
     /// otherwise it is the list the last such driver declared, and before one
@@ -2551,6 +2559,24 @@ mod tests {
         let long = instrument_error_line("a", &InstrumentError::Io("\u{e9}".repeat(300)), 0);
         let text = long.split(" drv_text=").nth(1).unwrap_or("");
         assert!(text.len() <= 160, "{}", text.len());
+    }
+
+    #[test]
+    fn a_rebuilt_slot_starts_its_poll_timing_over() {
+        let config = crate::config::parse(
+            "[[instrument]]\nid = \"probe1\"\nkind = \"ds18b20\"\nsysfs = \"/sys/bus/w1/devices/28-00000000abcd\"\n",
+        )
+        .expect("a valid synthetic config");
+        let first = config.instruments[0].clone();
+        let opener: Opener = Box::new(|| Err(InstrumentError::Io("none".into())));
+        let mut slot = Slot::fresh(first, opener, at(0));
+        slot.poll_timing.record(40, false);
+        slot.poll_timing.record(2500, true);
+        slot.next_due = at(900);
+        assert_eq!(slot.poll_timing.count, 2);
+        slot.restart_polling(at(100));
+        assert_eq!(slot.next_due, at(100));
+        assert_eq!(slot.poll_timing, crate::metrics::PollTiming::default());
     }
 
     fn at(secs: i64) -> UtcNanos {

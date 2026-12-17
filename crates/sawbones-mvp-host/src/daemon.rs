@@ -1078,6 +1078,10 @@ fn unit_thread<F>(
         for line in bench.host_mut().metrics_lines() {
             sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), &line);
         }
+        // A driver flood that went quiet is reported, and its budget freed.
+        for line in sawbones_driver_host::logline::idle_budget_lines(std::time::Instant::now()) {
+            sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), &line);
+        }
     }
 }
 

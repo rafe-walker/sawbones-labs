@@ -24,7 +24,7 @@ levels (`lvl=`) and what it means. Test-only names are not listed.
 | `driver.log` | driver | info | One log frame from a driver (outside text, in `drv_text`). |
 | `driver.log.suppressed` | driver | info | Driver text lines were not written because of the rate limit. |
 | `driver.open` | driver_host | info | The instrument was opened and is the one asked for. |
-| `driver.probe` | driver_host | info, warn | The driver answered the probe; warn when the device is absent or the probe failed. |
+| `driver.probe` | driver_host | info, warn | The driver answered the probe (start-up writes it for present; a failed probe is `driver.start.failed`, step `probe`). |
 | `driver.ready` | driver_host | info | The first successful poll after an open. |
 | `driver.spawn` | spawner | info | The spawner started a driver process. |
 | `driver.start` | driver_host | info | The driver process was spawned. |
@@ -40,7 +40,7 @@ levels (`lvl=`) and what it means. Test-only names are not listed.
 | `handles.unavailable` | sawd | warn | The read-handle index could not be opened; reads return no `rd-N` handle. |
 | `instrument.error` | sawd | warn | An instrument reported an error (kind, reason and driver detail in `drv_text`). |
 | `instrument.health` | driver_host | info, warn | An instrument's health changed; warn when it is now faulted or absent. |
-| `instrument.log.suppressed` | host | info | Driver-host lines of an instrument were not written because of the rate limit. |
+| `instrument.log.suppressed` | host | info | Lines dropped by an instrument's log budget (`n=` is the count), reported when its window ends. |
 | `instrument.withheld` | broker | error | The instrument is withheld after repeated link refusals. |
 | `link.failed` | broker | info | The host tried a link call and the link said no. |
 | `link.failed.suppressed` | broker | info | Further distinct link failures of this process are no longer logged. |
