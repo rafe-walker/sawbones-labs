@@ -3,7 +3,8 @@
 //! Every test starts the fake unit (real pseudo-terminals, fake trees),
 //! the real host against it, and speaks MCP over stdio. Each test's comment
 //! states what the host must do. Bounds are stated in `common`: a reply
-//! later than `REPLY_BOUND` is a hang, a state not reached within
+//! later than `HANG_BOUND` is a hang (`REPLY_BOUND` is the stated latency,
+//! asserted on the measured slowest reply), a state not reached within
 //! `STATE_BOUND` is a failure.
 //!
 //! The fakes come from the same unverified vendor documents as the readers:
@@ -1184,4 +1185,42 @@ fn the_control_file_drives_the_fake_bench_binary() {
         sleep(25);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #680: a reply is waited for up to `HANG_BOUND`, not `REPLY_BOUND`, so a
+/// busy runner that starves the host for a while is not a hang; a silent
+/// host still is one, and a closed output is a crash, each with its own text.
+#[test]
+fn regression_680_a_late_reply_is_not_a_hang_and_silence_is() {
+    use std::sync::mpsc;
+    assert!(common::HANG_BOUND >= common::REPLY_BOUND * 4);
+    let (tx, rx) = mpsc::channel();
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        tx.send("{}\n".to_owned()).unwrap();
+        // Dropping the sender closes the channel after the line.
+    });
+    // Late against a short wait, on time against the bound the rig uses.
+    assert_eq!(
+        common::wait_line(&rx, "x", Duration::from_millis(50)),
+        Err("HANG: no reply to x within 50ms".to_owned())
+    );
+    assert_eq!(
+        common::wait_line(&rx, "x", Duration::from_secs(20)),
+        Ok("{}\n".to_owned())
+    );
+    late.join().unwrap();
+    let crash = common::wait_line(&rx, "y", Duration::from_secs(20)).unwrap_err();
+    assert!(crash.starts_with("CRASH"), "{crash}");
+}
+
+/// #680: starting the process is not a host reply time. The first reply
+/// (`initialize`) is not counted in `slowest_reply`.
+#[test]
+fn regression_680_the_start_up_reply_is_not_counted_as_a_reply_time() {
+    let mut r = Rig::start(200);
+    assert_eq!(r.slowest_reply, Duration::ZERO);
+    let _ = r.status();
+    assert!(r.slowest_reply > Duration::ZERO);
+    r.assert_alive();
 }

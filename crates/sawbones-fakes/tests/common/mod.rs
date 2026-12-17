@@ -22,6 +22,26 @@ use serde_json::{json, Value};
 /// hang.
 pub const REPLY_BOUND: Duration = Duration::from_secs(10);
 
+/// How long a test waits for a reply before it calls the host hung. A hang
+/// never answers, so this can be far above [`REPLY_BOUND`]: the test runners
+/// are shared and a busy one starves `sawd` for many seconds, which made a
+/// 10 s wait fail with a false "HANG" (#680). The stated bound on how late a
+/// reply may be stays [`REPLY_BOUND`], and the tests that care assert it on
+/// `slowest_reply`, which is measured, not waited for.
+pub const HANG_BOUND: Duration = Duration::from_secs(60);
+
+/// Waits for the next line on `rx` for at most `bound`: the line, or the
+/// panic text that says the host hung or closed its output.
+pub fn wait_line(rx: &Receiver<String>, method: &str, bound: Duration) -> Result<String, String> {
+    match rx.recv_timeout(bound) {
+        Ok(l) => Ok(l),
+        Err(RecvTimeoutError::Timeout) => {
+            Err(format!("HANG: no reply to {method} within {bound:?}"))
+        }
+        Err(RecvTimeoutError::Disconnected) => Err(format!("CRASH: sawd closed stdout ({method})")),
+    }
+}
+
 /// The longest a test waits for the host to reach a state.
 pub const STATE_BOUND: Duration = Duration::from_secs(45);
 
@@ -240,6 +260,9 @@ impl Rig {
             json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "fakes", "version": "0" } }),
         );
         assert_eq!(init["result"]["serverInfo"]["name"], "sawd", "{init}");
+        // The first reply includes starting the process; it is not a host
+        // reply time (#680).
+        rig.slowest_reply = Duration::ZERO;
         rig.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
         rig
     }
@@ -256,23 +279,20 @@ impl Rig {
         stdin.flush().expect("flush");
     }
 
-    /// One request, and its reply within [`REPLY_BOUND`] or a panic that
-    /// says the host hung.
+    /// One request, and its reply within [`HANG_BOUND`] or a panic that
+    /// says the host hung. How long it took goes into `slowest_reply`.
     pub fn request(&mut self, method: &str, params: Value) -> Value {
         let id = self.next;
         self.next += 1;
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         let started = Instant::now();
-        let line = match self.rx.recv_timeout(REPLY_BOUND) {
-            Ok(l) => l,
-            Err(RecvTimeoutError::Timeout) => {
-                panic!("HANG: no reply to {method} within {REPLY_BOUND:?}")
-            }
-            Err(RecvTimeoutError::Disconnected) => {
+        let line = wait_line(&self.rx, method, HANG_BOUND).unwrap_or_else(|why| {
+            if why.starts_with("CRASH") {
                 let status = self.child.try_wait().ok().flatten();
                 panic!("CRASH: sawd closed stdout (exit status {status:?})")
             }
-        };
+            panic!("{why}")
+        });
         self.slowest_reply = self.slowest_reply.max(started.elapsed());
         let v: Value = serde_json::from_str(&line).expect("a JSON reply");
         assert_eq!(v["id"], id, "{v}");
