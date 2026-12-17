@@ -335,7 +335,7 @@ fn start_failure(e: &StartError) -> &'static str {
         StartError::WrongDriver => "the driver is not the admitted one",
         StartError::ManifestDiffers => "the manifest is not the admitted one",
         StartError::NoStage2 => "no second sandbox",
-        StartError::Probe(..) => "the probe did not say present",
+        StartError::Probe(result, _) => logline::probe_failed_reason(result),
         StartError::Driver(_) => "the driver answered with an error",
         StartError::WrongReply => "a reply of the wrong kind",
         StartError::WrongInstrument => "the driver opened another instrument",
@@ -1511,13 +1511,9 @@ impl RemoteInstrument {
                 who.inst,
                 &logline::driver_probe(&who, &ProbeResult::Present, None, progress.ms()),
             ),
-            Reply::Probe { result, reason } => {
-                emit(
-                    who.inst,
-                    &logline::driver_probe(&who, &result, reason.as_deref(), progress.ms()),
-                );
-                return Err(StartError::Probe(result, reason));
-            }
+            // A failed probe is logged once, by the caller's
+            // `driver.start.failed` line (step, reason, the driver's text).
+            Reply::Probe { result, reason } => return Err(StartError::Probe(result, reason)),
             Reply::Error { error } => return Err(StartError::Driver(error)),
             _ => return Err(StartError::WrongReply),
         }
@@ -1755,6 +1751,29 @@ mod tests {
         let e = StartError::Probe(ProbeResult::Absent, Some("no device".into()));
         assert_eq!(start_failure_text(&e), Some("no device"));
         assert_eq!(start_failure_text(&StartError::WrongReply), None);
+        // One line carries a failed probe: the step, the host's reason that
+        // names the result, and the driver's own words as `drv_text`.
+        let line = logline::driver_start_failed(
+            "brain0",
+            "brain",
+            Some((7, 1)),
+            StartStep::Probe.word(),
+            start_failure(&e),
+            5,
+            start_failure_text(&e),
+        );
+        assert!(line.contains("ev=driver.start.failed"), "{line}");
+        assert!(line.contains("step=probe"), "{line}");
+        assert!(
+            line.contains("reason=\"the probe found nothing\""),
+            "{line}"
+        );
+        assert!(line.contains("drv_text=\"no device\""), "{line}");
+        let unsupported = StartError::Probe(ProbeResult::Unsupported, None);
+        assert_eq!(
+            start_failure(&unsupported),
+            "the driver does not support this instrument"
+        );
         assert_eq!(millis(Duration::from_millis(250)), 250);
     }
 }

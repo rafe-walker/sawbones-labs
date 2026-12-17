@@ -469,6 +469,38 @@ impl InstBudget {
             BudgetVerdict::Drop
         }
     }
+
+    /// Whether the window has ended at `now`: nothing is owed to the
+    /// instrument's budget any more except the count of dropped lines.
+    pub fn is_idle(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) >= INST_WINDOW
+    }
+
+    /// Takes the count of lines dropped in the window, if there were any.
+    pub fn take_dropped(&mut self) -> Option<u64> {
+        match std::mem::take(&mut self.dropped) {
+            0 => None,
+            n => Some(n),
+        }
+    }
+}
+
+/// Ends every budget whose window is over at `now`: removes it from `map`
+/// (a new line starts a fresh one, so the map holds only instruments that
+/// wrote in the last window) and returns one `ev=instrument.log.suppressed`
+/// line for each that dropped lines, so a flood that went quiet is reported.
+fn sweep_idle(map: &mut BTreeMap<String, InstBudget>, now: Instant) -> Vec<String> {
+    let mut out = Vec::new();
+    map.retain(|inst, budget| {
+        if !budget.is_idle(now) {
+            return true;
+        }
+        if let Some(n) = budget.take_dropped() {
+            out.push(instrument_log_suppressed(inst, n));
+        }
+        false
+    });
+    out
 }
 
 /// The line that says `n` driver-host lines of the instrument were not
@@ -490,28 +522,37 @@ fn is_error_line(line: &str) -> bool {
 /// host, so a restarted driver finds its instrument's budget here.
 static BUDGETS: Mutex<BTreeMap<String, InstBudget>> = Mutex::new(BTreeMap::new());
 
+/// The suppressed lines of instruments whose window is over at `now`, and
+/// their budgets dropped from the map. Called from [`budgeted_lines`] and by
+/// the host's loop, so a flood that went quiet is still reported and the map
+/// holds only instruments that wrote in the last window.
+pub fn idle_budget_lines(now: Instant) -> Vec<String> {
+    let mut map = BUDGETS.lock().unwrap_or_else(|p| p.into_inner());
+    sweep_idle(&mut map, now)
+}
+
 /// The lines to write for `line` of instrument `inst` at `now`: the
-/// suppressed line first when the window just reopened after drops, then
-/// the line; nothing when the window is spent. The lock is released before
-/// the caller writes anything.
+/// suppressed lines of idle instruments (see [`idle_budget_lines`]) and of
+/// this one when its window just reopened after drops, then the line;
+/// nothing when the window is spent. The lock is released before the caller
+/// writes anything.
 pub fn budgeted_lines(inst: &str, line: &str, now: Instant) -> Vec<String> {
-    let verdict = {
+    let (mut out, verdict) = {
         let mut map = BUDGETS.lock().unwrap_or_else(|p| p.into_inner());
-        map.entry(inst.to_owned())
+        let out = sweep_idle(&mut map, now);
+        let verdict = map
+            .entry(inst.to_owned())
             .or_insert_with(|| InstBudget::new(now))
-            .admit(now, is_error_line(line))
+            .admit(now, is_error_line(line));
+        (out, verdict)
     };
-    match verdict {
-        BudgetVerdict::Drop => Vec::new(),
-        BudgetVerdict::Allow { reopened } => {
-            let mut out = Vec::with_capacity(2);
-            if let Some(n) = reopened {
-                out.push(instrument_log_suppressed(inst, n));
-            }
-            out.push(line.to_owned());
-            out
+    if let BudgetVerdict::Allow { reopened } = verdict {
+        if let Some(n) = reopened {
+            out.push(instrument_log_suppressed(inst, n));
         }
+        out.push(line.to_owned());
     }
+    out
 }
 
 /// What the instrument tells the driver and the host when it is withheld:
@@ -569,9 +610,20 @@ pub fn probe_word(result: &ProbeResult) -> &'static str {
     }
 }
 
+/// The host's reason for a probe result that is not `present`, as logged.
+pub fn probe_failed_reason(result: &ProbeResult) -> &'static str {
+    match result {
+        ProbeResult::Present => "the probe said present",
+        ProbeResult::Absent => "the probe found nothing",
+        ProbeResult::Unsupported => "the driver does not support this instrument",
+    }
+}
+
 /// The probe answered (`ev=driver.probe`): `result` is `present`, `absent` or
 /// `unsupported`; anything but `present` is `lvl=warn` with a `reason`, and
-/// the driver's own words, if it gave any, in `drv_text`.
+/// the driver's own words, if it gave any, in `drv_text`. The start-up path
+/// writes this line only for `present`: a failed probe is the one
+/// `driver.start.failed` line (`step=probe`, with the same reason and text).
 pub fn driver_probe(
     who: &ProcId<'_>,
     result: &ProbeResult,
@@ -585,11 +637,11 @@ pub fn driver_probe(
     match result {
         ProbeResult::Present => f.line(Level::Info, "driver_host", "driver.probe"),
         ProbeResult::Absent => f
-            .text("reason", "the probe found nothing")
+            .text("reason", probe_failed_reason(result))
             .opt("drv_text", drv_text)
             .line(Level::Warn, "driver_host", "driver.probe"),
         ProbeResult::Unsupported => f
-            .text("reason", "the driver does not support this instrument")
+            .text("reason", probe_failed_reason(result))
             .opt("drv_text", drv_text)
             .line(Level::Warn, "driver_host", "driver.probe"),
     }
@@ -1024,6 +1076,59 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_budget_is_pruned_and_a_flood_that_went_quiet_is_reported() {
+        let t0 = Instant::now();
+        let mut map: BTreeMap<String, InstBudget> = BTreeMap::new();
+        let mut flooded = InstBudget::new(t0);
+        for _ in 0..(INST_LINES_PER_WINDOW + 7) {
+            flooded.admit(t0, false);
+        }
+        map.insert("flooded".to_owned(), flooded);
+        let mut calm = InstBudget::new(t0);
+        calm.admit(t0, false);
+        map.insert("calm".to_owned(), calm);
+        let busy = InstBudget::new(t0 + INST_WINDOW);
+        map.insert("busy".to_owned(), busy);
+        // Inside the window nothing is swept and nothing is reported.
+        assert!(sweep_idle(&mut map, t0).is_empty());
+        assert_eq!(map.len(), 3);
+        // When the window ends the flooded one is reported once with n=7,
+        // and both idle ones leave the map; the one with a newer window stays.
+        let out = sweep_idle(&mut map, t0 + INST_WINDOW);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0],
+            "saw1 lvl=info comp=host ev=instrument.log.suppressed inst=flooded n=7"
+        );
+        assert_eq!(map.keys().map(String::as_str).collect::<Vec<_>>(), ["busy"]);
+        // A second sweep has nothing more to say.
+        assert!(sweep_idle(&mut map, t0 + INST_WINDOW).is_empty());
+    }
+
+    #[test]
+    fn the_global_map_does_not_keep_an_instrument_that_went_idle() {
+        let inst = "idle-prune-test";
+        let t0 = Instant::now();
+        for _ in 0..(INST_LINES_PER_WINDOW + 3) {
+            budgeted_lines(inst, &driver_start(&who(), 1), t0);
+        }
+        let held = |name: &str| {
+            BUDGETS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains_key(name)
+        };
+        assert!(held(inst));
+        let out: Vec<String> = idle_budget_lines(t0 + INST_WINDOW)
+            .into_iter()
+            .filter(|l| l.contains("inst=idle-prune-test"))
+            .collect();
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].ends_with(" n=3"), "{}", out[0]);
+        assert!(!held(inst));
+    }
+
+    #[test]
     fn a_crash_looping_driver_stays_under_the_instrument_cap() {
         let inst = "crashloop-test";
         let t0 = Instant::now();
@@ -1112,6 +1217,10 @@ mod tests {
         assert!(
             absent.contains("drv_text=\"no device at port\""),
             "{absent}"
+        );
+        assert!(
+            probe_failed_reason(&ProbeResult::Absent)
+                != probe_failed_reason(&ProbeResult::Unsupported)
         );
         let unsupported = driver_probe(&who(), &ProbeResult::Unsupported, None, 4);
         assert!(unsupported.starts_with("saw1 lvl=warn "), "{unsupported}");

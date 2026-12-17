@@ -473,6 +473,7 @@ impl Host {
                 // The new process has its own crash count.
                 slot.crashes_seen = 0;
                 slot.crash_new = 0;
+                slot.restart_polling(now);
                 self.bump_epoch();
                 let words = widening.words();
                 self.events.push(LifecycleEvent {
