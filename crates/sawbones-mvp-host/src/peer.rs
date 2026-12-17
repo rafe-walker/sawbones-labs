@@ -145,12 +145,32 @@ fn facts(path: &Path) -> Result<DirFacts, PathProblem> {
 
 #[cfg(target_os = "linux")]
 fn has_access_acl(path: &Path) -> Result<bool, PathProblem> {
+    access_acl(path).map_err(|_| PathProblem::Unreadable)
+}
+
+/// Why an ACL query failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AclError {
+    /// Nothing is at the path (ENOENT): it was removed or renamed away.
+    Gone,
+    /// Any other failure.
+    Unreadable,
+}
+
+#[cfg(target_os = "linux")]
+fn access_acl(path: &Path) -> Result<bool, AclError> {
     use rustix::io::Errno;
     match rustix::fs::lgetxattr_query(path, "system.posix_acl_access") {
         Ok(_) => Ok(true),
         Err(Errno::NODATA | Errno::NOTSUP) => Ok(false),
-        Err(_) => Err(PathProblem::Unreadable),
+        Err(Errno::NOENT) => Err(AclError::Gone),
+        Err(_) => Err(AclError::Unreadable),
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn access_acl(_path: &Path) -> Result<bool, AclError> {
+    Ok(false)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -213,35 +233,66 @@ fn vanished(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound
 }
 
+/// How often one path is checked again when it was replaced while being
+/// checked, before the walk gives up and refuses (fails closed).
+const REPLACED_TRIES: usize = 8;
+
+/// What checking one entry found.
+enum Walked {
+    /// Checked, or gone.
+    Done,
+    /// Something else now stands at the path (a rename over it between its
+    /// metadata and its ACL query): check it again from the start.
+    Replaced,
+}
+
 fn walk_state(path: &Path, my_uid: u32, seen: &mut usize, is_top: bool) -> Result<(), PathProblem> {
+    for _ in 0..REPLACED_TRIES {
+        if let Walked::Done = walk_one(path, my_uid, seen, is_top)? {
+            return Ok(());
+        }
+    }
+    Err(PathProblem::Unreadable)
+}
+
+fn walk_one(
+    path: &Path,
+    my_uid: u32,
+    seen: &mut usize,
+    is_top: bool,
+) -> Result<Walked, PathProblem> {
     *seen += 1;
     if *seen > STATE_TREE_MAX {
         return Err(PathProblem::StateTooBig);
     }
     let m = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(e) if !is_top && vanished(&e) => return Ok(()),
+        Err(e) if !is_top && vanished(&e) => return Ok(Walked::Done),
         Err(_) => return Err(PathProblem::Unreadable),
     };
     let t = m.file_type();
     if m.uid() != my_uid || m.mode() & 0o077 != 0 || !(t.is_dir() || t.is_file()) {
         return Err(PathProblem::StateReachable);
     }
-    match has_access_acl(path) {
+    match access_acl(path) {
         Ok(false) => {}
         Ok(true) => return Err(PathProblem::Acl),
-        // The entry went between the metadata and the ACL query.
-        Err(PathProblem::Unreadable)
-            if !is_top && fs::symlink_metadata(path).is_err_and(|e| vanished(&e)) =>
-        {
-            return Ok(());
+        // The entry went between the metadata and the ACL query. If nothing
+        // is there now it is gone; if something new is there (a rename over
+        // it, #680), that new entry is checked again from the start.
+        Err(AclError::Gone) if !is_top => {
+            return match fs::symlink_metadata(path) {
+                Err(e) if vanished(&e) => Ok(Walked::Done),
+                Ok(_) => Ok(Walked::Replaced),
+                Err(_) => Err(PathProblem::Unreadable),
+            };
         }
-        Err(e) => return Err(e),
+        Err(_) => return Err(PathProblem::Unreadable),
     }
     if t.is_dir() {
         let entries = match fs::read_dir(path) {
             Ok(r) => r,
-            Err(e) if !is_top && vanished(&e) => return Ok(()),
+            Err(e) if !is_top && vanished(&e) => return Ok(Walked::Done),
             Err(_) => return Err(PathProblem::Unreadable),
         };
         for entry in entries {
@@ -252,7 +303,7 @@ fn walk_state(path: &Path, my_uid: u32, seen: &mut usize, is_top: bool) -> Resul
             }
         }
     }
-    Ok(())
+    Ok(Walked::Done)
 }
 
 #[cfg(test)]
@@ -406,26 +457,30 @@ mod tests {
         fs::create_dir(&sub).unwrap();
         fs::set_permissions(&sub, fs::Permissions::from_mode(0o700)).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
-        let churn = {
-            let (root, sub, stop) = (root.clone(), sub.clone(), Arc::clone(&stop));
-            std::thread::spawn(move || {
-                let mut n = 0u64;
-                while !stop.load(Ordering::Relaxed) {
-                    n += 1;
-                    for dir in [&root, &sub] {
-                        let tmp = dir.join(format!("f{}.tmp", n % 7));
-                        let _ = fs::remove_file(&tmp);
-                        let _ = fs::OpenOptions::new()
-                            .write(true)
-                            .create_new(true)
-                            .mode(0o600)
-                            .open(&tmp);
-                        let _ = fs::rename(&tmp, dir.join(format!("f{}", n % 5)));
-                        let _ = fs::remove_file(dir.join(format!("f{}", (n + 2) % 5)));
+        // Two writers, as the daemon has (latch, handles, config): names are
+        // removed, and new files are renamed over names the walk has listed.
+        let churn: Vec<_> = (0..2u64)
+            .map(|w| {
+                let (root, sub, stop) = (root.clone(), sub.clone(), Arc::clone(&stop));
+                std::thread::spawn(move || {
+                    let mut n = w * 3;
+                    while !stop.load(Ordering::Relaxed) {
+                        n += 1;
+                        for dir in [&root, &sub] {
+                            let tmp = dir.join(format!("f{}-{w}.tmp", n % 7));
+                            let _ = fs::remove_file(&tmp);
+                            let _ = fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .mode(0o600)
+                                .open(&tmp);
+                            let _ = fs::rename(&tmp, dir.join(format!("f{}", n % 5)));
+                            let _ = fs::remove_file(dir.join(format!("f{}", (n + 2) % 5)));
+                        }
                     }
-                }
+                })
             })
-        };
+            .collect();
         let mut bad = None;
         for _ in 0..20_000 {
             if let Err(e) = check_state_tree(&root, me) {
@@ -434,7 +489,9 @@ mod tests {
             }
         }
         stop.store(true, Ordering::Relaxed);
-        churn.join().unwrap();
+        for c in churn {
+            c.join().unwrap();
+        }
         let _ = fs::remove_dir_all(&root);
         assert_eq!(bad, None, "a vanished entry stopped the walk");
         // The top directory itself must still exist.
