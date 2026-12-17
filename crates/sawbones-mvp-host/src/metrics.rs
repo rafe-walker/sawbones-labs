@@ -146,7 +146,7 @@ pub fn metrics_line(inst: &str, t: &PollTiming, driver: Option<&StatsSnapshot>) 
     }
     let mut event = Event::new(Level::Info, "sawd", "metrics");
     for (key, value) in &fields {
-        event = event.field(*key, value.as_str());
+        event = event.field(key, value.as_str());
     }
     event.line()
 }

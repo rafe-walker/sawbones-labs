@@ -55,7 +55,7 @@ impl Fields {
             event = if *key == "drv_text" {
                 event.outside(value)
             } else {
-                event.field(*key, value.as_str())
+                event.field(key, value.as_str())
             };
         }
         event.line()
