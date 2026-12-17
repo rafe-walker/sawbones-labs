@@ -152,6 +152,11 @@ jobs:
       - name: Self-test the HTTP bridge against a fake server
         if: ${{ !cancelled() }}
         run: python3 -I ci/mcp_conformance_bridge.py --self-test
+      - name: Every ev= event name is on the closed list (docs/telemetry-events.md)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I ci/check_telemetry_events.py --self-test
+          python3 -I ci/check_telemetry_events.py
 
   deploy-scripts:
     name: "deploy scripts (prepare-sd, arrival checks, access kit self-tests as root)"
