@@ -130,6 +130,7 @@ pub mod peer;
 pub mod plan_tool;
 pub mod readers;
 pub mod render;
+pub mod sawdlog;
 pub mod shape;
 pub mod sim;
 pub mod sim_links;

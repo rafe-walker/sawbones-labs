@@ -86,6 +86,7 @@ use std::time::{Duration, Instant};
 
 use sawbones_mcp::store::{Handle, HandleKind, Store, StoreFull, MAX_HANDLE};
 use sawbones_reading::{DecimalValue, Ident, Reading, Trust, Unit, UtcNanos};
+use sawbones_telemetry::Level;
 use sha2::{Digest, Sha256};
 
 use crate::host::Host;
@@ -979,7 +980,11 @@ impl PersistentHandles {
         match HandleIndex::open(state_dir, me) {
             Ok(index) => Self::with_index(index),
             Err(e) => {
-                eprintln!("sawd: {e}; reads return no rd-N handle");
+                crate::sawdlog::log(
+                    Level::Warn,
+                    "handles.unavailable",
+                    &format!("{e}; reads return no rd-N handle"),
+                );
                 PersistentHandles {
                     index: None,
                     last_prune: None,
@@ -1148,7 +1153,11 @@ impl HandleBackend for PersistentHandles {
             Ok(()) => {}
             Err(HandleError::TooBig(_)) => return Ok(None),
             Err(e) => {
-                eprintln!("sawd: {e}; reads return no rd-N handle from now on");
+                crate::sawdlog::log(
+                    Level::Warn,
+                    "handles.failed",
+                    &format!("{e}; reads return no rd-N handle from now on"),
+                );
                 self.index = None;
                 return Ok(None);
             }
@@ -1207,7 +1216,11 @@ impl HandleBackend for PersistentHandles {
             Ok(()) => Some(n),
             Err(HandleError::TooBig(_)) => None,
             Err(e) => {
-                eprintln!("sawd: {e}; reads return no rd-N handle from now on");
+                crate::sawdlog::log(
+                    Level::Warn,
+                    "handles.failed",
+                    &format!("{e}; reads return no rd-N handle from now on"),
+                );
                 self.index = None;
                 None
             }

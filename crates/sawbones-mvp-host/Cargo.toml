@@ -105,6 +105,8 @@ sawbones-capture = { path = "../sawbones-capture" }
 sawbones-serial-tap = { path = "../sawbones-serial-tap", optional = true }
 # The latch's origin type, shared with sawbones-mcp's envelope.
 sawbones-supervisor = { path = "../sawbones-supervisor" }
+# The one place a saw1 log line is formatted, filtered and written.
+sawbones-telemetry = { path = "../sawbones-telemetry" }
 sawbones-sysfs-sensors = { path = "../sawbones-sysfs-sensors", optional = true }
 # The meter's in-process reader, only for the simulated world and the tests
 # (feature `in-process-meter`). The Pi build leaves it off: the meter runs as

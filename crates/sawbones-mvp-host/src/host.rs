@@ -57,6 +57,7 @@ use sawbones_instrument::{
 };
 use sawbones_joint::{JointReport, JointThresholds, JointWatch};
 use sawbones_reading::{Ident, Observation, Reading, Trust, UtcNanos, WorldText};
+use sawbones_telemetry::{Event, Level};
 
 use crate::config::{Config, DriverEntry, InstrumentConfig, Kind, PairConfig};
 use crate::energy::{EnergyIntegrator, EnergyTotals, IntegratorError, Sample};
@@ -1173,35 +1174,30 @@ fn outside_key(text: &str) -> u64 {
 
 /// Puts an instrument's error in the daemon's own log (the journal), for the
 /// operator: the agent sees only the kind. Driver text in it is outside text,
-/// so it is made printable ASCII, bounded, and goes only in `drv_text`.
+/// so the telemetry crate bounds it and writes it only as `drv_text`.
 fn log_instrument_error(id: &str, e: &InstrumentError, suppressed: u64) {
-    use std::io::Write as _;
-    let _ = writeln!(
-        std::io::stderr().lock(),
-        "{}",
-        instrument_error_line(id, e, suppressed)
+    sawbones_telemetry::emit_line(
+        sawbones_telemetry::global_filter(),
+        &instrument_error_line(id, e, suppressed),
     );
 }
 
 /// The `saw1` line for an instrument error; `suppressed` is how many
-/// detail-only changes were left out before it.
+/// detail-only changes were left out before it. The detail, if any, is the
+/// last field (`drv_text`); `suppressed` is left out when it is 0.
 fn instrument_error_line(id: &str, e: &InstrumentError, suppressed: u64) -> String {
-    let kind = ErrorKind::of(e).name();
-    let reason = e.to_string();
+    let mut event = Event::new(Level::Warn, "sawd", "instrument.error")
+        .field("inst", id)
+        .field("kind", ErrorKind::of(e).name())
+        .field("reason", e.to_string());
+    if suppressed != 0 {
+        event = event.field("suppressed", suppressed);
+    }
     let detail = error_detail(e);
-    let left_out = suppressed.to_string();
-    saw1_line(
-        "warn",
-        "sawd",
-        "instrument.error",
-        &[
-            ("inst", id),
-            ("kind", kind),
-            ("reason", &reason),
-            ("drv_text", &detail),
-            ("suppressed", if suppressed == 0 { "" } else { &left_out }),
-        ],
-    )
+    if !detail.is_empty() {
+        event = event.outside(&detail);
+    }
+    event.line()
 }
 
 /// The escaped text of a `WorldText` on one line: its fenced body.
@@ -1229,35 +1225,6 @@ fn sanitize_outside(text: &str) -> String {
         .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
         .take(160)
         .collect()
-}
-
-/// One `saw1` log line: `saw1 lvl=.. comp=.. ev=..` then `fields`. A value
-/// with a space, `=`, `"` or `\` is double-quoted with `"` and `\`
-/// escaped; each value is made printable ASCII and cut to 160 bytes (see
-/// [`sanitize_outside`]). A field with an empty value is skipped, not quoted.
-pub(crate) fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
-    use std::fmt::Write as _;
-    let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
-    for (key, value) in fields {
-        if value.is_empty() {
-            continue;
-        }
-        let v = sanitize_outside(value);
-        let _ = write!(line, " {key}=");
-        if v.contains([' ', '=', '"', '\\']) {
-            line.push('"');
-            for c in v.chars() {
-                if c == '"' || c == '\\' {
-                    line.push('\\');
-                }
-                line.push(c);
-            }
-            line.push('"');
-        } else {
-            line.push_str(&v);
-        }
-    }
-    line
 }
 
 /// Which side of a pair.
@@ -2570,21 +2537,20 @@ mod tests {
     }
 
     #[test]
-    fn saw1_line_quotes_escapes_and_bounds() {
-        let l = saw1_line(
-            "info",
-            "sawd",
-            "x.y",
-            &[("a", "p q"), ("b", "x\"y\\z"), ("c", "t\nu")],
+    fn an_instrument_error_line_has_the_shared_crates_format() {
+        let line = instrument_error_line("a b", &InstrumentError::Io("x\ny".into()), 3);
+        assert_eq!(
+            line,
+            "saw1 lvl=warn comp=sawd ev=instrument.error inst=\"a b\" kind=io \
+             reason=\"link error: x?y\" suppressed=3 drv_text=x?y"
         );
         assert_eq!(
-            l,
-            "saw1 lvl=info comp=sawd ev=x.y a=\"p q\" b=\"x\\\"y\\\\z\" c=t?u"
+            sawbones_telemetry::line_head(&line),
+            Some((Level::Warn, "sawd"))
         );
-        let long = "é".repeat(200);
-        let l = saw1_line("info", "sawd", "x.y", &[("v", &long)]);
-        let v = l.rsplit("v=").next().unwrap_or("");
-        assert_eq!(v.len(), 160);
+        let long = instrument_error_line("a", &InstrumentError::Io("\u{e9}".repeat(300)), 0);
+        let text = long.split(" drv_text=").nth(1).unwrap_or("");
+        assert!(text.len() <= 160, "{}", text.len());
     }
 
     fn at(secs: i64) -> UtcNanos {
@@ -2653,7 +2619,7 @@ mod tests {
     #[test]
     fn a_suppressed_count_is_written_on_the_line() {
         let e = InstrumentError::Io("EIO".into());
-        assert!(instrument_error_line("a", &e, 3).ends_with("suppressed=3"));
+        assert!(instrument_error_line("a", &e, 3).contains(" suppressed=3 "));
         assert!(!instrument_error_line("a", &e, 0).contains("suppressed"));
     }
 

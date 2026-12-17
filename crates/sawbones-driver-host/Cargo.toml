@@ -162,6 +162,8 @@ required-features = ["sim-driver", "direct-spawn"]
 sawbones-driver-protocol = { path = "../sawbones-driver-protocol" }
 sawbones-instrument = { path = "../sawbones-instrument" }
 sawbones-reading = { path = "../sawbones-reading" }
+# The one place a saw1 log line is formatted, filtered and written.
+sawbones-telemetry = { path = "../sawbones-telemetry" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { version = "0.11", default-features = false }

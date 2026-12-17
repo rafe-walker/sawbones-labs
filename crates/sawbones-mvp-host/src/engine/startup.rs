@@ -24,6 +24,7 @@ use mws_engine::receipt::Journal as ReceiptJournal;
 use mws_engine::receipt::{
     Guarantee, Item, ItemOutcome, ObjectRef, Receipt, ReceiptInput, Situation,
 };
+use sawbones_telemetry::Level;
 use serde_json::{json, Value};
 
 use super::{SawEngine, WriteJournal};
@@ -272,7 +273,11 @@ pub fn start(state_dir: &Path, me: u32, epoch: i64, first_after: u64) -> EngineJ
     let mut journal = match FileJournal::open(state_dir, me) {
         Ok(j) => j,
         Err(e) => {
-            eprintln!("sawd: the engine journal could not be opened ({e})");
+            crate::sawdlog::log(
+                Level::Error,
+                "engine.journal.open_failed",
+                &format!("the engine journal could not be opened ({e})"),
+            );
             return refuse(
                 "engine_journal_unavailable",
                 "the engine journal could not be opened; the daemon's log says why",
@@ -283,7 +288,11 @@ pub fn start(state_dir: &Path, me: u32, epoch: i64, first_after: u64) -> EngineJ
     let settled_at_restart = match settle_unsettled(&mut journal) {
         Ok(n) => n,
         Err(e) => {
-            eprintln!("sawd: the engine journal could not settle a restart ({e})");
+            crate::sawdlog::log(
+                Level::Error,
+                "engine.journal.settle_failed",
+                &format!("the engine journal could not settle a restart ({e})"),
+            );
             return refuse(
                 "engine_journal_settlement_failed",
                 "intents with no outcome could not be settled at start; the daemon's log says why",
@@ -298,7 +307,11 @@ pub fn start(state_dir: &Path, me: u32, epoch: i64, first_after: u64) -> EngineJ
             settled_at_restart,
         })),
         Err(e) => {
-            eprintln!("sawd: the engine could not be built over its journal ({e})");
+            crate::sawdlog::log(
+                Level::Error,
+                "engine.journal.build_failed",
+                &format!("the engine could not be built over its journal ({e})"),
+            );
             refuse(
                 "engine_journal_unreadable",
                 "the engine could not read its journal back; the daemon's log says why",

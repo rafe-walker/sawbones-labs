@@ -34,6 +34,7 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use rustix::fs::{fcntl_get_seals, fstat, FileType, SealFlags};
+use sawbones_telemetry::{Event, Level};
 
 use crate::admit::MAX_EXECUTABLE_BYTES;
 use crate::sandbox;
@@ -482,97 +483,52 @@ fn kill_and_reap(
     status
 }
 
-/// Outside text as one printable ASCII value: 0x20 to 0x7E kept, every other
-/// character (all non-ASCII included) becomes `?`, cut to 160 bytes.
-fn sanitize_outside(text: &str) -> String {
-    text.chars()
-        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
-        .take(160)
-        .collect()
-}
-
-/// Writes one log line to stderr; a closed stderr is not an error.
+/// Writes one log line to stderr through the telemetry crate: the `SAW_LOG`
+/// filter (read once), the journal priority prefix, one write. A closed
+/// stderr is not an error.
 fn emit(line: &str) {
-    use std::io::Write as _;
-    let _ = writeln!(std::io::stderr().lock(), "{line}");
-}
-
-/// One `saw1` log line: `saw1 lvl=.. comp=.. ev=..` then `fields`. A value
-/// with a space, `=`, `"` or `\` is double-quoted with `"` and `\`
-/// escaped; each value is made printable ASCII and cut to 160 bytes (see
-/// [`sanitize_outside`]). A field with an empty value is skipped, not quoted.
-fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
-    use std::fmt::Write as _;
-    let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
-    for (key, value) in fields {
-        if value.is_empty() {
-            continue;
-        }
-        let v = sanitize_outside(value);
-        let _ = write!(line, " {key}=");
-        if v.contains([' ', '=', '"', '\\']) {
-            line.push('"');
-            for c in v.chars() {
-                if c == '"' || c == '\\' {
-                    line.push('\\');
-                }
-                line.push(c);
-            }
-            line.push('"');
-        } else {
-            line.push_str(&v);
-        }
-    }
-    line
+    sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), line);
 }
 
 /// The line for a refusal: `drv` when the request got far enough to name one.
 fn refuse_line(drv: Option<&str>, reason: &str) -> String {
-    saw1_line(
-        "warn",
-        "spawner",
-        "spawn.refused",
-        &[
-            ("drv", drv.unwrap_or("")),
-            ("decision", "refuse"),
-            ("reason", reason),
-        ],
-    )
+    let mut e = Event::new(Level::Warn, "spawner", "spawn.refused");
+    if let Some(drv) = drv.filter(|d| !d.is_empty()) {
+        e = e.field("drv", drv);
+    }
+    e.field("decision", "refuse").field("reason", reason).line()
 }
 
 /// The line for a spawned driver.
 fn spawn_line(who: Who<'_>) -> String {
-    saw1_line(
-        "info",
-        "spawner",
-        "driver.spawn",
-        &[("drv", who.drv), ("pid", &who.pid.to_string())],
-    )
+    Event::new(Level::Info, "spawner", "driver.spawn")
+        .field("drv", who.drv)
+        .field("pid", who.pid)
+        .line()
 }
 
 /// The line for a driver's end: `warn` when a signal ended it. When the
 /// spawner killed it, `decision=kill` and the reason say who and why.
 fn exit_line(who: Who<'_>, status: std::process::ExitStatus, killed: Option<KillWhy>) -> String {
     use std::os::unix::process::ExitStatusExt;
-    let pid = who.pid.to_string();
-    let code = status.code().map(|c| c.to_string()).unwrap_or_default();
-    let signal = status.signal().map(|s| s.to_string()).unwrap_or_default();
-    let mut fields = vec![
-        ("drv", who.drv),
-        ("pid", pid.as_str()),
-        ("code", code.as_str()),
-        ("signal", signal.as_str()),
-    ];
-    if let Some(why) = killed {
-        fields.push(("decision", "kill"));
-        fields.push(("reason", why.as_str()));
-    }
-    let lvl = if status.signal().is_some() {
-        "warn"
+    let level = if status.signal().is_some() {
+        Level::Warn
     } else {
-        "info"
+        Level::Info
     };
-    saw1_line(lvl, "spawner", "driver.exit", &fields)
+    let mut e = Event::new(level, "spawner", "driver.exit")
+        .field("drv", who.drv)
+        .field("pid", who.pid);
+    if let Some(code) = status.code() {
+        e = e.field("code", code);
+    }
+    if let Some(signal) = status.signal() {
+        e = e.field("signal", signal);
+    }
+    if let Some(why) = killed {
+        e = e.field("decision", "kill").field("reason", why.as_str());
+    }
+    e.line()
 }
 
 fn refuse(stream: &UnixStream, drv: Option<&str>, reason: &str) {
@@ -1020,23 +976,21 @@ mod tests {
     }
 
     #[test]
-    fn saw1_line_quotes_escapes_and_bounds() {
-        let l = saw1_line(
-            "info",
-            "spawner",
-            "x.y",
-            &[("a", "p q"), ("b", "x\"y\\z"), ("c", "t\nu")],
+    fn a_spawner_line_has_the_shared_crates_format() {
+        // The crate owns quoting and the bound; a request name with a space,
+        // a quote or a control character cannot break the line.
+        let line = refuse_line(Some("a b\"c\nd"), "no");
+        assert_eq!(
+            line,
+            "saw1 lvl=warn comp=spawner ev=spawn.refused drv=\"a b\\\"c?d\" decision=refuse reason=no"
         );
         assert_eq!(
-            l,
-            "saw1 lvl=info comp=spawner ev=x.y a=\"p q\" b=\"x\\\"y\\\\z\" c=t?u"
+            sawbones_telemetry::line_head(&line),
+            Some((Level::Warn, "spawner"))
         );
-        let long = "\u{e9}".repeat(200);
-        let l = saw1_line("info", "spawner", "x.y", &[("v", &long)]);
-        assert_eq!(l.rsplit("v=").next().unwrap_or("").len(), 160);
-        // Outside text is printable ASCII only, so a request name cannot
-        // carry anything else into the journal.
-        assert_eq!(sanitize_outside("a\u{e9}\u{202e}b\u{7f}c"), "a??b?c");
+        let long = refuse_line(Some(&"\u{e9}".repeat(200)), "no");
+        let drv = long.split(" drv=").nth(1).unwrap_or("");
+        assert!(drv.split(' ').next().unwrap_or("").len() <= 160, "{long}");
     }
 
     #[test]

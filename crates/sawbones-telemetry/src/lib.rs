@@ -409,10 +409,65 @@ pub fn emit(filter: &Filter, event: Event) {
     if !filter.enabled(event.level, &event.component) {
         return;
     }
-    let text = render(&event, stderr_is_journal());
+    write_text(&render(&event, stderr_is_journal()));
+}
+
+/// Write one text to a locked stderr in one `write_all`; errors are ignored.
+fn write_text(text: &str) {
     let stderr = std::io::stderr();
     let mut lock = stderr.lock();
     let _ = lock.write_all(text.as_bytes());
+}
+
+/// The filter for this process, read once from `SAW_LOG` on first use. Every
+/// part of the program that writes lines shares it.
+pub fn global_filter() -> &'static Filter {
+    static FILTER: std::sync::OnceLock<Filter> = std::sync::OnceLock::new();
+    FILTER.get_or_init(Filter::from_env)
+}
+
+/// The level and component of a line made by [`Event::line`], read from its
+/// head (`saw1 lvl=<level> comp=<component> ev=...`). `None` when the line
+/// does not start like that.
+pub fn line_head(line: &str) -> Option<(Level, &str)> {
+    let mut parts = line.split(' ');
+    if parts.next()? != "saw1" {
+        return None;
+    }
+    let level = Level::parse(parts.next()?.strip_prefix("lvl=")?)?;
+    let comp = parts.next()?.strip_prefix("comp=")?;
+    Some((level, comp))
+}
+
+/// True when a finished line (made by [`Event::line`]) passes the filter.
+/// A line whose head cannot be read is let through: it is never hidden.
+pub fn line_enabled(filter: &Filter, line: &str) -> bool {
+    match line_head(line) {
+        Some((level, comp)) => filter.enabled(level, comp),
+        None => true,
+    }
+}
+
+/// Write a finished line (made by [`Event::line`]) to stderr, with the `<N>`
+/// prefix when stderr is the journal and a newline, without asking the
+/// filter. For callers that filter first and then apply a budget.
+pub fn write_line(line: &str) {
+    let level = line_head(line).map_or(Level::Info, |(l, _)| l);
+    let mut text = priority_prefix(level, stderr_is_journal());
+    text.push_str(line);
+    text.push('\n');
+    write_text(&text);
+}
+
+/// [`write_line`] if the filter allows the line. Returns whether it was
+/// written.
+pub fn emit_line(filter: &Filter, line: &str) -> bool {
+    if line_enabled(filter, line) {
+        write_line(line);
+        true
+    } else {
+        false
+    }
 }
 
 /// A short, unkeyed tag for correlating a value across log lines: `h:` and 8
@@ -445,6 +500,27 @@ mod tests {
         assert_eq!(Level::Warn.priority(), 4);
         assert_eq!(Level::Info.priority(), 6);
         assert_eq!(Level::Debug.priority(), 7);
+    }
+
+    #[test]
+    fn line_head_reads_level_and_component() {
+        let l = Event::new(Level::Warn, "broker", "link.refused").line();
+        assert_eq!(line_head(&l), Some((Level::Warn, "broker")));
+        assert_eq!(line_head("hello world"), None);
+        assert_eq!(line_head("saw1 lvl=loud comp=x ev=y"), None);
+        assert_eq!(line_head("saw1 lvl=info"), None);
+    }
+
+    #[test]
+    fn line_enabled_follows_the_filter_and_never_hides_an_unknown_line() {
+        let f = Filter::parse("warn,broker=debug");
+        let info_broker = Event::new(Level::Info, "broker", "x").line();
+        let info_sawd = Event::new(Level::Info, "sawd", "x").line();
+        let warn_sawd = Event::new(Level::Warn, "sawd", "x").line();
+        assert!(line_enabled(&f, &info_broker));
+        assert!(!line_enabled(&f, &info_sawd));
+        assert!(line_enabled(&f, &warn_sawd));
+        assert!(line_enabled(&f, "not a saw1 line"));
     }
 
     #[test]

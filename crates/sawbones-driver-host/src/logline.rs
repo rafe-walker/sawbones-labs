@@ -6,14 +6,12 @@
 //! `link`, `path`, `errno`, `decision`, `reason`, `ms`, `n`).
 //!
 //! Every function here is pure and returns the line; the caller prints it.
-//! Values that contain a space, `=` or `"` are double-quoted with `"` and `\`
-//! escaped with a backslash; anything that is not printable ASCII becomes
-//! `?`; each value is cut to [`VALUE_MAX_BYTES`] at a character boundary.
-//! Text that a driver or a device supplied goes only in a field named
-//! `drv_text`, bounded the same way.
+//! The line is made by `sawbones-telemetry` (`Event`), which owns the quoting,
+//! the printable-ASCII rule and the 160-byte bound; this module only chooses
+//! what goes in it. Text that a driver or a device supplied goes only in the
+//! field `drv_text`, which the crate writes last.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -22,39 +20,9 @@ use sawbones_driver_protocol::ProbeResult;
 use sawbones_instrument::HealthState;
 
 use crate::process::Stats;
+use sawbones_telemetry::{Event, Level};
+
 use crate::remote::{bounded, emit};
-
-/// The most bytes of one value in a line.
-pub const VALUE_MAX_BYTES: usize = 160;
-
-/// One value, cut, made printable and quoted if it needs it.
-fn value(raw: &str) -> String {
-    let clean = bounded(raw, VALUE_MAX_BYTES);
-    if clean.is_empty() || clean.contains([' ', '=', '"']) {
-        let mut out = String::with_capacity(clean.len() + 2);
-        out.push('"');
-        for c in clean.chars() {
-            if c == '"' || c == '\\' {
-                out.push('\\');
-            }
-            out.push(c);
-        }
-        out.push('"');
-        out
-    } else {
-        clean
-    }
-}
-
-/// Builds one `saw1` line. `lvl`, `comp`, `ev` and the field names are fixed
-/// words chosen by the host; only the values are treated as text.
-pub fn saw1_line(lvl: &str, comp: &str, ev: &str, fields: &[(&str, &str)]) -> String {
-    let mut line = format!("saw1 lvl={lvl} comp={comp} ev={ev}");
-    for (key, raw) in fields {
-        let _ = write!(line, " {key}={}", value(raw));
-    }
-    line
-}
 
 /// The fields of a line, in the order they were added, with the optional and
 /// numeric ones handled.
@@ -78,9 +46,19 @@ impl Fields {
         self.text(key, &v.to_string())
     }
 
-    fn line(&self, lvl: &str, comp: &str, ev: &str) -> String {
-        let refs: Vec<(&str, &str)> = self.0.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        saw1_line(lvl, comp, ev, &refs)
+    /// The line, made by the shared formatter. A field named `drv_text` is
+    /// the outside text: the crate writes it last, as the one place
+    /// driver-supplied words go.
+    fn line(&self, level: Level, comp: &str, ev: &str) -> String {
+        let mut event = Event::new(level, comp, ev);
+        for (key, value) in &self.0 {
+            event = if *key == "drv_text" {
+                event.outside(value)
+            } else {
+                event.field(key, value.as_str())
+            };
+        }
+        event.line()
     }
 }
 
@@ -144,7 +122,7 @@ pub fn link_refused(
         .text("decision", "refuse")
         .text("reason", reason)
         .text("n", &format!("{n}/3"))
-        .line("warn", "broker", "link.refused")
+        .line(Level::Warn, "broker", "link.refused")
 }
 
 /// A link call that failed without being a refusal (`lvl=info
@@ -152,7 +130,7 @@ pub fn link_refused(
 pub fn link_failed(who: &ProcId<'_>, call: &LinkCall<'_>, reason: &str) -> String {
     call.fields(who)
         .text("reason", reason)
-        .line("info", "broker", "link.failed")
+        .line(Level::Info, "broker", "link.failed")
 }
 
 /// The instrument is withheld after its third refusal (`lvl=error
@@ -169,7 +147,7 @@ pub fn instrument_withheld(
         .text("decision", "withhold")
         .text("reason", reason)
         .text("n", &format!("{n}/3"))
-        .line("error", "broker", "instrument.withheld")
+        .line(Level::Error, "broker", "instrument.withheld")
 }
 
 /// Most distinct link failures logged per driver process.
@@ -222,7 +200,7 @@ pub fn link_failed_suppressed(who: &ProcId<'_>) -> String {
     who.fields()
         .num("max", FAILED_LOGGED_MAX)
         .text("reason", "further distinct link failures are not logged")
-        .line("info", "broker", "link.failed.suppressed")
+        .line(Level::Info, "broker", "link.failed.suppressed")
 }
 
 /// The host killed a driver process (`lvl=warn ev=driver.killed`). `reason`
@@ -239,7 +217,7 @@ pub fn driver_killed(
         f = f.num("ms", ms);
     }
     f.opt("drv_text", drv_text)
-        .line("warn", "driver-host", "driver.killed")
+        .line(Level::Warn, "driver_host", "driver.killed")
 }
 
 /// Most driver text lines (stderr and `log` frames) written per second, per
@@ -254,7 +232,7 @@ pub const DRIVER_LINES_PER_MIN: u32 = 200;
 pub fn driver_text(who: &ProcId<'_>, ev: &str, text: &str) -> String {
     who.fields()
         .text("drv_text", text)
-        .line("info", "driver", ev)
+        .line(Level::Info, "driver", ev)
 }
 
 /// The line that says `n` driver text lines were not written (`ev=
@@ -262,7 +240,7 @@ pub fn driver_text(who: &ProcId<'_>, ev: &str, text: &str) -> String {
 pub fn driver_log_suppressed(who: &ProcId<'_>, n: u64) -> String {
     who.fields()
         .num("n", n)
-        .line("info", "driver", "driver.log.suppressed")
+        .line(Level::Info, "driver", "driver.log.suppressed")
 }
 
 /// What the limiter says about one driver text line.
@@ -497,7 +475,7 @@ impl InstBudget {
 /// written (`ev=instrument.log.suppressed`).
 pub fn instrument_log_suppressed(inst: &str, n: u64) -> String {
     Fields::default().text("inst", inst).num("n", n).line(
-        "info",
+        Level::Info,
         "host",
         "instrument.log.suppressed",
     )
@@ -562,7 +540,7 @@ fn ids(inst: &str, drv: &str, proc: Option<(u32, u64)>) -> Fields {
 pub fn driver_start(who: &ProcId<'_>, ms: u64) -> String {
     who.fields()
         .num("ms", ms)
-        .line("info", "driver-host", "driver.start")
+        .line(Level::Info, "driver_host", "driver.start")
 }
 
 /// The driver answered `hello` as the admitted driver (`ev=driver.hello`).
@@ -572,14 +550,14 @@ pub fn driver_hello(who: &ProcId<'_>, version: &str, proto: u16, ms: u64) -> Str
         .text("version", version)
         .num("proto", proto)
         .num("ms", ms)
-        .line("info", "driver-host", "driver.hello")
+        .line(Level::Info, "driver_host", "driver.hello")
 }
 
 /// The driver's manifest matched the admitted one (`ev=driver.describe`).
 pub fn driver_describe(who: &ProcId<'_>, ms: u64) -> String {
     who.fields()
         .num("ms", ms)
-        .line("info", "driver-host", "driver.describe")
+        .line(Level::Info, "driver_host", "driver.describe")
 }
 
 /// The word for a probe result, as logged.
@@ -605,15 +583,15 @@ pub fn driver_probe(
         .text("result", probe_word(result))
         .num("ms", ms);
     match result {
-        ProbeResult::Present => f.line("info", "driver-host", "driver.probe"),
+        ProbeResult::Present => f.line(Level::Info, "driver_host", "driver.probe"),
         ProbeResult::Absent => f
             .text("reason", "the probe found nothing")
             .opt("drv_text", drv_text)
-            .line("warn", "driver-host", "driver.probe"),
+            .line(Level::Warn, "driver_host", "driver.probe"),
         ProbeResult::Unsupported => f
             .text("reason", "the driver does not support this instrument")
             .opt("drv_text", drv_text)
-            .line("warn", "driver-host", "driver.probe"),
+            .line(Level::Warn, "driver_host", "driver.probe"),
     }
 }
 
@@ -621,7 +599,7 @@ pub fn driver_probe(
 pub fn driver_open(who: &ProcId<'_>, ms: u64) -> String {
     who.fields()
         .num("ms", ms)
-        .line("info", "driver-host", "driver.open")
+        .line(Level::Info, "driver_host", "driver.open")
 }
 
 /// The first successful poll after an open (`ev=driver.ready`); `ms` is the
@@ -629,7 +607,7 @@ pub fn driver_open(who: &ProcId<'_>, ms: u64) -> String {
 pub fn driver_ready(who: &ProcId<'_>, ms: u64) -> String {
     who.fields()
         .num("ms", ms)
-        .line("info", "driver-host", "driver.ready")
+        .line(Level::Info, "driver_host", "driver.ready")
 }
 
 /// The host asked the driver to close (`ev=driver.close`); `ms` is how long
@@ -637,7 +615,7 @@ pub fn driver_ready(who: &ProcId<'_>, ms: u64) -> String {
 pub fn driver_close(who: &ProcId<'_>, ms: u64) -> String {
     who.fields()
         .num("ms", ms)
-        .line("info", "driver-host", "driver.close")
+        .line(Level::Info, "driver_host", "driver.close")
 }
 
 /// Whether a process end was a clean close: the host asked it to close, and
@@ -669,8 +647,8 @@ pub fn driver_exit(
         "not a clean close"
     };
     f.text("reason", reason).opt("drv_text", drv_text).line(
-        if clean { "info" } else { "warn" },
-        "driver-host",
+        if clean { Level::Info } else { Level::Warn },
+        "driver_host",
         "driver.exit",
     )
 }
@@ -692,7 +670,7 @@ pub fn driver_start_failed(
         .text("reason", reason)
         .num("ms", ms)
         .opt("drv_text", drv_text)
-        .line("warn", "driver-host", "driver.start.failed")
+        .line(Level::Warn, "driver_host", "driver.start.failed")
 }
 
 /// The word for a health state, as logged.
@@ -718,15 +696,15 @@ pub fn instrument_health(
     state: &str,
 ) -> String {
     let lvl = match to {
-        HealthState::Faulted | HealthState::Absent => "warn",
-        HealthState::Ok | HealthState::Degraded => "info",
+        HealthState::Faulted | HealthState::Absent => Level::Warn,
+        HealthState::Ok | HealthState::Degraded => Level::Info,
     };
     ids(inst, drv, proc)
         .text("from", health_word(from))
         .text("to", health_word(to))
         .num("n", n)
         .text("state", state)
-        .line(lvl, "driver-host", "instrument.health")
+        .line(lvl, "driver_host", "instrument.health")
 }
 
 #[cfg(test)]
@@ -830,7 +808,7 @@ mod tests {
         let line = driver_killed(&who(), "deadline missed", Some(2000), None);
         assert_eq!(
             line,
-            "saw1 lvl=warn comp=driver-host ev=driver.killed inst=brain0 drv=brain pid=4242 \
+            "saw1 lvl=warn comp=driver_host ev=driver.killed inst=brain0 drv=brain pid=4242 \
              gen=3 decision=kill reason=\"deadline missed\" ms=2000"
         );
         let fault = driver_killed(&who(), "protocol fault", None, Some("bad frame"));
@@ -862,35 +840,30 @@ mod tests {
     }
 
     #[test]
-    fn values_with_space_equals_or_quote_are_quoted_and_escaped() {
-        assert_eq!(value("plain"), "plain");
-        assert_eq!(value("a b"), "\"a b\"");
-        assert_eq!(value("a=b"), "\"a=b\"");
-        assert_eq!(value("say \"hi\""), "\"say \\\"hi\\\"\"");
-        // A backslash alone does not force quotes; inside quotes it is escaped.
-        assert_eq!(value("a\\b"), "a\\b");
-        assert_eq!(value("a\\b c"), "\"a\\\\b c\"");
-        assert_eq!(value(""), "\"\"");
-    }
-
-    #[test]
-    fn control_and_non_ascii_characters_become_question_marks() {
-        assert_eq!(value("a\nb\tc\u{7}"), "a?b?c?");
-        assert_eq!(value("dot\u{e9}\u{2028}x"), "dot??x");
-        // A newline cannot start a second line.
-        let line = saw1_line("warn", "broker", "x", &[("reason", "one\nsaw1 lvl=error")]);
-        assert!(!line.contains('\n'), "{line:?}");
-    }
-
-    #[test]
-    fn a_value_is_cut_at_160_bytes_at_a_character_boundary() {
-        let long = "a".repeat(500);
-        assert_eq!(value(&long).len(), VALUE_MAX_BYTES);
-        // 159 ASCII bytes then a two-byte character straddling the limit.
-        let straddle = format!("{}\u{e9}", "b".repeat(159));
-        assert_eq!(value(&straddle), "b".repeat(159));
-        let spaced = format!("x {}", "c".repeat(300));
-        assert_eq!(value(&spaced).len(), VALUE_MAX_BYTES + 2);
+    fn a_line_has_the_shared_crates_format() {
+        // The crate owns quoting, the printable rule and the bound; here we
+        // only check that this module's lines come out in its format.
+        let call = LinkCall {
+            req: 9,
+            link: "proc",
+            verb: "read_sysfs",
+            path: "a b\nsaw1 lvl=error",
+        };
+        let line = link_refused(&who(), &call, None, "x", 2);
+        assert_eq!(
+            line,
+            "saw1 lvl=warn comp=broker ev=link.refused inst=brain0 drv=brain pid=4242 gen=3 \
+             req=9 link=proc verb=read_sysfs path=\"a b?saw1 lvl=error\" decision=refuse \
+             reason=x n=2/3"
+        );
+        assert_eq!(
+            sawbones_telemetry::line_head(&line),
+            Some((Level::Warn, "broker"))
+        );
+        // Outside text is the last field, however it was added.
+        let killed = driver_killed(&who(), "deadline", Some(5), Some("bye"));
+        assert!(killed.ends_with(" drv_text=bye"), "{killed}");
+        assert!(killed.starts_with("saw1 lvl=warn comp=driver_host ev=driver.killed "));
     }
 
     #[test]
@@ -923,7 +896,10 @@ mod tests {
              drv_text=\"boom?[31m dot???saw1 lvl=error x=y\""
         );
         let long = driver_text(&who(), "driver.log", &"q".repeat(1000));
-        assert!(long.ends_with(&format!("drv_text={}", "q".repeat(VALUE_MAX_BYTES))));
+        assert!(long.ends_with(&format!(
+            "drv_text={}",
+            "q".repeat(sawbones_telemetry::MAX_VALUE_BYTES)
+        )));
         assert!(long.contains("ev=driver.log "), "{long}");
     }
 
@@ -1020,7 +996,9 @@ mod tests {
     }
 
     fn error_line() -> String {
-        saw1_line("error", "broker", "instrument.withheld", &[("inst", "x")])
+        Event::new(Level::Error, "broker", "instrument.withheld")
+            .field("inst", "x")
+            .line()
     }
 
     #[test]
@@ -1100,7 +1078,7 @@ mod tests {
         ];
         for (line, ev, ms) in cases {
             assert!(
-                line.starts_with(&format!("saw1 lvl=info comp=driver-host ev={ev} ")),
+                line.starts_with(&format!("saw1 lvl=info comp=driver_host ev={ev} ")),
                 "{line}"
             );
             for part in ["inst=brain0", "drv=brain", "pid=4242", "gen=3", ms] {
@@ -1112,14 +1090,14 @@ mod tests {
     #[test]
     fn driver_hello_names_the_version_and_protocol_major() {
         let line = driver_hello(&who(), "1.2.0", 1, 7);
-        assert!(line.starts_with("saw1 lvl=info comp=driver-host ev=driver.hello "));
+        assert!(line.starts_with("saw1 lvl=info comp=driver_host ev=driver.hello "));
         assert!(line.contains("version=1.2.0 proto=1 ms=7"), "{line}");
     }
 
     #[test]
     fn driver_probe_is_info_when_present_and_warn_with_a_reason_otherwise() {
         let ok = driver_probe(&who(), &ProbeResult::Present, None, 4);
-        assert!(ok.starts_with("saw1 lvl=info comp=driver-host ev=driver.probe "));
+        assert!(ok.starts_with("saw1 lvl=info comp=driver_host ev=driver.probe "));
         assert!(
             ok.contains("result=present") && !ok.contains("reason="),
             "{ok}"
@@ -1161,7 +1139,7 @@ mod tests {
             Some("panic: index out of range"),
         );
         assert!(
-            bad.starts_with("saw1 lvl=warn comp=driver-host ev=driver.exit "),
+            bad.starts_with("saw1 lvl=warn comp=driver_host ev=driver.exit "),
             "{bad}"
         );
         assert!(bad.contains("signal=11") && !bad.contains("code="), "{bad}");
@@ -1182,7 +1160,11 @@ mod tests {
         let long = format!("{}\u{1b}[31m", "x".repeat(400));
         let line = driver_exit(&who(), Some(1), None, false, Some(&long));
         let text = line.split("drv_text=").nth(1).unwrap_or_default();
-        assert!(text.len() <= VALUE_MAX_BYTES + 2, "{}", text.len());
+        assert!(
+            text.len() <= sawbones_telemetry::MAX_VALUE_BYTES + 2,
+            "{}",
+            text.len()
+        );
         assert!(!line.contains('\u{1b}'));
     }
 
@@ -1198,7 +1180,7 @@ mod tests {
             None,
         );
         assert!(
-            line.starts_with("saw1 lvl=warn comp=driver-host ev=driver.start.failed "),
+            line.starts_with("saw1 lvl=warn comp=driver_host ev=driver.start.failed "),
             "{line}"
         );
         for part in ["pid=4242", "gen=3", "step=describe", "ms=8"] {
@@ -1223,7 +1205,7 @@ mod tests {
             "serving",
         );
         assert!(
-            down.starts_with("saw1 lvl=warn comp=driver-host ev=instrument.health "),
+            down.starts_with("saw1 lvl=warn comp=driver_host ev=instrument.health "),
             "{down}"
         );
         assert!(

@@ -365,20 +365,20 @@ struct LinkNotes {
 /// Prints one line (the caller built it with [`logline`]) for instrument
 /// `inst`.
 ///
-/// The single choke point of every driver-host line: the instrument-wide
-/// budget ([`logline::InstBudget`]) is asked first, so a driver that crash
-/// loops cannot flood the journal. The budget lock is not held while writing.
-/// One write per line, and no panic if stderr is closed.
+/// The single choke point of every driver-host line. The level filter
+/// (`SAW_LOG`, read once) is asked first, so a line that is filtered out does
+/// not spend the instrument's budget; then the instrument-wide budget
+/// ([`logline::InstBudget`]) is asked, so a driver that crash loops cannot
+/// flood the journal. The budget lock is not held while writing. The write is
+/// the telemetry crate's: one write per line, with the journal priority prefix
+/// when stderr is the journal, and no panic if stderr is closed.
 pub(crate) fn emit(inst: &str, line: &str) {
-    for out in logline::budgeted_lines(inst, line, Instant::now()) {
-        write_stderr(&out);
+    if !sawbones_telemetry::line_enabled(sawbones_telemetry::global_filter(), line) {
+        return;
     }
-}
-
-/// Writes one line to stderr, ignoring a closed stderr.
-fn write_stderr(line: &str) {
-    use std::io::Write as _;
-    let _ = writeln!(std::io::stderr().lock(), "{line}");
+    for out in logline::budgeted_lines(inst, line, Instant::now()) {
+        sawbones_telemetry::write_line(&out);
+    }
 }
 
 /// Logs that `proc` is about to be killed, and why.

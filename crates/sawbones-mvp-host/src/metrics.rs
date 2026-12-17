@@ -6,12 +6,12 @@
 //! clock, so a test drives it with a `ManualClock`. [`MetricsSchedule`] says
 //! when the lines are due (once 60 s after start, then every 10 minutes), and
 //! [`metrics_line`] and [`sawd_line`] make them. All of it is pure: the daemon
-//! only writes the strings to stderr.
+//! only writes the strings to stderr (through `sawbones-telemetry`).
 
 use sawbones_driver_host::StatsSnapshot;
 use sawbones_reading::UtcNanos;
 
-use crate::host::saw1_line;
+use sawbones_telemetry::{Event, Level};
 
 /// A poll under this many milliseconds goes in the first bucket.
 pub const BUCKET_FAST_MS: u64 = 10;
@@ -124,7 +124,7 @@ impl MetricsSchedule {
 #[must_use]
 pub fn metrics_line(inst: &str, t: &PollTiming, driver: Option<&StatsSnapshot>) -> String {
     let n = |v: u64| v.to_string();
-    let mut fields: Vec<(&str, String)> = vec![
+    let mut fields: Vec<(&'static str, String)> = vec![
         ("inst", inst.to_owned()),
         ("polls", n(t.count)),
         ("errors", n(t.errors)),
@@ -144,22 +144,20 @@ pub fn metrics_line(inst: &str, t: &PollTiming, driver: Option<&StatsSnapshot>) 
             ("log_lines_dropped", n(s.log_lines_dropped)),
         ]);
     }
-    let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    saw1_line("info", "sawd", "metrics", &fields)
+    let mut event = Event::new(Level::Info, "sawd", "metrics");
+    for (key, value) in &fields {
+        event = event.field(key, value.as_str());
+    }
+    event.line()
 }
 
 /// The `ev=metrics.sawd` line: the daemon's own uptime and instrument count.
 #[must_use]
 pub fn sawd_line(uptime_s: u64, instruments: usize) -> String {
-    saw1_line(
-        "info",
-        "sawd",
-        "metrics.sawd",
-        &[
-            ("uptime_s", &uptime_s.to_string()),
-            ("instruments", &instruments.to_string()),
-        ],
-    )
+    Event::new(Level::Info, "sawd", "metrics.sawd")
+        .field("uptime_s", uptime_s)
+        .field("instruments", instruments)
+        .line()
 }
 
 #[cfg(test)]

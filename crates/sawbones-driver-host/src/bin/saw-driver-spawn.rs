@@ -23,9 +23,47 @@ use std::sync::Arc;
 use sawbones_driver_host::spawner::{
     lookup_user, serve_connection, Ceiling, Live, RunAs, SpawnerConfig,
 };
+use sawbones_telemetry::{Event, Level};
+
+/// Writes one `saw1` line (comp `spawner`) through the telemetry crate.
+fn log(level: Level, ev: &str, reason: &str) {
+    let line = Event::new(level, "spawner", ev)
+        .field("reason", reason)
+        .line();
+    sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), &line);
+}
+
+/// The `ev=ready` line: each item of `/proc/self/status` the launcher
+/// inherits (`Uid`, `Cap*`, `NoNewPrivs`, `SecBits`) is its own field, so no
+/// one value is cut by the 160-byte bound. Numbers only.
+fn ready_line(status: &str) -> String {
+    let mut e = Event::new(Level::Info, "spawner", "ready");
+    for l in status.lines() {
+        let Some((name, rest)) = l.split_once(':') else {
+            continue;
+        };
+        let key = match name {
+            "Uid" => "uid",
+            "CapInh" => "cap_inh",
+            "CapPrm" => "cap_prm",
+            "CapEff" => "cap_eff",
+            "CapBnd" => "cap_bnd",
+            "CapAmb" => "cap_amb",
+            "NoNewPrivs" => "no_new_privs",
+            "SecBits" => "secbits",
+            _ => continue,
+        };
+        e = e.field(key, rest.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    e.line()
+}
+
+fn emit(line: &str) {
+    sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), line);
+}
 
 fn fail(msg: &str) -> ExitCode {
-    eprintln!("saw-driver-spawn: {msg}");
+    log(Level::Error, "start.failed", msg);
     ExitCode::from(2)
 }
 
@@ -120,9 +158,14 @@ fn main() -> ExitCode {
     if let Some(root) = &config.cgroup_root {
         let n = sawbones_driver_host::spawner::clean_stale_groups(root);
         if n > 0 {
-            eprintln!(
-                "saw-driver-spawn: removed {n} stale driver cgroup(s) left by an earlier run"
-            );
+            let line = Event::new(Level::Info, "spawner", "stale.cleaned")
+                .field("n", n)
+                .field(
+                    "reason",
+                    format!("removed {n} stale driver cgroup(s) left by an earlier run"),
+                )
+                .line();
+            sawbones_telemetry::emit_line(sawbones_telemetry::global_filter(), &line);
         }
     }
     // Our own supplementary groups go before any thread starts: every
@@ -155,17 +198,7 @@ fn main() -> ExitCode {
     let live = Arc::new(Live::default());
     // Numbers only: what the launcher inherits, for the operator.
     let me = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let caps: Vec<String> = me
-        .lines()
-        .filter(|l| {
-            l.starts_with("Uid:")
-                || l.starts_with("Cap")
-                || l.starts_with("NoNewPrivs:")
-                || l.starts_with("SecBits:")
-        })
-        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-        .collect();
-    eprintln!("saw-driver-spawn: ready; {}", caps.join("; "));
+    emit(&ready_line(&me));
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
         let (config, live) = (Arc::clone(&config), Arc::clone(&live));
@@ -177,4 +210,23 @@ fn main() -> ExitCode {
             .spawn(move || serve_connection(conn, &config, &live));
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ready_line_has_one_field_per_status_item() {
+        let status = "Name:\tx\nUid:\t990\t990\t990\t990\nCapInh:\t0000000000000000\n\
+                      CapPrm:\t0000000000000001\nCapEff:\t0000000000000001\n\
+                      CapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\n\
+                      NoNewPrivs:\t1\nSecBits:\t0\n";
+        assert_eq!(
+            ready_line(status),
+            "saw1 lvl=info comp=spawner ev=ready uid=\"990 990 990 990\" cap_inh=0000000000000000 \
+             cap_prm=0000000000000001 cap_eff=0000000000000001 cap_bnd=000001ffffffffff \
+             cap_amb=0000000000000000 no_new_privs=1 secbits=0"
+        );
+    }
 }
