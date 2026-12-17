@@ -1213,17 +1213,22 @@ fn take_request(state_dir: &Path, name: &str, me: u32) -> Option<Option<String>>
     Some(nonce)
 }
 
-/// Writes a report atomically (a private temporary file, then a rename).
+/// Writes a report atomically (a private temporary file, then a rename). Any
+/// file or link already at the temporary name is removed first, and the file
+/// is made new (`O_EXCL`, `O_NOFOLLOW`, mode 0600), so a planted link is never
+/// followed and nothing is truncated through it.
 fn write_report(state_dir: &Path, report_name: &str, text: &str) {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let tmp = state_dir.join(format!("{report_name}.tmp"));
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    if opts
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc_o_nofollow())
         .open(&tmp)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .is_ok()
-    {
+        .and_then(|mut f| f.write_all(text.as_bytes()));
+    if written.is_ok() {
         let _ = std::fs::rename(&tmp, state_dir.join(report_name));
     } else {
         let _ = std::fs::remove_file(&tmp);
@@ -1641,5 +1646,91 @@ fn connection(
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, OpenOptionsExt as _};
+
+    /// A fresh private directory, synthetic, removed by the caller.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "sawd-report-{name}-{}-{:016x}",
+            std::process::id(),
+            crate::epoch::random_u64()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_symlink_at_the_request_is_removed_without_an_answer_and_not_followed() {
+        let dir = scratch("reqlink");
+        let target = dir.join("target");
+        std::fs::write(&target, "abc123\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, dir.join(DIAG_REQUEST)).unwrap();
+        let got = take_request(&dir, DIAG_REQUEST, current_uid());
+        assert_eq!(got, Some(None), "taken, and not a valid request");
+        assert!(dir.join(DIAG_REQUEST).symlink_metadata().is_err());
+        assert!(target.exists(), "the target is left alone");
+    }
+
+    #[test]
+    fn a_fifo_at_the_request_is_removed_without_an_answer_and_not_opened() {
+        let dir = scratch("reqfifo");
+        let fifo = dir.join(DIAG_REQUEST);
+        // The mkfifo tool: no unsafe code and no new dependency.
+        let status = std::process::Command::new("mkfifo")
+            .args(["-m", "600"])
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        // Would block forever if it were opened for reading.
+        assert_eq!(take_request(&dir, DIAG_REQUEST, current_uid()), Some(None));
+        assert!(fifo.symlink_metadata().is_err());
+    }
+
+    #[test]
+    fn a_symlink_at_the_temporary_report_is_not_followed() {
+        let dir = scratch("tmplink");
+        let victim = dir.join("victim");
+        std::fs::write(&victim, "untouched").unwrap();
+        symlink(&victim, dir.join(format!("{DIAG_REPORT}.tmp"))).unwrap();
+        write_report(&dir, DIAG_REPORT, "nonce\ntext\n");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(DIAG_REPORT)).unwrap(),
+            "nonce\ntext\n"
+        );
+        let m = std::fs::symlink_metadata(dir.join(DIAG_REPORT)).unwrap();
+        assert!(m.file_type().is_file());
+        assert_eq!(m.mode() & 0o077, 0, "private");
+        assert!(!dir.join(format!("{DIAG_REPORT}.tmp")).exists());
+    }
+
+    #[test]
+    fn a_stale_temporary_report_is_replaced_not_truncated_in_place() {
+        let dir = scratch("tmpstale");
+        let tmp = dir.join(format!("{RELOAD_REPORT}.tmp"));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true).mode(0o644);
+        std::io::Write::write_all(&mut opts.open(&tmp).unwrap(), b"old old old old").unwrap();
+        write_report(&dir, RELOAD_REPORT, "new");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(RELOAD_REPORT)).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(dir.join(RELOAD_REPORT))
+                .unwrap()
+                .mode()
+                & 0o077,
+            0
+        );
     }
 }
