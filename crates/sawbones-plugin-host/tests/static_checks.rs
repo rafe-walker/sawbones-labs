@@ -83,6 +83,12 @@ fn wasmtime_and_cranelift_are_at_or_above_the_advisory_floor() {
     );
 }
 
+/// #688: main went red on RUSTSEC-2026-0691, -0692 and -0693, fixed in 51.0.2.
+#[test]
+fn regression_688_wasmtime_floor_covers_the_51_0_2_advisories() {
+    assert!(floor("wasmtime") >= (51, 0, 2));
+}
+
 /// sup-003: no text type in any plugin world.
 #[test]
 fn wit_worlds_have_no_text() {
